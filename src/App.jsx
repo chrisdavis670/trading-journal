@@ -3584,15 +3584,23 @@ let FUTURES_TABLE = DEFAULT_FUTURES;
 let ACCOUNT_CFG = {};   // id -> account, so every screen can use that account's own fees
 function setAccountCfg(list) { const m = {}; (list || []).forEach(a => { m[a.id] = a; }); ACCOUNT_CFG = m; }
 // Dollar result of one trade. Uses the trade's account fees when that account has them, else the shared futures table.
+// Whole cents, halves rounded away from zero (80.175 -> 80.18). The tiny nudge stops 80.17499999 from rounding down.
+function roundCents(x) { return isFinite(x) ? Math.sign(x) * Math.round(Math.abs(x) * 100 + 1e-7) / 100 : x; }
 function entryDollars(e, pts) {
-  const base = pointsToDollars(pts, e.instrument, e.lotSize);
+  let base = pointsToDollars(pts, e.instrument, e.lotSize);
+  // If the broker's own file gave the profit and it matches our math to within a few cents, use the broker's cents exactly.
+  const bp = parseFloat(e.brokerPnl);
+  if (isFinite(bp)) {
+    const gross = base + futuresFee(e.instrument, parseFloat(e.lotSize) || 0);
+    if (Math.abs(bp - gross) <= 0.05) base = bp - futuresFee(e.instrument, parseFloat(e.lotSize) || 0);
+  }
   const a = ACCOUNT_CFG[e.accountId];
   const f = futureInfo(e.instrument);
-  if (!a || !f || !(a.fees || []).length) return base;
+  if (!a || !f || !(a.fees || []).length) return roundCents(base);
   const row = a.fees.find(r => String(r.sym || "").toUpperCase() === String(f.sym).toUpperCase());
-  if (!row) return base;
+  if (!row) return roundCents(base);
   const lots = parseFloat(e.lotSize) || 0;
-  return base + futuresFee(e.instrument, lots) - 2 * (parseFloat(row.perSide) || 0) * lots;
+  return roundCents(base + futuresFee(e.instrument, lots) - 2 * (parseFloat(row.perSide) || 0) * lots);
 }
 // Drawdown floor. static: start - amount. trailing: highest balance - amount (never lower than the start floor).
 // trailLock: trails until profit reaches the amount, then stays at start + lock level.
