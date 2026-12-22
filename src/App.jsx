@@ -3598,8 +3598,10 @@ function entryDollars(e, pts) {
 // trailLock: trails until profit reaches the amount, then stays at start + lock level.
 // Live accounts have no separate starting balance: it is the first deposit, and later deposits and withdrawals move it.
 // Props start at the account size and only have payouts (withdrawals). Returns { start, cash } or null.
+// Prop accounts: every cash line is a payout, typed as a plain positive number and taken off the balance. Live: + deposit, - withdrawal.
+function flowAmt(a, c) { const v = parseFloat(c.amount) || 0; return a.kind === "live" ? v : -Math.abs(v); }
 function accountBase(a) {
-  const flows = (a.cashflows || []).map(c => ({ date: c.date || "", amt: parseFloat(c.amount) || 0 })).filter(c => c.amt !== 0);
+  const flows = (a.cashflows || []).map(c => ({ date: c.date || "", amt: flowAmt(a, c) })).filter(c => c.amt !== 0);
   if (a.kind === "live") {
     const deps = flows.filter(c => c.amt > 0).sort((x, y) => x.date.localeCompare(y.date));
     if (deps.length) {
@@ -3641,7 +3643,7 @@ function dailyLimitFor(a, allEntries, day) {
   const from = a.startDate || "";
   const live = !!base.fromDeposits;   // live: the first deposit is inside the cash list
   const inclDay = live ? (c => !c.date || c.date <= day) : (c => !c.date || c.date < day);
-  const flowSum = (a.cashflows || []).filter(inclDay).reduce((x, c) => x + (parseFloat(c.amount) || 0), 0);
+  const flowSum = (a.cashflows || []).filter(inclDay).reduce((x, c) => x + flowAmt(a, c), 0);
   const cash = live ? flowSum - start : flowSum;
   const pnl = allEntries.filter(e => e.accountId === a.id && (e.dateTime || "").slice(0, 10) < day && (!from || (e.dateTime || "").slice(0, 10) >= from))
     .reduce((x, e) => x + entryDollars(e, parseFloat(e.tradePipCount) || 0), 0);
@@ -4272,13 +4274,13 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
                 }} style={{ background: "transparent", border: `1px solid ${C.accent}`, color: C.accent, borderRadius: 8, padding: "6px 12px", cursor: "pointer", fontFamily: "inherit", fontSize: 12 }}>Start next stage (eval → funded → live)</button>
                 <div style={{ fontSize: 11, color: C.muted, marginTop: 4 }}>Copies the limits and fees into a new account starting today, and marks this one closed. Its trades and history stay here. Change the starting balance on the new one if it resets to a different number.</div>
               </div>
-              <div style={{ marginTop: 12, fontSize: 11, color: C.muted, textTransform: "uppercase", letterSpacing: 1 }}>{a.kind === "live" ? "Deposits and withdrawals (the first deposit is your starting balance)" : "Withdrawals and payouts (a prop has no deposits; enter a payout as a negative number)"}</div>
+              <div style={{ marginTop: 12, fontSize: 11, color: C.muted, textTransform: "uppercase", letterSpacing: 1 }}>{a.kind === "live" ? "Deposits and withdrawals (the first deposit is your starting balance)" : "Payouts (type the amount as a normal positive number; it comes off the balance)"}</div>
               {(a.cashflows || []).map((c, ci) => {
                 const updc = (k, v) => upd("cashflows", (a.cashflows || []).map((x, xi) => xi === ci ? { ...x, [k]: v } : x));
                 return (
                   <div key={ci} style={{ display: "flex", gap: 6, marginTop: 6, flexWrap: "wrap", alignItems: "center" }}>
                     <input type="date" value={c.date || ""} onChange={e => updc("date", e.target.value)} style={{ ...inputStyle, width: 150 }} />
-                    <input type="number" value={c.amount ?? ""} onChange={e => updc("amount", e.target.value)} placeholder={a.kind === "live" ? "+500 or -300" : "-300"} style={{ ...inputStyle, width: 110, fontFamily: "'DM Mono',monospace" }} />
+                    <input type="number" value={c.amount ?? ""} onChange={e => updc("amount", e.target.value)} placeholder={a.kind === "live" ? "+500 or -300" : "300"} style={{ ...inputStyle, width: 110, fontFamily: "'DM Mono',monospace" }} />
                     <input value={c.note || ""} onChange={e => updc("note", e.target.value)} placeholder="Note (payout, deposit)" style={{ ...inputStyle, flex: 1, minWidth: 120 }} />
                     <button onClick={() => upd("cashflows", (a.cashflows || []).filter((_, xi) => xi !== ci))} style={{ background: "transparent", border: `1px solid ${C.border}`, color: C.muted, borderRadius: 6, padding: "4px 8px", cursor: "pointer" }}>✕</button>
                   </div>
@@ -4286,7 +4288,7 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
               })}
               <button onClick={() => upd("cashflows", [...(a.cashflows || []), { date: new Date().toISOString().slice(0, 10), amount: "", note: "" }])}
                 style={{ marginTop: 8, background: "transparent", border: `1px solid ${C.border}`, color: C.text, borderRadius: 8, padding: "6px 12px", cursor: "pointer", fontFamily: "inherit", fontSize: 12 }}>{a.kind === "live" ? "+ Add deposit or withdrawal" : "+ Add payout"}</button>
-              <div style={{ fontSize: 11, color: C.muted, marginTop: 4 }}>Live: balance = deposits - withdrawals + your trades. Prop: balance = starting balance - payouts + your trades.</div>
+              <div style={{ fontSize: 11, color: C.muted, marginTop: 4 }}>Live: balance = deposits - withdrawals + your trades. Prop: balance = starting balance - payouts (typed as positive numbers) + your trades.</div>
 
               <div style={{ marginTop: 14, fontSize: 11, color: C.muted, textTransform: "uppercase", letterSpacing: 1 }}>Commission for this account (per side, per contract)</div>
               {(a.fees || []).map((r, fi) => {

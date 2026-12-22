@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.32
+- Prop payouts are typed as a normal positive number and come off the balance automatically. A negative number works too.
+
 ## 1.3.31
 - Live accounts no longer have a starting balance. The first deposit is the start, and later deposits and withdrawals move the balance.
 - Prop accounts keep a starting balance (the account size). They have no deposits, only payouts, which you enter as negative numbers.
