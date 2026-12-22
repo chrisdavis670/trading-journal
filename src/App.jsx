@@ -1389,7 +1389,7 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
                   <div style={{ marginBottom: 16 }}>
                     <SectionTitle>Account</SectionTitle>
                     <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                      {settings.propAccounts.map(a => {
+                      {settings.propAccounts.filter(a => !a.closed || entry.accountId === a.id).map(a => {
                         const on = entry.accountId === a.id;
                         return (
                           <button key={a.id} onClick={() => set("accountId", on ? "" : a.id)} style={{ padding: "8px 14px", borderRadius: 20, fontSize: 13, fontWeight: 600, cursor: "pointer", fontFamily: "inherit",
@@ -1473,7 +1473,7 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
                 {entry.tradePipCount && entry.lotSize && entry.instrument && (() => {
                   const pts = parseFloat(entry.tradePipCount) || 0;
                   const signed = pts; // tradePipCount already signed
-                  const dollar = pointsToDollars(signed, entry.instrument, entry.lotSize);
+                  const dollar = entryDollars(entry, signed);
                   const color = dollar >= 0 ? C.accent : C.loss;
                   const borderColor = dollar >= 0 ? "rgba(0,229,160,0.3)" : "rgba(255,77,109,0.3)";
                   return (
@@ -2086,15 +2086,15 @@ function Analytics({ entries, settings, onDrillDown }) {
   const winRate = pct(wins.length, deduped.length);
 
   const totalDollars = entries.reduce((s, e) => {
-    return s + pointsToDollars(parseFloat(e.tradePipCount) || 0, e.instrument, e.lotSize);
+    return s + entryDollars(e, parseFloat(e.tradePipCount) || 0);
   }, 0);
 
   const avgWin = wins.length ? wins.reduce((s, e) => {
-    return s + pointsToDollars(parseFloat(e.tradePipCount) || 0, e.instrument, e.lotSize);
+    return s + entryDollars(e, parseFloat(e.tradePipCount) || 0);
   }, 0) / wins.length : 0;
 
   const avgLoss = losses.length ? Math.abs(losses.reduce((s, e) => {
-    return s + pointsToDollars(parseFloat(e.tradePipCount) || 0, e.instrument, e.lotSize);
+    return s + entryDollars(e, parseFloat(e.tradePipCount) || 0);
   }, 0) / losses.length) : 0;
 
   const avgRR = entries.filter(e => e.rrRatio).reduce((s, e, _, a) =>
@@ -2102,7 +2102,7 @@ function Analytics({ entries, settings, onDrillDown }) {
 
   let running = 0;
   const pnlCurve = entries.map((e, i) => {
-    const tradePnl = Math.round(pointsToDollars(parseFloat(e.tradePipCount) || 0, e.instrument, e.lotSize));
+    const tradePnl = Math.round(entryDollars(e, parseFloat(e.tradePipCount) || 0));
     running += tradePnl;
     return { trade: i + 1, dollars: Math.round(running), tradePnl, date: (e.dateTime || "").slice(5, 10) };
   });
@@ -2112,7 +2112,7 @@ function Analytics({ entries, settings, onDrillDown }) {
     wins: entries.filter(e => e.session === s && e.result === "WIN").length,
     losses: entries.filter(e => e.session === s && e.result === "LOSS").length,
     pnl: Math.round(entries.filter(e => e.session === s).reduce((sum, e) => {
-      return sum + pointsToDollars(parseFloat(e.tradePipCount) || 0, e.instrument, e.lotSize);
+      return sum + entryDollars(e, parseFloat(e.tradePipCount) || 0);
     }, 0)),
   })).filter(s => s.wins + s.losses > 0);
 
@@ -2159,7 +2159,7 @@ function Analytics({ entries, settings, onDrillDown }) {
     const periodEntries = entries.filter(e => entryPeriod(e) === p.label);
     const wins   = periodEntries.filter(e => e.result === "WIN").length;
     const losses = periodEntries.filter(e => e.result === "LOSS").length;
-    const pnl    = Math.round(periodEntries.reduce((s, e) => s + pointsToDollars(parseFloat(e.tradePipCount) || 0, e.instrument, e.lotSize), 0));
+    const pnl    = Math.round(periodEntries.reduce((s, e) => s + entryDollars(e, parseFloat(e.tradePipCount) || 0), 0));
     return { name: p.label, range: `${p.start}–${p.end}`, wins, losses, total: wins + losses, pnl, winRate: pct(wins, wins + losses) };
   }).filter(p => p.total > 0);
 
@@ -2168,7 +2168,7 @@ function Analytics({ entries, settings, onDrillDown }) {
     wins: entries.filter(e => e.instrument === inst && e.result === "WIN").length,
     losses: entries.filter(e => e.instrument === inst && e.result === "LOSS").length,
     pnl: Math.round(entries.filter(e => e.instrument === inst).reduce((sum, e) => {
-      return sum + pointsToDollars(parseFloat(e.tradePipCount) || 0, e.instrument, e.lotSize);
+      return sum + entryDollars(e, parseFloat(e.tradePipCount) || 0);
     }, 0)),
     total: entries.filter(e => e.instrument === inst).length,
   })).filter(i => i.total > 0);
@@ -2199,7 +2199,7 @@ function Analytics({ entries, settings, onDrillDown }) {
     const wins   = graded.filter(e => e.result === "WIN");
     const losses = graded.filter(e => e.result === "LOSS");
     const pnl    = graded.reduce((s,e) => {
-      return s + pointsToDollars(parseFloat(e.tradePipCount)||0, e.instrument, e.lotSize, settings);
+      return s + entryDollars(e, parseFloat(e.tradePipCount)||0);
     }, 0);
     const avgRR  = wins.length ? wins.reduce((s,e) => s + (parseFloat(e.rrRatio)||0), 0) / wins.length : 0;
     const winRate = graded.length ? Math.round(wins.length / graded.length * 100) : 0;
@@ -2250,7 +2250,7 @@ function Analytics({ entries, settings, onDrillDown }) {
   const extractChips = (text) => (text||"").split(",").map(s=>s.trim()).filter(s => knownChips.has(s));
   // Cost of each mistake tag = P&L of every trade that carries it
   const wrongTagSet = new Set([...WRONG_CHIPS, ...(settings?.mistakeTags || []), ...(settings?.retiredTags || [])]);
-  const tradeDollars = e => pointsToDollars(parseFloat(e.tradePipCount) || 0, e.instrument, e.lotSize, settings);
+  const tradeDollars = e => entryDollars(e, parseFloat(e.tradePipCount) || 0);
   const tagCost = [...wrongTagSet].map(tag => {
     const ts = entries.filter(e => (e.whatWentWrong||"").split(",").map(x => x.trim()).includes(tag));
     const total = ts.reduce((sum, e) => sum + tradeDollars(e), 0);
@@ -2729,6 +2729,7 @@ function Analytics({ entries, settings, onDrillDown }) {
         ) : acctStats.map(({ a, n, net, dd, worst, overLimitDays, overContracts }) => (
           <Card key={a.id} title={`🏦 ${a.nickname || "Account"}${parseFloat(a.size) > 0 ? " · $" + Number(parseFloat(a.size)).toLocaleString("en-US") : ""}`}>
             <StatRow label="Trades" val={n} />
+            {(() => { const b = accountBalance(a, entries); return b ? <StatRow label="Balance now" val={`$${b.balance.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`} /> : null; })()}
             <StatRow label="Net P&L" val={fmtDollar(net)} color={net >= 0 ? C.accent : C.loss} />
             {parseFloat(a.profitTarget) > 0 && <StatRow label="Progress to profit target" val={`${fmtDollar(net)} of $${a.profitTarget}`} />}
             <StatRow label="Worst day" val={fmtDollar(worst)} color={worst < 0 ? C.loss : C.text} />
@@ -2999,7 +3000,7 @@ TRADE:
   const dayPnL = filterDay
     ? displayed.reduce((sum, e) => {
         const pts = parseFloat(e.tradePipCount) || 0;
-        return sum + pointsToDollars(pts, e.instrument, e.lotSize);
+        return sum + entryDollars(e, pts);
       }, 0)
     : null;
 
@@ -3337,7 +3338,7 @@ TRADE:
 
                   {entry.tradePipCount && (
                     <div style={{ fontFamily: "'DM Mono', monospace", fontSize: 14, fontWeight: 700, color: entry.result==="WIN"?C.accent:C.loss }}>
-                      {fmtDollar(pointsToDollars(parseFloat(entry.tradePipCount)||0, entry.instrument, entry.lotSize, settings))}
+                      {fmtDollar(entryDollars(entry, parseFloat(entry.tradePipCount)||0))}
                     </div>
                   )}
 
@@ -3534,6 +3535,30 @@ const DEFAULT_FUTURES = [
   { sym: "MNQ", name: "Micro Nasdaq",     perPt: 2,    fee: 0 },
 ];
 let FUTURES_TABLE = DEFAULT_FUTURES;
+let ACCOUNT_CFG = {};   // id -> account, so every screen can use that account's own fees
+function setAccountCfg(list) { const m = {}; (list || []).forEach(a => { m[a.id] = a; }); ACCOUNT_CFG = m; }
+// Dollar result of one trade. Uses the trade's account fees when that account has them, else the shared futures table.
+function entryDollars(e, pts) {
+  const base = pointsToDollars(pts, e.instrument, e.lotSize);
+  const a = ACCOUNT_CFG[e.accountId];
+  const f = futureInfo(e.instrument);
+  if (!a || !f || !(a.fees || []).length) return base;
+  const row = a.fees.find(r => String(r.sym || "").toUpperCase() === String(f.sym).toUpperCase());
+  if (!row) return base;
+  const lots = parseFloat(e.lotSize) || 0;
+  return base + futuresFee(e.instrument, lots) - 2 * (parseFloat(row.perSide) || 0) * lots;
+}
+const LUCID_FEES = [["MYM", 0.5], ["MES", 0.5], ["MNQ", 0.5], ["YM", 1.75], ["ES", 1.75], ["NQ", 1.75]].map(([sym, perSide]) => ({ sym, perSide }));
+// Balance = starting balance + deposits/withdrawals + the journal's net result for that account.
+function accountBalance(a, entries) {
+  const start = parseFloat(a.startBalance);
+  if (!isFinite(start)) return null;
+  const from = a.startDate || "";
+  const cash = (a.cashflows || []).reduce((s, c) => s + (parseFloat(c.amount) || 0), 0);
+  const pnl = entries.filter(e => e.accountId === a.id && (!from || (e.dateTime || "").slice(0, 10) >= from))
+    .reduce((s, e) => s + entryDollars(e, parseFloat(e.tradePipCount) || 0), 0);
+  return { start, cash, pnl, balance: start + cash + pnl };
+}
 let CUSTOM_PIPS = {};   // your per-market dollar values from Settings, so every screen uses them
 function setCustomPips(m) { CUSTOM_PIPS = m || {}; }
 function setFuturesTable(t) { FUTURES_TABLE = Array.isArray(t) && t.length ? t : DEFAULT_FUTURES; }
@@ -3559,7 +3584,7 @@ function detectTilt(entries, settings) {
   const maxTrades = parseFloat(settings?.maxTradesPerDay) > 0 ? parseFloat(settings.maxTradesPerDay) : 4;
   const reMin = parseFloat(settings?.reentryMinutes) > 0 ? parseFloat(settings.reentryMinutes) : 15;
   const dLoss = parseFloat(settings?.dailyLossLimit) > 0 ? parseFloat(settings.dailyLossLimit) : 0;
-  const money = e => pointsToDollars(parseFloat(e.tradePipCount) || 0, e.instrument, e.lotSize, settings);
+  const money = e => entryDollars(e, parseFloat(e.tradePipCount) || 0);
   const byDay = {};
   entries.forEach(e => { const d = (e.dateTime || "").slice(0, 10); if (d) (byDay[d] = byDay[d] || []).push(e); });
   const days = [];
@@ -3989,6 +4014,58 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
                   </label>
                 ))}
               </div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 8 }}>
+                <label style={{ fontSize: 11, color: C.muted }}>Type
+                  <select value={a.kind || ""} onChange={e => upd("kind", e.target.value)} style={{ ...inputStyle, marginTop: 4 }}>
+                    <option value="">Not set</option><option value="eval">Prop, evaluation</option><option value="funded">Prop, funded</option><option value="live">Live (own money)</option>
+                  </select>
+                </label>
+                <label style={{ fontSize: 11, color: C.muted }}>Starting balance $
+                  <input type="number" value={a.startBalance ?? ""} onChange={e => upd("startBalance", e.target.value)} placeholder="50000" style={{ ...inputStyle, marginTop: 4, fontFamily: "'DM Mono',monospace" }} />
+                </label>
+                <label style={{ fontSize: 11, color: C.muted }}>Count trades from (optional)
+                  <input type="date" value={a.startDate || ""} onChange={e => upd("startDate", e.target.value)} style={{ ...inputStyle, marginTop: 4 }} />
+                </label>
+                <label style={{ fontSize: 12, color: C.text, display: "flex", gap: 8, alignItems: "center", alignSelf: "end", paddingBottom: 8 }}>
+                  <input type="checkbox" checked={!!a.closed} onChange={e => upd("closed", e.target.checked)} /> Closed account (hide from the trade form)
+                </label>
+              </div>
+              <div style={{ marginTop: 12, fontSize: 11, color: C.muted, textTransform: "uppercase", letterSpacing: 1 }}>Deposits, withdrawals and payouts</div>
+              {(a.cashflows || []).map((c, ci) => {
+                const updc = (k, v) => upd("cashflows", (a.cashflows || []).map((x, xi) => xi === ci ? { ...x, [k]: v } : x));
+                return (
+                  <div key={ci} style={{ display: "flex", gap: 6, marginTop: 6, flexWrap: "wrap", alignItems: "center" }}>
+                    <input type="date" value={c.date || ""} onChange={e => updc("date", e.target.value)} style={{ ...inputStyle, width: 150 }} />
+                    <input type="number" value={c.amount ?? ""} onChange={e => updc("amount", e.target.value)} placeholder="+500 or -300" style={{ ...inputStyle, width: 110, fontFamily: "'DM Mono',monospace" }} />
+                    <input value={c.note || ""} onChange={e => updc("note", e.target.value)} placeholder="Note (payout, deposit)" style={{ ...inputStyle, flex: 1, minWidth: 120 }} />
+                    <button onClick={() => upd("cashflows", (a.cashflows || []).filter((_, xi) => xi !== ci))} style={{ background: "transparent", border: `1px solid ${C.border}`, color: C.muted, borderRadius: 6, padding: "4px 8px", cursor: "pointer" }}>✕</button>
+                  </div>
+                );
+              })}
+              <button onClick={() => upd("cashflows", [...(a.cashflows || []), { date: new Date().toISOString().slice(0, 10), amount: "", note: "" }])}
+                style={{ marginTop: 8, background: "transparent", border: `1px solid ${C.border}`, color: C.text, borderRadius: 8, padding: "6px 12px", cursor: "pointer", fontFamily: "inherit", fontSize: 12 }}>+ Add deposit or withdrawal</button>
+              <div style={{ fontSize: 11, color: C.muted, marginTop: 4 }}>Deposits are positive, withdrawals and payouts negative. Balance = starting balance + these + your trades.</div>
+
+              <div style={{ marginTop: 14, fontSize: 11, color: C.muted, textTransform: "uppercase", letterSpacing: 1 }}>Commission for this account (per side, per contract)</div>
+              {(a.fees || []).map((r, fi) => {
+                const updf = (k, v) => upd("fees", (a.fees || []).map((x, xi) => xi === fi ? { ...x, [k]: v } : x));
+                return (
+                  <div key={fi} style={{ display: "flex", gap: 6, marginTop: 6, alignItems: "center" }}>
+                    <input value={r.sym || ""} onChange={e => updf("sym", e.target.value.toUpperCase())} placeholder="MYM" style={{ ...inputStyle, width: 90, fontFamily: "'DM Mono',monospace" }} />
+                    <span style={{ fontSize: 12, color: C.muted }}>$</span>
+                    <input type="number" step="0.01" value={r.perSide ?? ""} onChange={e => updf("perSide", e.target.value)} style={{ ...inputStyle, width: 90, textAlign: "right", fontFamily: "'DM Mono',monospace" }} />
+                    <span style={{ fontSize: 11, color: C.muted }}>per side = ${((parseFloat(r.perSide) || 0) * 2).toFixed(2)} in and out</span>
+                    <button onClick={() => upd("fees", (a.fees || []).filter((_, xi) => xi !== fi))} style={{ background: "transparent", border: `1px solid ${C.border}`, color: C.muted, borderRadius: 6, padding: "4px 8px", cursor: "pointer" }}>✕</button>
+                  </div>
+                );
+              })}
+              <div style={{ display: "flex", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
+                <button onClick={() => upd("fees", [...(a.fees || []), { sym: "", perSide: "" }])}
+                  style={{ background: "transparent", border: `1px solid ${C.border}`, color: C.text, borderRadius: 8, padding: "6px 12px", cursor: "pointer", fontFamily: "inherit", fontSize: 12 }}>+ Add contract</button>
+                <button onClick={() => { if (!(a.fees || []).length || window.confirm("Replace this account's fees with the Lucid Trading rates?")) upd("fees", LUCID_FEES.map(x => ({ ...x }))); }}
+                  style={{ background: "transparent", border: `1px solid ${C.accent}`, color: C.accent, borderRadius: 8, padding: "6px 12px", cursor: "pointer", fontFamily: "inherit", fontSize: 12 }}>Use Lucid Trading rates</button>
+              </div>
+              <div style={{ fontSize: 11, color: C.muted, marginTop: 4 }}>Leave empty to use the shared fees under Futures Contracts. Lucid rates are from their help page (Dec 2026); check it if they change.</div>
             </div>
           );
         })}
@@ -4547,8 +4624,13 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
 }
 
 // ── CALENDAR VIEW ─────────────────────────────────────────────────────────────
-function CalendarView({ entries, settings, onSelectDay, onSelectWeek }) {
+function CalendarView({ entries: allEntries, settings, onSelectDay, onSelectWeek }) {
   const now = new Date();
+  const [acct, setAcct] = useState("all");
+  const accountsList = settings?.propAccounts || [];
+  const entries = acct === "all" ? allEntries : allEntries.filter(e => (acct === "none" ? !e.accountId : e.accountId === acct));
+  const selAcct = accountsList.find(a => a.id === acct);
+  const bal = selAcct ? accountBalance(selAcct, allEntries) : null;
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth()); // 0-indexed
   const narrow = useMedia("(max-width: 900px)");
@@ -4577,7 +4659,7 @@ function CalendarView({ entries, settings, onSelectDay, onSelectWeek }) {
   function dayPnL(dayEntries) {
     return dayEntries.reduce((sum, e) => {
       const pts = parseFloat(e.tradePipCount) || 0;
-      return sum + pointsToDollars(pts, e.instrument, e.lotSize);
+      return sum + entryDollars(e, pts);
     }, 0);
   }
 
@@ -4602,7 +4684,7 @@ function CalendarView({ entries, settings, onSelectDay, onSelectWeek }) {
   });
   const monthPnL = monthEntries.reduce((sum, e) => {
     const pts = parseFloat(e.tradePipCount) || 0;
-    return sum + pointsToDollars(pts, e.instrument, e.lotSize);
+    return sum + entryDollars(e, pts);
   }, 0);
   const monthWins = monthEntries.filter(e => e.result === "WIN").length;
   const monthLosses = monthEntries.filter(e => e.result === "LOSS").length;
@@ -4627,6 +4709,23 @@ function CalendarView({ entries, settings, onSelectDay, onSelectWeek }) {
 
   return (
     <div>
+      {accountsList.length > 0 && (
+        <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginBottom: 14 }}>
+          <span style={{ fontSize: 12, color: C.muted }}>Account</span>
+          <select value={acct} onChange={e => setAcct(e.target.value)} style={{ ...inputStyle, width: "auto", minWidth: 170 }}>
+            <option value="all">All accounts</option>
+            {accountsList.map(a => <option key={a.id} value={a.id}>{(a.nickname || "Account") + (a.closed ? " (closed)" : "")}</option>)}
+            <option value="none">No account</option>
+          </select>
+          {bal && (
+            <span style={{ fontSize: 13, fontFamily: "'DM Mono', monospace" }}>
+              Balance <strong>${bal.balance.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+              <span style={{ color: C.muted }}> (started ${bal.start.toLocaleString("en-US")}{bal.cash ? `, deposits/withdrawals ${bal.cash >= 0 ? "+" : "-"}$${Math.abs(bal.cash).toLocaleString("en-US")}` : ""}, trades {bal.pnl >= 0 ? "+" : "-"}${Math.abs(bal.pnl).toLocaleString("en-US", { maximumFractionDigits: 2 })})</span>
+            </span>
+          )}
+          {selAcct && !bal && <span style={{ fontSize: 12, color: C.muted }}>Add a starting balance in Settings to see its balance here.</span>}
+        </div>
+      )}
       {/* Month summary bar */}
       <div style={{ display: "grid", gridTemplateColumns: narrow ? "repeat(2,minmax(0,1fr))" : "repeat(4,1fr)", gap: narrow ? 8 : 12, marginBottom: narrow ? 16 : 24 }}>
         {[
@@ -4785,7 +4884,7 @@ function DayModal({ dayKey, dayEntries, settings, onClose, onDelete }) {
 
   const pnl = dayEntries.reduce((sum, e) => {
     const pts = parseFloat(e.tradePipCount) || 0;
-    return sum + pointsToDollars(pts, e.instrument, e.lotSize);
+    return sum + entryDollars(e, pts);
   }, 0);
   const wins = dayEntries.filter(e => e.result === "WIN").length;
   const losses = dayEntries.filter(e => e.result === "LOSS").length;
@@ -4834,7 +4933,7 @@ function DayModal({ dayKey, dayEntries, settings, onClose, onDelete }) {
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           {dayEntries.map(e => {
             const pts = parseFloat(e.tradePipCount) || 0;
-            const dollar = pointsToDollars(pts, e.instrument, e.lotSize);
+            const dollar = entryDollars(e, pts);
             const chartCount = (e.screenshots || []).filter(s => s.data).length;
 
             return (
@@ -5714,7 +5813,7 @@ function TradeReplayModal({ entry: initialEntry, onClose, settings }) {
 function TradeDetailModal({ entry: e, settings, onClose, onSuggest, onViewPlan, onDelete }) {
   if (!e) return null;
   const [showReplay, setShowReplay] = useState(false);
-  const pnl = pointsToDollars(parseFloat(e.tradePipCount)||0, e.instrument, e.lotSize, settings);
+  const pnl = entryDollars(e, parseFloat(e.tradePipCount)||0);
   const grade = (() => {
     return getEntryGrade(e);
   })();
@@ -5945,7 +6044,7 @@ function WeekModal({ weekStart, weekEnd, weekEntries, settings, onClose, onDelet
   const wins   = weekEntries.filter(e => e.result === "WIN");
   const losses = weekEntries.filter(e => e.result === "LOSS");
   const pnl    = weekEntries.reduce((s, e) => {
-    return s + pointsToDollars(parseFloat(e.tradePipCount)||0, e.instrument, e.lotSize, settings);
+    return s + entryDollars(e, parseFloat(e.tradePipCount)||0);
   }, 0);
   const totalPts = weekEntries.reduce((s,e) => {
     return s + (parseFloat(e.tradePipCount)||0);
@@ -6173,7 +6272,7 @@ TRADE:
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           {weekEntries.map(e => {
             const pts = parseFloat(e.tradePipCount)||0;
-            const dollar = pointsToDollars(pts, e.instrument, e.lotSize);
+            const dollar = entryDollars(e, pts);
             const chartCount = (e.screenshots||[]).filter(s=>s.data).length;
             return (
               <div key={e.id} style={{
@@ -6652,7 +6751,7 @@ ${historyContext ? historyContext + "\n\n" : ""}TRADE: ${tradeContext}
 
 // Facts for a week, counted without AI. Shown in the week window and sent along with the AI review.
 function buildWeekFacts(weekEntries, settings) {
-  const money = e => pointsToDollars(parseFloat(e.tradePipCount) || 0, e.instrument, e.lotSize, settings);
+  const money = e => entryDollars(e, parseFloat(e.tradePipCount) || 0);
   const out = [];
   const tagMap = new Map();
   weekEntries.forEach(e => (e.whatWentWrong || "").split(",").map(x => x.trim()).filter(Boolean).forEach(t => {
@@ -6695,7 +6794,7 @@ async function getWeeklyReview(weekEntries, planPDF, apiKey, provider, geminiKey
   const wins = weekEntries.filter(e => e.result === "WIN");
   const losses = weekEntries.filter(e => e.result === "LOSS");
   const winRate = weekEntries.length ? Math.round(wins.length/weekEntries.length*100) : 0;
-  const totalPnL = weekEntries.reduce((s, e) => s + pointsToDollars(parseFloat(e.tradePipCount)||0, e.instrument, e.lotSize, settings), 0);
+  const totalPnL = weekEntries.reduce((s, e) => s + entryDollars(e, parseFloat(e.tradePipCount)||0), 0);
   const avgDisc = weekEntries.length
     ? Math.round(weekEntries.reduce((s,e) => s + calcScore(e.disciplineScore || {}), 0) / weekEntries.length * 10) / 10
     : 0;
@@ -6838,7 +6937,7 @@ function DailyDebriefModal({ date, entries, settings, onClose }) {
     return entries.map(e => !!(e.confluenceChecklist || {})[confId]);
   }
 
-  const dayPnL = entries.reduce((s, e) => s + pointsToDollars(parseFloat(e.tradePipCount) || 0, e.instrument, e.lotSize), 0);
+  const dayPnL = entries.reduce((s, e) => s + entryDollars(e, parseFloat(e.tradePipCount) || 0), 0);
   const dayPts = entries.reduce((s, e) => s + (parseFloat(e.tradePipCount) || 0), 0);
 
   const WEAK_POINTS = [
@@ -6898,7 +6997,7 @@ function DailyDebriefModal({ date, entries, settings, onClose }) {
         <td>${e.tpPrice||"—"}</td>
         <td>${e.riskPips||"—"}</td>
         <td class="${e.result==="WIN"?"win":"loss"}">${e.result||"—"}</td>
-        <td class="${pointsToDollars(parseFloat(e.tradePipCount)||0,e.instrument,e.lotSize)>=0?"win":"loss"}">${fmtDollar(pointsToDollars(parseFloat(e.tradePipCount)||0,e.instrument,e.lotSize))}</td>
+        <td class="${entryDollars(e, parseFloat(e.tradePipCount)||0)>=0?"win":"loss"}">${fmtDollar(entryDollars(e, parseFloat(e.tradePipCount)||0))}</td>
       </tr>`).join("")}</table>
 
       <h3>3. Confluence Check</h3>
@@ -6927,7 +7026,7 @@ function DailyDebriefModal({ date, entries, settings, onClose }) {
       ${entries.length > 0 ? `
       <h3>8. Trade Deep Dive</h3>
       ${[...entries].sort((a,b)=>(a.dateTime||"").localeCompare(b.dateTime||"")).map((e, i) => {
-        const pnl = pointsToDollars(parseFloat(e.tradePipCount)||0, e.instrument, e.lotSize, settings);
+        const pnl = entryDollars(e, parseFloat(e.tradePipCount)||0);
         const tn = (debrief.tradeNotes||{})[e.id] || {};
         const tradeConfs = confluences.filter(c => !!(e.confluenceChecklist||{})[c.id]);
         const tradeScreenshots = (e.screenshots||[]).filter(s => s.data);
@@ -7016,7 +7115,7 @@ function DailyDebriefModal({ date, entries, settings, onClose }) {
         <table class="data-table">
           <tr><th>#</th><th>Time</th><th>Instrument</th><th>Direction</th><th>Result</th><th>Pts</th><th>P&L</th><th>RR</th></tr>
           ${sortedEntries.map((e,i) => {
-            const pnl = pointsToDollars(parseFloat(e.tradePipCount)||0, e.instrument, e.lotSize, settings);
+            const pnl = entryDollars(e, parseFloat(e.tradePipCount)||0);
             return `<tr>
               <td>${i+1}</td><td>${fmtTime12(e.dateTime)}</td><td>${e.instrument}</td>
               <td style="color:${e.direction==='BUY'?'#22c55e':'#ef4444'};font-weight:700">${e.direction}</td>
@@ -7104,7 +7203,7 @@ function DailyDebriefModal({ date, entries, settings, onClose }) {
       <div class="section">
         <div class="sec-title">8. Trade Deep Dive</div>
         ${sortedEntries.map((e, i) => {
-          const pnl = pointsToDollars(parseFloat(e.tradePipCount)||0, e.instrument, e.lotSize, settings);
+          const pnl = entryDollars(e, parseFloat(e.tradePipCount)||0);
           const tn = (debrief.tradeNotes||{})[e.id] || {};
           const tradeConfs = confluences.filter(c => !!(e.confluenceChecklist||{})[c.id]);
           const screenshots = (e.screenshots||[]).filter(s => s.data);
@@ -7285,7 +7384,7 @@ function DailyDebriefModal({ date, entries, settings, onClose }) {
               </tr></thead>
               <tbody>
                 {entries.map((e, i) => {
-                  const pnl = pointsToDollars(parseFloat(e.tradePipCount) || 0, e.instrument, e.lotSize);
+                  const pnl = entryDollars(e, parseFloat(e.tradePipCount) || 0);
                   return (
                     <tr key={i} style={{ borderBottom: `1px solid ${C.border}22` }}>
                       <td style={{ padding: "8px 10px" }}>{fmtTime12(e.dateTime)}</td>
@@ -7451,7 +7550,7 @@ function DailyDebriefModal({ date, entries, settings, onClose }) {
             <div style={{ fontSize: 12, color: C.muted, marginBottom: 20 }}>A detailed review of each trade — reasoning behind confluences, what you saw, and what you learned.</div>
 
             {[...entries].sort((a, b) => (a.dateTime || "").localeCompare(b.dateTime || "")).map((e, tradeIdx) => {
-              const pnl = pointsToDollars(parseFloat(e.tradePipCount) || 0, e.instrument, e.lotSize);
+              const pnl = entryDollars(e, parseFloat(e.tradePipCount) || 0);
               const tradeNotes = (debrief.tradeNotes || {})[e.id] || {};
               const confs = confluences.filter(c => !!(e.confluenceChecklist || {})[c.id]);
               const screenshots = (e.screenshots || []).filter(s => s.data);
@@ -8149,6 +8248,7 @@ function App() {
   saveSettingsRef.current = saveSettings;
   setFuturesTable(settings.futuresContracts);
   setCustomPips(settings.customPipValues);
+  setAccountCfg(settings.propAccounts);
   const settingsLive = useRef(settings); settingsLive.current = settings;
   const entriesLive = useRef([]); entriesLive.current = entries;
   useEffect(() => {

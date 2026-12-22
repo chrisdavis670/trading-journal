@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.24 (Dec 22, 2026)
+- Calendar has an Account filter (All accounts, each account, No account). Month totals, days and weeks follow it. Pick one account and its balance shows above the calendar.
+- Accounts (Settings, Prop Firm Accounts) now have a type (prop evaluation, prop funded, live), a starting balance, an optional "count trades from" date, a list of deposits, withdrawals and payouts, and a "closed account" switch that hides it from the trade form. Balance = starting balance + deposits and withdrawals + that account's trades. Analytics, Accounts shows "Balance now".
+- Commission per account (per side, per contract), with a "Use Lucid Trading rates" button. An account's fees replace the shared Futures Contracts fees for its own trades; an account with none uses the shared ones. All screens use them.
+
 ## 1.3.23 (Dec 22, 2026)
 - Prop accounts: new "Account size $" and separate max contracts for minis (YM, ES, NQ) and micros (MYM, MES, MNQ). Leave the micro box blank and it is 10 times the minis. Example: Lucid 50k = 50000, 4 minis, 40 micros. The account size shows in Analytics, Accounts and the pre-trade reminder, and trades over the right limit are flagged. An old single "Max contracts" number still works as the mini limit.
 
