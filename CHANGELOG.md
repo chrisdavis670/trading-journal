@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.38
+- The TradingView button (inside Replay) opens the exact contract the trade used (for example MYMH7 opens CBOT_MINI:MYMH2027). Hand-entered trades still open the continuous chart.
+
 ## 1.3.37
 - Clicking a calendar day with one account picked now opens only that account's trades in the Log. Going back to the calendar keeps the account.
 - The Log shows how each imported trade ended: "SL+ (stop moved into profit)", "SL hit", "TP hit", "SL moved", "Manual exit".

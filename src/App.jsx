@@ -5846,7 +5846,7 @@ function TradeReplayModal({ entry: initialEntry, onClose, settings }) {
   const canStep = visibleCount < (exitIdx || allCandles.length);
 
   function openInBrowser() {
-    const symbol = toTVSymbol(e.instrument);
+    const symbol = toTVSymbol(e.contract || e.instrument);   // exact contract (MYMH7) when the trade was imported, otherwise the continuous chart
     const url = `https://www.tradingview.com/chart/?symbol=${encodeURIComponent(symbol)}&interval=15`;
     if (IS_ELECTRON && window.electronAPI?.openExternal) window.electronAPI.openExternal(url);
     else window.open(url, "_blank");
