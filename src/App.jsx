@@ -3534,7 +3534,23 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
       <button id="settings-save-btn" onClick={() => onSave(local)} style={{ ...btnBase, background: C.accent, color: C.bg, marginTop: 8 }}>
         Save Settings
       </button>
-      <div style={{ marginTop: 10, fontSize: 11, color: C.muted, textAlign: "center" }}>Trading Journal · version {APP_VERSION}</div>
+      <div style={{ marginTop: 10, fontSize: 11, color: C.muted, textAlign: "center" }}>
+        Trading Journal · version {APP_VERSION}
+        {IS_ELECTRON && window.electronAPI?.updateCheck && (
+          <button onClick={async () => {
+            const r = await window.electronAPI.updateCheck();
+            notify(r?.state === "uptodate" ? "You have the latest version." :
+                   r?.state === "downloading" ? "Update found. Downloading it now." :
+                   r?.state === "ready" ? "Update ready. Click Restart at the top right." :
+                   r?.state === "unavailable" ? "Updates are only checked in the installed app." :
+                   r?.state === "error" ? "Could not check for updates: " + (r.message || "unknown error") :
+                   "Checking for updates…");
+          }} style={{ marginLeft: 10, background: "transparent", border: `1px solid ${C.border}`, color: C.muted,
+            borderRadius: 6, padding: "3px 8px", fontSize: 11, cursor: "pointer", fontFamily: "inherit" }}>
+            Check for updates
+          </button>
+        )}
+      </div>
     </div>
   );
 }
@@ -7030,6 +7046,14 @@ function App() {
     return () => window.removeEventListener("tj-toast", onToast);
   }, []);
 
+  // Self-update status from the desktop app (Update ready · Restart)
+  const [updateInfo, setUpdateInfo] = useState({ state: "idle" });
+  useEffect(() => {
+    if (!IS_ELECTRON || !window.electronAPI?.onUpdateStatus) return;
+    window.electronAPI.updateGetStatus?.().then(s => s && setUpdateInfo(s)).catch(() => {});
+    return window.electronAPI.onUpdateStatus(setUpdateInfo);
+  }, []);
+
   useEffect(() => {
     const style = document.createElement("style");
     style.textContent = `@keyframes fadeInUp { from { opacity: 0; transform: translateX(-50%) translateY(12px); } to { opacity: 1; transform: translateX(-50%) translateY(0); } }`;
@@ -7411,6 +7435,25 @@ function App() {
       {showErrorLog && <ErrorLogModal errors={errorLog} onClose={()=>setShowErrorLog(false)} onClear={()=>setErrorLog([])} />}
 
       {/* Toast notification */}
+      {IS_ELECTRON && (updateInfo.state === "ready" || updateInfo.state === "downloading") && (
+        <div style={{
+          position: "fixed", bottom: 76, left: 14, zIndex: 9999, display: "flex", alignItems: "center", gap: 10,
+          background: C.panel, border: `1px solid ${C.accent}`, borderRadius: 10, padding: "8px 12px",
+          fontSize: 12, color: C.text, boxShadow: "0 4px 18px rgba(0,0,0,0.4)",
+        }}>
+          {updateInfo.state === "ready" ? (
+            <>
+              <span>Update ready{updateInfo.version ? ` · v${updateInfo.version}` : ""}</span>
+              <button onClick={() => window.electronAPI.updateInstall()} style={{
+                background: C.accent, color: C.bg, border: "none", borderRadius: 6, padding: "5px 10px",
+                fontSize: 12, fontWeight: 700, cursor: "pointer", fontFamily: "inherit",
+              }}>Restart</button>
+            </>
+          ) : (
+            <span>Downloading update{updateInfo.version ? ` v${updateInfo.version}` : ""}…</span>
+          )}
+        </div>
+      )}
       {toast && (
         <div style={{
           position: "fixed", bottom: 90, left: "50%", transform: "translateX(-50%)",

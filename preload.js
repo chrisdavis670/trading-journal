@@ -22,4 +22,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   candleCacheGet:   ()       => ipcRenderer.invoke('candle-cache-get'),
   candleCacheSet:   (cache)  => ipcRenderer.invoke('candle-cache-set', cache),
   fetchCandlesForDay: (params) => ipcRenderer.invoke('fetch-candles-for-day', params),
+  // Self-update (checks this app's public GitHub releases only)
+  updateGetStatus:  ()       => ipcRenderer.invoke('update-get-status'),
+  updateCheck:      ()       => ipcRenderer.invoke('update-check'),
+  updateInstall:    ()       => ipcRenderer.invoke('update-install'),
+  onUpdateStatus:   (cb)     => { const h = (_, p) => cb(p); ipcRenderer.on('update-status', h); return () => ipcRenderer.removeListener('update-status', h); },
 });

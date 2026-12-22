@@ -62,8 +62,37 @@ function createWindow() {
   });
 }
 
+// ── Self-update from this app's public GitHub releases ───────────────────────
+// Downloads quietly in the background, then the app shows "Update ready · Restart".
+let autoUpdater = null;
+let lastUpdateStatus = { state: 'idle' };
+function sendUpdateStatus(payload) {
+  lastUpdateStatus = payload;
+  try { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('update-status', payload); } catch {}
+}
+function setupAutoUpdate() {
+  if (!app.isPackaged) return; // not when running from source
+  try { ({ autoUpdater } = require('electron-updater')); } catch { return; }
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.on('checking-for-update', () => sendUpdateStatus({ state: 'checking' }));
+  autoUpdater.on('update-available',    (i) => sendUpdateStatus({ state: 'downloading', version: i.version }));
+  autoUpdater.on('update-not-available',()  => sendUpdateStatus({ state: 'uptodate' }));
+  autoUpdater.on('update-downloaded',   (i) => sendUpdateStatus({ state: 'ready', version: i.version }));
+  autoUpdater.on('error',               (e) => sendUpdateStatus({ state: 'error', message: String((e && e.message) || e).slice(0, 200) }));
+  autoUpdater.checkForUpdates().catch(() => {});
+}
+ipcMain.handle('update-get-status', () => lastUpdateStatus);
+ipcMain.handle('update-check', async () => {
+  if (!autoUpdater) return { state: 'unavailable' };
+  try { await autoUpdater.checkForUpdates(); } catch {}
+  return lastUpdateStatus;
+});
+ipcMain.handle('update-install', () => { if (autoUpdater) autoUpdater.quitAndInstall(); });
+
 app.whenReady().then(() => {
   createWindow();
+  setupAutoUpdate();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
