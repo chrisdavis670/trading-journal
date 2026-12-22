@@ -1006,14 +1006,14 @@ function ImportModal({ settings, entries, onClose, onImport }) {
                 <thead>
                   <tr style={{ color: C.muted, textAlign: "left" }}>
                     <th style={{ padding: "6px 8px" }}></th><th style={{ padding: "6px 8px" }}>When</th><th style={{ padding: "6px 8px" }}>Trade</th>
-                    <th style={{ padding: "6px 8px" }}>In → Out</th><th style={{ padding: "6px 8px" }}>Pts</th><th style={{ padding: "6px 8px" }}>P&amp;L</th><th style={{ padding: "6px 8px" }}>File P&amp;L</th><th style={{ padding: "6px 8px" }}>Account</th><th style={{ padding: "6px 8px" }}>How</th>
+                    <th style={{ padding: "6px 8px" }}>In → Out</th><th style={{ padding: "6px 8px" }}>Pts</th><th style={{ padding: "6px 8px" }}>P&amp;L</th><th style={{ padding: "6px 8px" }}>Account</th><th style={{ padding: "6px 8px" }}>How</th>
                   </tr>
                 </thead>
                 <tbody>
                   {res.trades.map((t, i) => {
                     const dup = isDup(t);
                     const sym = futureInfo(t.contract)?.sym || t.contract;
-                    const d = pointsToDollars(t.points, sym, t.contracts);
+                    const d = t.brokerPnl != null ? t.brokerPnl : pointsToDollars(t.points, sym, t.contracts);
                     const ch = accMap[hasAcctCol ? hashAccount(t.account || "") : "__all"] || "";
                     const acctLabel = ch === "__new" ? (newNames[hasAcctCol ? hashAccount(t.account || "") : "__all"] || "New account") : (accounts.find(x => x.id === ch)?.nickname || (ch ? "Account" : "—"));
                     return (
@@ -1024,7 +1024,6 @@ function ImportModal({ settings, entries, onClose, onImport }) {
                         <td style={{ padding: "7px 8px", fontFamily: "'DM Mono', monospace", whiteSpace: "nowrap" }}>{t.avgEntry} → {t.avgExit}</td>
                         <td style={{ padding: "7px 8px", fontFamily: "'DM Mono', monospace", color: t.points >= 0 ? C.accent : C.loss }}>{t.points >= 0 ? "+" : ""}{t.points}</td>
                         <td style={{ padding: "7px 8px", fontFamily: "'DM Mono', monospace", color: d >= 0 ? C.accent : C.loss }}>{fmtDollar(d)}</td>
-                        <td style={{ padding: "7px 8px", fontFamily: "'DM Mono', monospace", color: C.muted }}>{t.brokerPnl != null ? fmtDollar(t.brokerPnl) : "—"}</td>
                         <td style={{ padding: "7px 8px", whiteSpace: "nowrap" }}>{acctLabel}</td>
                         <td style={{ padding: "7px 8px", color: C.muted }}>{t.orderEntry}{t.orderEntry && t.exitType ? " · " : ""}{t.exitType}{(t.entryFills > 1 || t.exitFills > 1) ? ` · ${t.entryFills} in / ${t.exitFills} out` : ""}</td>
                       </tr>
@@ -1034,7 +1033,7 @@ function ImportModal({ settings, entries, onClose, onImport }) {
               </table>
             </div>
             <div style={{ fontSize: 11, color: C.muted, marginTop: 10, lineHeight: 1.6 }}>
-              P&amp;L uses the dollars-per-point and fee you set for each futures contract in Settings. Other markets show points only. Times are shown as your file gave them.
+              P&amp;L is the profit from your file when it has one. Otherwise it is worked out from the dollars-per-point and fee in Settings. Times are shown as your file gave them.
             </div>
             <div style={{ display: "flex", gap: 10, marginTop: 16 }}>
               <button disabled={!chosen.length} onClick={doImport} style={{ ...btn, background: chosen.length ? C.accent : C.border, color: C.onAccent, border: "none" }}>Import {chosen.length} trade{chosen.length === 1 ? "" : "s"}</button>

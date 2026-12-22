@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.16 (Dec 22, 2026)
+- Import preview: one P&L column. It shows the profit from your file when it has one, so it matches your broker. (Before, a second "File P&L" column sat next to a number worked out with the old dollar value.)
+
 ## 1.3.15 (Dec 22, 2026)
 - Fix: the dollars-per-point values in Settings (US30, gold, forex) now apply on every screen (calendar, log, analytics, reports). Before, many screens ignored them. Your imported US30 trades now add up to the broker's dollars.
 - The trade form has an optional "Close time" next to the open time. On a trade imported with only a close time, type your entry time in the Date & Time box and the warning goes away; the close time stays. Trades that have an open time get no warning.
