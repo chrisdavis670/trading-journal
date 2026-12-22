@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.8 (Dec 22, 2026)
+- Tilt and overtrading detector (plain rules, no AI, no cost). Analytics, Tilt shows the days flagged and why: more trades than your cap, re-entry within a few minutes of a loss, bigger size right after a loss, trading after 2 losses in a row, and trading past your daily loss limit. It compares your trades taken after a trigger with your other trades, and shows the focus points and mantras from your Psychology tab.
+- Calendar shows ⚠️ on a flagged day.
+- Settings, Daily & Weekly Goals: max trades per day (default 4) and the re-entry window (default 15 minutes).
+
 ## 1.3.7 (Dec 22, 2026)
 - Quick picks on a new trade: "After I exited, price…" (Reached my TP / Went my way, short of TP / Went against me / Chopped sideways) and "Why I exited" (Hit my plan target / Plan reason / Fear of giving back profit / Impatience / Other). Old trades that already have a Continue / Reverse answer keep showing it.
 - Daily Debrief: quick-pick buttons above the first four questions. The text boxes are still there. Picks are included in the PDF.

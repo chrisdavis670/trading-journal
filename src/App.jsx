@@ -1619,6 +1619,7 @@ function Analytics({ entries, settings, onDrillDown }) {
     ["setups",    "Setups"],
     ["grades",    "Setup Grades"],
     ["mistakes",  "Mistakes"],
+    ["tilt",      "Tilt"],
   ];
 
   const TabBar = () => (
@@ -1823,6 +1824,17 @@ function Analytics({ entries, settings, onDrillDown }) {
     const total = ts.reduce((sum, e) => sum + tradeDollars(e), 0);
     return { tag, count: ts.length, total, avg: ts.length ? total / ts.length : 0 };
   }).filter(r => r.count > 0).sort((a, b) => a.total - b.total);
+  // Tilt / overtrading
+  const tiltDays = detectTilt(entries, settings);
+  const tiltFlagged = tiltDays.filter(d => d.flags.length > 0);
+  const tiltCounts = {};
+  tiltFlagged.forEach(d => new Set(d.flags.map(f => f.code)).forEach(c => { tiltCounts[c] = (tiltCounts[c] || 0) + 1; }));
+  const flaggedIds = new Set(tiltFlagged.flatMap(d => d.flags.map(f => f.tradeId).filter(Boolean)));
+  const flaggedTrades = entries.filter(e => flaggedIds.has(e.id));
+  const otherTrades = entries.filter(e => !flaggedIds.has(e.id));
+  const sumD = arr => arr.reduce((t, e) => t + tradeDollars(e), 0);
+  const psychPoints = (() => { try { return (JSON.parse(localStorage.getItem("psychology_profile") || "null") || {}).weakPoints || []; } catch { return []; } })();
+  const TILT_NAMES = { over: "Over your daily trade cap", quick: "Quick re-entry after a loss", size: "Bigger size after a loss", streak: "Traded after 2+ losses in a row", limit: "Traded past the daily loss limit" };
   // Exit patterns (quick picks)
   const groupBy = key => {
     const m = new Map();
@@ -2261,6 +2273,54 @@ function Analytics({ entries, settings, onDrillDown }) {
               );
             })()}
           </>
+        )}
+      </div>
+    ),
+
+    tilt: (
+      <div style={{ display: "grid", gridTemplateColumns: "1fr", gap: 14 }}>
+        <Card title="⚠️ Tilt & overtrading">
+          <div style={{ fontSize: 12, color: C.muted, marginBottom: 12, lineHeight: 1.6 }}>
+            Plain rules, no AI. Looks for more trades than your cap, a quick re-entry after a loss, a bigger size after a loss, trading after 2 losses in a row, and trading past your daily loss limit. Set the limits in Settings, Daily &amp; Weekly Goals.
+          </div>
+          {tiltDays.length === 0 ? (
+            <div style={{ color: C.muted, textAlign: "center", padding: "24px 0" }}>No trades yet.</div>
+          ) : (
+            <>
+              <StatRow label="Days flagged" val={`${tiltFlagged.length} of ${tiltDays.length}`} color={tiltFlagged.length ? C.yellow : C.accent} />
+              {Object.keys(TILT_NAMES).filter(k => tiltCounts[k]).map(k => <StatRow key={k} label={TILT_NAMES[k]} val={`${tiltCounts[k]} day${tiltCounts[k] === 1 ? "" : "s"}`} />)}
+              {flaggedTrades.length > 0 && (
+                <div style={{ marginTop: 12, fontSize: 13, lineHeight: 1.7 }}>
+                  Trades taken right after a trigger: <strong>{flaggedTrades.length}</strong>, {fmtDollar(sumD(flaggedTrades))} in total ({fmtDollar(sumD(flaggedTrades) / flaggedTrades.length)} each).
+                  {otherTrades.length > 0 && <> Your other trades: {fmtDollar(sumD(otherTrades) / otherTrades.length)} each.</>}
+                </div>
+              )}
+            </>
+          )}
+        </Card>
+        {tiltFlagged.length > 0 && (
+          <Card title="Flagged days">
+            {tiltFlagged.slice().reverse().slice(0, 30).map(d => (
+              <div key={d.day} onClick={() => drillDown(`${d.day} trades`, x => (x.dateTime || "").slice(0, 10) === d.day)} style={{ padding: "10px 0", borderBottom: `1px solid ${C.border}`, cursor: "pointer" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, fontWeight: 600 }}>
+                  <span>{d.day} · {d.trades.length} trade{d.trades.length === 1 ? "" : "s"}</span>
+                  <span style={{ fontFamily: "'DM Mono', monospace", color: d.pnl >= 0 ? C.accent : C.loss }}>{fmtDollar(d.pnl)}</span>
+                </div>
+                {d.flags.map((f, i) => <div key={i} style={{ fontSize: 12, color: C.muted, marginTop: 3 }}>⚠ {f.text}</div>)}
+              </div>
+            ))}
+          </Card>
+        )}
+        {psychPoints.length > 0 && tiltFlagged.length > 0 && (
+          <Card title="🧠 Your own focus points">
+            <div style={{ fontSize: 12, color: C.muted, marginBottom: 10 }}>From your Psychology tab. Read these before your next session.</div>
+            {psychPoints.slice(0, 4).map((w, i) => (
+              <div key={w.id || i} style={{ padding: "8px 0", borderBottom: `1px solid ${C.border}` }}>
+                <div style={{ fontSize: 13, fontWeight: 600 }}>{w.label}</div>
+                {w.mantra && <div style={{ fontSize: 12, color: "#a78bfa", fontStyle: "italic", marginTop: 3 }}>"{w.mantra}"</div>}
+              </div>
+            ))}
+          </Card>
         )}
       </div>
     ),
@@ -3026,6 +3086,36 @@ function futuresFee(instrument, lots) {
   return f ? (parseFloat(f.fee) || 0) * n : 0;
 }
 
+// ── TILT / OVERTRADING DETECTOR ──────────────────────────────────────────────
+// Plain rules, no AI. Looks at each day's trades in time order.
+function detectTilt(entries, settings) {
+  const maxTrades = parseFloat(settings?.maxTradesPerDay) > 0 ? parseFloat(settings.maxTradesPerDay) : 4;
+  const reMin = parseFloat(settings?.reentryMinutes) > 0 ? parseFloat(settings.reentryMinutes) : 15;
+  const dLoss = parseFloat(settings?.dailyLossLimit) > 0 ? parseFloat(settings.dailyLossLimit) : 0;
+  const money = e => pointsToDollars(parseFloat(e.tradePipCount) || 0, e.instrument, e.lotSize, settings);
+  const byDay = {};
+  entries.forEach(e => { const d = (e.dateTime || "").slice(0, 10); if (d) (byDay[d] = byDay[d] || []).push(e); });
+  const days = [];
+  Object.keys(byDay).sort().forEach(day => {
+    const list = byDay[day].slice().sort((a, b) => (a.dateTime || "").localeCompare(b.dateTime || ""));
+    const flags = []; // { code, text, tradeId }
+    if (list.length > maxTrades) flags.push({ code: "over", text: `${list.length} trades (your cap is ${maxTrades})` });
+    let running = 0, streak = 0;
+    list.forEach((e, i) => {
+      const prev = list[i - 1];
+      const t = new Date(e.dateTime).getTime(), pt = prev ? new Date(prev.dateTime).getTime() : 0;
+      const prevLoss = prev && money(prev) < 0;
+      if (prevLoss && t - pt >= 0 && (t - pt) / 60000 <= reMin) flags.push({ code: "quick", text: `Re-entered within ${reMin} min of a losing trade (${(e.dateTime || "").slice(11, 16)})`, tradeId: e.id });
+      if (prevLoss && (parseFloat(e.lotSize) || 0) > (parseFloat(prev.lotSize) || 0)) flags.push({ code: "size", text: `Bigger size right after a loss (${prev.lotSize} to ${e.lotSize}) at ${(e.dateTime || "").slice(11, 16)}`, tradeId: e.id });
+      if (streak >= 2) flags.push({ code: "streak", text: `Traded again after ${streak} losses in a row (${(e.dateTime || "").slice(11, 16)})`, tradeId: e.id });
+      if (dLoss && running <= -dLoss) flags.push({ code: "limit", text: `Traded after hitting the daily loss limit (${(e.dateTime || "").slice(11, 16)})`, tradeId: e.id });
+      const m = money(e); running += m; streak = m < 0 ? streak + 1 : 0;
+    });
+    days.push({ day, trades: list, flags, pnl: running });
+  });
+  return days;
+}
+
 function pipValuePerLot(instrument, settings) {
   const fut = futureInfo(instrument);
   if (fut) return parseFloat(fut.perPt) || 0;
@@ -3569,6 +3659,8 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
           { k: "dailyPointTarget", label: "Daily point target", unit: "pts", ph: "100" },
           { k: "weeklyLossLimit", label: "Weekly loss limit", unit: "$", ph: "" },
           { k: "weeklyPointTarget", label: "Weekly point target", unit: "pts", ph: "" },
+          { k: "maxTradesPerDay", label: "Max trades per day (tilt check)", unit: "", ph: "4" },
+          { k: "reentryMinutes", label: "Quick re-entry window after a loss", unit: "min", ph: "15" },
         ].map(g => (
           <div key={g.k} style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
             <span style={{ flex: 1, fontSize: 13 }}>{g.label}</span>
@@ -3923,6 +4015,8 @@ function CalendarView({ entries, settings, onSelectDay, onSelectWeek }) {
   // Goals from Settings (all optional). Loss limits are dollars, targets are points.
   const num = v => { const n = parseFloat(v); return isFinite(n) && n > 0 ? n : 0; };
   const goals = { dLoss: num(settings?.dailyLossLimit), dPts: num(settings?.dailyPointTarget), wLoss: num(settings?.weeklyLossLimit), wPts: num(settings?.weeklyPointTarget) };
+  const tiltByDay = {};
+  detectTilt(entries, settings).forEach(d => { if (d.flags.length) tiltByDay[d.day] = d.flags.map(f => f.text).join("; "); });
   const hasGoals = goals.dLoss || goals.dPts || goals.wLoss || goals.wPts;
   // "breach" beats "hit" if both happen
   const goalFlag = (pnl, pts, lossLim, ptsTarget) =>
@@ -4015,9 +4109,9 @@ function CalendarView({ entries, settings, onSelectDay, onSelectWeek }) {
           style={{ background: "transparent", color: C.muted, border: `1px solid ${C.border}`, borderRadius: 6, padding: "6px 16px", cursor: "pointer", fontSize: 16 }}>→</button>
       </div>
 
-      {hasGoals ? (
+      {(hasGoals || Object.keys(tiltByDay).length) ? (
         <div style={{ fontSize: 11, color: C.muted, marginBottom: 10, textAlign: "center" }}>
-          🎯 target reached &nbsp;·&nbsp; 🛑 loss limit reached
+          🎯 target reached &nbsp;·&nbsp; 🛑 loss limit reached &nbsp;·&nbsp; ⚠️ tilt or overtrading (see Analytics, Tilt)
         </div>
       ) : null}
 
@@ -4055,6 +4149,7 @@ function CalendarView({ entries, settings, onSelectDay, onSelectWeek }) {
               }, 0);
               const isToday = key === todayStr;
               const flag = dayEntries.length ? goalFlag(pnl, netPts, goals.dLoss, goals.dPts) : "";
+              const tilted = tiltByDay[key];
 
               return (
                 <div key={di}
@@ -4088,6 +4183,7 @@ function CalendarView({ entries, settings, onSelectDay, onSelectWeek }) {
                       <div style={{ fontSize: 10, fontFamily: "'DM Mono', monospace", color: light ? C.muted : "rgba(255,255,255,0.7)", marginTop: 2, display: narrow ? "none" : "block" }}>
                         {netPts >= 0 ? "+" : ""}{round2(netPts)} pts
                       </div>
+                      {tilted && <div title={tilted} style={{ fontSize: narrow ? 10 : 11, marginTop: 2 }}>⚠️</div>}
                       {flag && <div title={flag === "hit" ? "Daily point target reached" : "Daily loss limit reached"} style={{ fontSize: narrow ? 10 : 11, marginTop: 2 }}>{flag === "hit" ? "🎯" : "🛑"}</div>}
                     </div>
                   )}
