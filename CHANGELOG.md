@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.41
+- New "↗ TradingView" button on each Log ticket, next to Replay. It opens the trade's contract in your browser (your saved layout for that market if you saved one).
+- The Replay screen also has a "↗ TradingView" button in the top bar, so it no longer depends on the chart state.
+
 ## 1.3.40
 - The TradingView button uses only the link saved for that trade's own market (MYM trade uses the MYM link, YM trade the YM link). With no link saved it opens a plain chart of that market on the trade's contract.
 

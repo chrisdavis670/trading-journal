@@ -3485,6 +3485,11 @@ TRADE:
                     borderRadius: 6, padding: "6px 12px", cursor: "pointer", fontSize: 11,
                     fontFamily: "inherit", whiteSpace: "nowrap",
                   }}>📈 Replay</button>
+                  <button onClick={ev => {ev.stopPropagation(); openTradeOnTradingView(entry, settings);}} title="Open this trade's contract on TradingView" style={{
+                    background: "transparent", color: "#3b82f6", border: `1px solid #3b82f644`,
+                    borderRadius: 6, padding: "6px 12px", cursor: "pointer", fontSize: 11,
+                    fontFamily: "inherit", whiteSpace: "nowrap",
+                  }}>↗ TradingView</button>
                   <button onClick={ev => {ev.stopPropagation(); exportTradePDF(entry);}} style={{
                     background: "transparent", color: C.muted, border: `1px solid ${C.border}`,
                     borderRadius: 6, padding: "6px 12px", cursor: "pointer", fontSize: 11,
@@ -5433,6 +5438,21 @@ const TF_OPTIONS = [
   { label: "4H",  cap: "HOUR_4",    seconds: 14400 },
 ];
 
+// Open a trade on TradingView in the browser. Uses the chart link saved for that market in Settings (Chart URLs for Replay)
+// with the symbol swapped to the trade's own contract; with no link saved it opens a plain chart of that contract.
+function openTradeOnTradingView(e, settings) {
+  const symbol = toTVSymbol(e.contract || e.instrument);   // exact contract (MYMH7 -> MYMH2027) when imported, otherwise the continuous chart
+  const urls = settings?.chartUrls || {};
+  const root = String(futureInfo(e.instrument)?.sym || e.instrument || "").toUpperCase();
+  const saved = String(urls[root] || "").trim();
+  let url = `https://www.tradingview.com/chart/?symbol=${encodeURIComponent(symbol)}&interval=15`;
+  if (/^https:\/\/([a-z]+\.)?tradingview\.com\/chart\/[A-Za-z0-9]+/i.test(saved)) {
+    try { const u = new URL(saved); u.searchParams.set("symbol", symbol); url = u.toString(); } catch (_) {}
+  }
+  if (IS_ELECTRON && window.electronAPI?.openExternal) window.electronAPI.openExternal(url);
+  else window.open(url, "_blank");
+}
+
 function toTVSymbol(instrument) {
   // Capital.com CFD symbols on TradingView
   const map = {
@@ -5859,19 +5879,7 @@ function TradeReplayModal({ entry: initialEntry, onClose, settings }) {
   const progress = Math.round((postEntryCount / postEntryTotal) * 100);
   const canStep = visibleCount < (exitIdx || allCandles.length);
 
-  function openInBrowser() {
-    const symbol = toTVSymbol(e.contract || e.instrument);   // exact contract (MYMH7) when the trade was imported, otherwise the continuous chart
-    // Your saved chart layout (Settings, Chart URLs for Replay) opens with your indicators; the symbol is swapped for this trade's contract.
-    const urls = settings?.chartUrls || {};
-    const root = String(futureInfo(e.instrument)?.sym || e.instrument || "").toUpperCase();
-    const saved = String(urls[root] || "").trim();   // only this market's own link; none saved means the default chart for this market
-    let url = `https://www.tradingview.com/chart/?symbol=${encodeURIComponent(symbol)}&interval=15`;
-    if (/^https:\/\/([a-z]+\.)?tradingview\.com\/chart\/[A-Za-z0-9]+/i.test(saved)) {
-      try { const u = new URL(saved); u.searchParams.set("symbol", symbol); url = u.toString(); } catch (_) {}
-    }
-    if (IS_ELECTRON && window.electronAPI?.openExternal) window.electronAPI.openExternal(url);
-    else window.open(url, "_blank");
-  }
+  function openInBrowser() { openTradeOnTradingView(e, settings); }
 
   return (
     <div style={{
@@ -5900,6 +5908,10 @@ function TradeReplayModal({ entry: initialEntry, onClose, settings }) {
             {e.dateTime?.replace("T", " ")?.slice(0, 16)} · {e.session}
           </span>
         </div>
+        <button onClick={openInBrowser} title="Open this trade's contract on TradingView in your browser" style={{
+          background: "transparent", color: "#3b82f6", border: "1px solid #3b82f666", borderRadius: 8, padding: "5px 12px",
+          cursor: "pointer", fontSize: 13, fontFamily: "inherit", fontWeight: 700, flexShrink: 0, whiteSpace: "nowrap",
+        }}>↗ TradingView</button>
 
         {[
           { label: "ENTRY", key: "entryPrice", color: C.text },
