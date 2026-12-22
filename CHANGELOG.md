@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.36
+- Each open account in Settings has a "Done" button at the bottom that closes it (changes were already saved as you type). "Hide" at the top still works.
+
 ## 1.3.35
 - Trade dollars are now whole cents with halves rounded up, like the broker (32.07 points x 0.5 lot x $5 = 80.175 shows as $80.18, not $80.17).
 - When an imported file has the broker's own profit column and it matches our math within 5 cents, the broker's exact cents are used, so balances match the broker.

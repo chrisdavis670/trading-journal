@@ -4335,6 +4335,8 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
                 )}
               </div>
               <div style={{ fontSize: 11, color: C.muted, marginTop: 4 }}>Leave empty to use the shared fees under Futures Contracts. Check your firm's commission page for the rates.</div>
+              <button onClick={() => setOpenAccts(o => ({ ...o, [a.id]: false }))}
+                style={{ marginTop: 12, width: "100%", background: C.accent, border: "none", color: "#000", borderRadius: 8, padding: "10px 14px", cursor: "pointer", fontFamily: "inherit", fontWeight: 700, fontSize: 13 }}>Done (changes are saved as you type)</button>
               </>}
             </div>
           );
