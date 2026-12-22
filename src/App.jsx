@@ -179,6 +179,23 @@ function calcTradeNumbers(entry, tp, sl, exit, direction) {
 }
 
 // Default SL/TP (in points) for trades whose file had none. Marked tpIsDefault / slIsDefault so they are never mistaken for real orders.
+// Account contract limits. Minis and micros count together the way prop firms do: 10 micros = 1 mini.
+function isMicroSym(instrument) {
+  const f = futureInfo(instrument);
+  if (!f) return false;
+  return /micro/i.test(f.name || "") || /^M(YM|ES|NQ|2K|GC|CL|6[A-Z])$/i.test(f.sym);
+}
+function accountLimits(a) {
+  const mini = parseFloat(a?.maxMini) > 0 ? parseFloat(a.maxMini) : (parseFloat(a?.maxContracts) > 0 ? parseFloat(a.maxContracts) : 0);
+  const micro = parseFloat(a?.maxMicro) > 0 ? parseFloat(a.maxMicro) : (mini ? mini * 10 : 0);
+  return { mini, micro };
+}
+function overAccountMax(e, a) {
+  const { mini, micro } = accountLimits(a);
+  const lots = parseFloat(e.lotSize) || 0;
+  if (!mini || !futureInfo(e.instrument)) return false;
+  return isMicroSym(e.instrument) ? lots > micro : lots > mini;
+}
 function defaultStopFor(settings, instrument) {
   if (!settings || settings.defaultStopsOn === false) return null;
   const sym = (futureInfo(instrument)?.sym || String(instrument || "")).toUpperCase();
@@ -1085,7 +1102,8 @@ function StartScreen({ settings, onOpen }) {
     ...(account ? [
       [`${account.nickname}: daily loss limit`, num(account.dailyLossLimit) && `$${num(account.dailyLossLimit)}`],
       [`${account.nickname}: max drawdown`, num(account.maxDrawdown) && `$${num(account.maxDrawdown)}`],
-      [`${account.nickname}: max contracts`, num(account.maxContracts) && String(num(account.maxContracts))],
+      [`${account.nickname}: max contracts`, (() => { const l = accountLimits(account); return l.mini ? `${l.mini} mini or ${l.micro} micro` : null; })()],
+      [`${account.nickname}: account size`, num(account.size) && `$${Number(num(account.size)).toLocaleString("en-US")}`],
       [`${account.nickname}: profit target`, num(account.profitTarget) && `$${num(account.profitTarget)}`],
     ] : []),
   ].filter(r => r[1]);
@@ -2245,7 +2263,7 @@ function Analytics({ entries, settings, onDrillDown }) {
     ts.forEach(e => {
       const m = tradeDollars(e); cum += m; peak = Math.max(peak, cum); dd = Math.max(dd, peak - cum);
       const d = (e.dateTime || "").slice(0, 10); perDay[d] = (perDay[d] || 0) + m;
-      if (parseFloat(a.maxContracts) > 0 && (parseFloat(e.lotSize) || 0) > parseFloat(a.maxContracts)) overContracts++;
+      if (overAccountMax(e, a)) overContracts++;
     });
     const days = Object.entries(perDay);
     const lim = parseFloat(a.dailyLossLimit) > 0 ? parseFloat(a.dailyLossLimit) : 0;
@@ -2709,7 +2727,7 @@ function Analytics({ entries, settings, onDrillDown }) {
         {acctStats.length === 0 ? (
           <Card title="🏦 Accounts"><div style={{ color: C.muted, textAlign: "center", padding: "24px 0", lineHeight: 1.7 }}>No accounts yet. Add one in Settings, Your trading, Prop Firm Accounts. Use a nickname only.</div></Card>
         ) : acctStats.map(({ a, n, net, dd, worst, overLimitDays, overContracts }) => (
-          <Card key={a.id} title={`🏦 ${a.nickname || "Account"}`}>
+          <Card key={a.id} title={`🏦 ${a.nickname || "Account"}${parseFloat(a.size) > 0 ? " · $" + Number(parseFloat(a.size)).toLocaleString("en-US") : ""}`}>
             <StatRow label="Trades" val={n} />
             <StatRow label="Net P&L" val={fmtDollar(net)} color={net >= 0 ? C.accent : C.loss} />
             {parseFloat(a.profitTarget) > 0 && <StatRow label="Progress to profit target" val={`${fmtDollar(net)} of $${a.profitTarget}`} />}
@@ -2717,7 +2735,7 @@ function Analytics({ entries, settings, onDrillDown }) {
             <StatRow label="Biggest drop from a peak" val={fmtDollar(-dd)} color={parseFloat(a.maxDrawdown) > 0 && dd >= parseFloat(a.maxDrawdown) ? C.loss : C.text} />
             {parseFloat(a.maxDrawdown) > 0 && dd >= parseFloat(a.maxDrawdown) && <div style={{ fontSize: 12, color: C.loss, padding: "8px 0" }}>⚠ That is past this account's max drawdown of ${a.maxDrawdown}.</div>}
             {overLimitDays.length > 0 && <div style={{ fontSize: 12, color: C.loss, padding: "8px 0" }}>⚠ Days at or past the daily loss limit: {overLimitDays.join(", ")}</div>}
-            {overContracts > 0 && <div style={{ fontSize: 12, color: C.loss, padding: "8px 0" }}>⚠ {overContracts} trade{overContracts === 1 ? "" : "s"} above the max of {a.maxContracts} contracts.</div>}
+            {overContracts > 0 && <div style={{ fontSize: 12, color: C.loss, padding: "8px 0" }}>⚠ {overContracts} trade{overContracts === 1 ? "" : "s"} above the account max of {accountLimits(a).mini} mini or {accountLimits(a).micro} micro contracts.</div>}
             <div style={{ fontSize: 11, color: C.muted, marginTop: 8 }}>Drawdown here is measured from your best point in this journal, not from the firm's own rules. Check the firm's rules for how it measures.</div>
           </Card>
         ))}
@@ -3965,7 +3983,7 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
                   style={{ background: "transparent", border: `1px solid ${C.border}`, color: C.muted, borderRadius: 6, padding: "6px 10px", cursor: "pointer", fontFamily: "inherit" }}>✕</button>
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-                {[["dailyLossLimit", "Daily loss limit $"], ["maxDrawdown", "Max drawdown $"], ["profitTarget", "Profit target $"], ["maxContracts", "Max contracts"]].map(([k, label]) => (
+                {[["size", "Account size $ (for example 50000)"], ["dailyLossLimit", "Daily loss limit $"], ["maxDrawdown", "Max drawdown $"], ["profitTarget", "Profit target $"], ["maxMini", "Max contracts: minis (YM, ES, NQ)"], ["maxMicro", "Max contracts: micros (MYM, MES, MNQ). Blank = 10 × minis"]].map(([k, label]) => (
                   <label key={k} style={{ fontSize: 11, color: C.muted }}>{label}
                     <input type="number" min="0" value={a[k] ?? ""} onChange={e => upd(k, e.target.value)} style={{ ...inputStyle, marginTop: 4, fontFamily: "'DM Mono',monospace" }} />
                   </label>

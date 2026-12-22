@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.23 (Dec 22, 2026)
+- Prop accounts: new "Account size $" and separate max contracts for minis (YM, ES, NQ) and micros (MYM, MES, MNQ). Leave the micro box blank and it is 10 times the minis. Example: Lucid 50k = 50000, 4 minis, 40 micros. The account size shows in Analytics, Accounts and the pre-trade reminder, and trades over the right limit are flagged. An old single "Max contracts" number still works as the mini limit.
+
 ## 1.3.22 (Dec 22, 2026)
 - Settings: every section starts closed, including Appearance.
 
