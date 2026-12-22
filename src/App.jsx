@@ -3584,6 +3584,23 @@ function entryDollars(e, pts) {
   const lots = parseFloat(e.lotSize) || 0;
   return base + futuresFee(e.instrument, lots) - 2 * (parseFloat(row.perSide) || 0) * lots;
 }
+// Drawdown floor. static: start - amount. trailing: highest balance - amount (never lower than the start floor).
+// trailLock: trails until profit reaches the amount, then stays at start + lock level.
+function drawdownStatus(a, sortedTrades) {
+  const dd = parseFloat(a.maxDrawdown), start = parseFloat(a.startBalance);
+  const type = a.ddType || "";
+  if (!(dd > 0) || !isFinite(start) || !type) return null;
+  let bal = start, peak = start;
+  sortedTrades.forEach(e => { bal += entryDollars(e, parseFloat(e.tradePipCount) || 0); peak = Math.max(peak, bal); });
+  const lockAt = start + (parseFloat(a.ddLockOffset) || 0);
+  let floor = start - dd, locked = false;
+  if (type === "trailing") floor = Math.max(start - dd, peak - dd);
+  else if (type === "trailLock") {
+    if (peak - start >= dd) { floor = lockAt; locked = true; }
+    else floor = Math.max(start - dd, peak - dd);
+  }
+  return { type, floor, locked, bal, peak, room: bal - floor };
+}
 // Balance = starting balance + deposits/withdrawals + the journal's net result for that account.
 function accountBalance(a, entries) {
   const start = parseFloat(a.startBalance);
@@ -3722,6 +3739,7 @@ function AccountsView({ entries, settings }) {
           const wdN = pos(a.winDaysCount), wdMin = pos(a.winDayMin);
           const wd = wdN ? days.filter(x => x.v >= (wdMin || 0.01)).length : 0;
           const lim = accountLimits(a);
+          const ddS = drawdownStatus(a, ts);
           return (
             <div key={a.id} style={{ background: C.panel, border: `1px solid ${C.border}`, borderRadius: 12, padding: 18, opacity: a.closed ? 0.7 : 1 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
@@ -3738,7 +3756,9 @@ function AccountsView({ entries, settings }) {
                 </div>
               )}
               {dll > 0 && <Row label="Daily loss limit" val={`${fmtDollar(Math.min(0, today))} of -$${dll.toLocaleString("en-US")}`} color={today <= -dll ? C.loss : C.text} />}
-              {mdd > 0 && <Row label="Biggest drop from a peak" val={`${fmtDollar(-dd)} of -$${mdd.toLocaleString("en-US")}`} color={dd >= mdd ? C.loss : C.text} note="Measured from your best point in this journal. The firm's own drawdown rule may differ." />}
+              {ddS && <Row label={`Drawdown floor (${{ static: "fixed", trailing: "trailing", trailLock: ddS.locked ? "trailing, now locked" : "trailing until it locks" }[ddS.type]})`} val={money(ddS.floor)} color={ddS.room <= 0 ? C.loss : C.text}
+                note={`Balance ${money(ddS.bal)}. Room before the floor: ${money(Math.max(0, ddS.room))}${ddS.room <= 0 ? ". The floor is hit." : ""}${ddS.type !== "static" && !ddS.locked ? ` Highest balance so far ${money(ddS.peak)}.` : ""} Updates when a trade closes; open trades are not counted.`} />}
+              {mdd > 0 && !ddS && <Row label="Biggest drop from a peak" val={`${fmtDollar(-dd)} of -$${mdd.toLocaleString("en-US")}`} color={dd >= mdd ? C.loss : C.text} note="Measured from your best point in this journal. The firm's own drawdown rule may differ." />}
               {cons > 0 && (
                 <>
                   <Row label={`Consistency: best day vs total profit (limit ${cons}%)`} val={cum > 0 ? `${pct.toFixed(0)}%` : "—"} color={checked && pct > cons ? C.loss : C.text}
@@ -4150,6 +4170,19 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
                 <label style={{ fontSize: 11, color: C.muted }}>Starting balance $
                   <input type="number" value={a.startBalance ?? ""} onChange={e => upd("startBalance", e.target.value)} placeholder="50000" style={{ ...inputStyle, marginTop: 4, fontFamily: "'DM Mono',monospace" }} />
                 </label>
+                <label style={{ fontSize: 11, color: C.muted }}>Drawdown type (uses "Max drawdown $" above)
+                  <select value={a.ddType || ""} onChange={e => upd("ddType", e.target.value)} style={{ ...inputStyle, marginTop: 4 }}>
+                    <option value="">Not tracked (just show biggest drop)</option>
+                    <option value="static">Fixed (start minus the amount)</option>
+                    <option value="trailing">Trailing (follows your highest balance)</option>
+                    <option value="trailLock">Trailing, then locks</option>
+                  </select>
+                </label>
+                {a.ddType === "trailLock" ? (
+                  <label style={{ fontSize: 11, color: C.muted }}>Locks at starting balance plus $ (once profit reaches the drawdown amount)
+                    <input type="number" value={a.ddLockOffset ?? ""} onChange={e => upd("ddLockOffset", e.target.value)} placeholder="100" style={{ ...inputStyle, marginTop: 4, fontFamily: "'DM Mono',monospace" }} />
+                  </label>
+                ) : <div />}
                 <label style={{ fontSize: 11, color: C.muted }}>Count trades from (optional)
                   <input type="date" value={a.startDate || ""} onChange={e => upd("startDate", e.target.value)} style={{ ...inputStyle, marginTop: 4 }} />
                 </label>

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.28 (Dec 22, 2026)
+- Drawdown types per account (Settings, Prop Firm Accounts): Fixed (start minus the amount, for example 48,000 on a 50k), Trailing (follows your highest balance), or Trailing then locks (trails until profit reaches the drawdown amount, then stays at starting balance plus a lock amount, for example 50,100). The Accounts tab shows the floor, your balance and the room left, and turns red at the floor. It counts closed trades only. Leave the type blank to keep the old "biggest drop" line.
+- Every rule on an account is optional and only shows on its card when filled in (consistency, winning days, drawdown, limits).
+
 ## 1.3.27 (Dec 22, 2026)
 - New Accounts tab (between Analytics and Psychology) with one card per account: type and size, balance now, net P&L, today, progress to profit target, daily loss limit used, biggest drop vs max drawdown, consistency (best day as a plain % of total profit, the one-day cap and room left today), winning-days progress, and max contracts. "Show closed accounts" brings back old stages.
 - New per-account rule: "Winning days needed" and "A winning day = at least $" (for example 5 days of $150 on a funded stage). Each stage is its own account, so eval can have the consistency rule and funded the winning-days rule.
