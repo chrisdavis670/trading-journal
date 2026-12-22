@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.29 (Dec 22, 2026)
+- With "All accounts" the calendar and Analytics use your general rules. With one account picked they use that account's own: its daily loss limit drives the 🛑 and the tilt warnings (Calendar and Analytics, Tilt), and the calendar header shows its drawdown floor with the room left, the most you can make in one day (consistency) with what is left today, and its daily loss limit. An account without its own limit falls back to the general one.
+
 ## 1.3.28 (Dec 22, 2026)
 - Drawdown types per account (Settings, Prop Firm Accounts): Fixed (start minus the amount, for example 48,000 on a 50k), Trailing (follows your highest balance), or Trailing then locks (trails until profit reaches the drawdown amount, then stays at starting balance plus a lock amount, for example 50,100). The Accounts tab shows the floor, your balance and the room left, and turns red at the floor. It counts closed trades only. Leave the type blank to keep the old "biggest drop" line.
 - Every rule on an account is optional and only shows on its card when filled in (consistency, winning days, drawdown, limits).

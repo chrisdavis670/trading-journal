@@ -2290,7 +2290,7 @@ function Analytics({ entries: allEntries, settings, onDrillDown }) {
     return { a, best, today, n: ts.length, net: cum, dd, worst: days.length ? Math.min(...days.map(x => x[1])) : 0, overLimitDays: lim ? days.filter(x => x[1] <= -lim).map(x => x[0]) : [], overContracts };
   });
   // Tilt / overtrading
-  const tiltDays = detectTilt(entries, settings);
+  const tiltDays = detectTilt(entries, settingsForAccount(settings, acctList.find(x => x.id === acct)));
   const tiltFlagged = tiltDays.filter(d => d.flags.length > 0);
   const tiltCounts = {};
   tiltFlagged.forEach(d => new Set(d.flags.map(f => f.code)).forEach(c => { tiltCounts[c] = (tiltCounts[c] || 0) + 1; }));
@@ -3601,6 +3601,17 @@ function drawdownStatus(a, sortedTrades) {
   }
   return { type, floor, locked, bal, peak, room: bal - floor };
 }
+// Settings as seen through one account: its own daily loss limit replaces the general one.
+function settingsForAccount(settings, a) {
+  if (!a) return settings;
+  const l = parseFloat(a.dailyLossLimit);
+  return l > 0 ? { ...settings, dailyLossLimit: l } : settings;
+}
+// Account trades in time order, from its start date.
+function accountTrades(a, entries) {
+  const from = a.startDate || "";
+  return entries.filter(e => e.accountId === a.id && (!from || (e.dateTime || "").slice(0, 10) >= from)).slice().sort((x, y) => (x.dateTime || "").localeCompare(y.dateTime || ""));
+}
 // Balance = starting balance + deposits/withdrawals + the journal's net result for that account.
 function accountBalance(a, entries) {
   const start = parseFloat(a.startBalance);
@@ -4814,9 +4825,10 @@ function CalendarView({ entries: allEntries, settings, onSelectDay, onSelectWeek
   const calCols = `repeat(7,minmax(0,1fr)) ${narrow ? "52px" : "80px"}`;
   // Goals from Settings (all optional). Loss limits are dollars, targets are points.
   const num = v => { const n = parseFloat(v); return isFinite(n) && n > 0 ? n : 0; };
-  const goals = { dLoss: num(settings?.dailyLossLimit), dPts: num(settings?.dailyPointTarget), wLoss: num(settings?.weeklyLossLimit), wPts: num(settings?.weeklyPointTarget) };
+  const effSettings = settingsForAccount(settings, selAcct);
+  const goals = { dLoss: num(effSettings?.dailyLossLimit), dPts: num(settings?.dailyPointTarget), wLoss: num(settings?.weeklyLossLimit), wPts: num(settings?.weeklyPointTarget) };
   const tiltByDay = {};
-  detectTilt(entries, settings).forEach(d => { if (d.flags.length) tiltByDay[d.day] = d.flags.map(f => f.text).join("; "); });
+  detectTilt(entries, effSettings).forEach(d => { if (d.flags.length) tiltByDay[d.day] = d.flags.map(f => f.text).join("; "); });
   const hasGoals = goals.dLoss || goals.dPts || goals.wLoss || goals.wPts;
   // "breach" beats "hit" if both happen
   const goalFlag = (pnl, pts, lossLim, ptsTarget) =>
@@ -4900,6 +4912,20 @@ function CalendarView({ entries: allEntries, settings, onSelectDay, onSelectWeek
             </span>
           )}
           {selAcct && !bal && <span style={{ fontSize: 12, color: C.muted }}>Add a starting balance in Settings to see its balance here.</span>}
+          {selAcct && (() => {
+            const ts = accountTrades(selAcct, allEntries);
+            const dd = drawdownStatus(selAcct, ts);
+            const tgt = parseFloat(selAcct.profitTarget), cp = parseFloat(selAcct.consistencyPct);
+            const cap = tgt > 0 && cp > 0 ? tgt * cp / 100 : 0;
+            const tk = new Date(); const key = `${tk.getFullYear()}-${String(tk.getMonth() + 1).padStart(2, "0")}-${String(tk.getDate()).padStart(2, "0")}`;
+            const today = ts.filter(e => (e.dateTime || "").slice(0, 10) === key).reduce((x, e) => x + entryDollars(e, parseFloat(e.tradePipCount) || 0), 0);
+            const bits = [];
+            if (dd) bits.push(<span key="f" style={{ color: dd.room <= 0 ? C.loss : C.text }}>Drawdown floor <strong>${dd.floor.toLocaleString("en-US", { maximumFractionDigits: 2 })}</strong> ({dd.room > 0 ? "$" + dd.room.toLocaleString("en-US", { maximumFractionDigits: 2 }) + " room" : "hit"})</span>);
+            if (cap) bits.push(<span key="c">Most in one day <strong>${cap.toLocaleString("en-US")}</strong> (${Math.max(0, cap - Math.max(0, today)).toLocaleString("en-US", { maximumFractionDigits: 2 })} left today)</span>);
+            const dl = parseFloat(selAcct.dailyLossLimit);
+            if (dl > 0) bits.push(<span key="d">Daily loss limit <strong>${dl.toLocaleString("en-US")}</strong></span>);
+            return bits.length ? <div style={{ width: "100%", fontSize: 12, color: C.muted, display: "flex", gap: 16, flexWrap: "wrap", fontFamily: "'DM Mono', monospace" }}>{bits}</div> : null;
+          })()}
         </div>
       )}
       {/* Month summary bar */}
