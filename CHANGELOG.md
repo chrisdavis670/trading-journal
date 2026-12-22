@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.7 (Dec 22, 2026)
+- Quick picks on a new trade: "After I exited, price…" (Reached my TP / Went my way, short of TP / Went against me / Chopped sideways) and "Why I exited" (Hit my plan target / Plan reason / Fear of giving back profit / Impatience / Other). Old trades that already have a Continue / Reverse answer keep showing it.
+- Daily Debrief: quick-pick buttons above the first four questions. The text boxes are still there. Picks are included in the PDF.
+- Settings, Your journal, Exit & Debrief Quick Picks: edit the wording of every option, one per line.
+- Analytics, Mistakes: new "How I exit" (count and P&L for each pick) and "Debrief patterns" (how many days you picked each answer).
+
 ## 1.3.6 (Dec 22, 2026)
 - Calendar goals. Settings, Your journal, Daily & Weekly Goals: set a daily loss limit ($), daily point target, weekly loss limit and weekly point target (all optional). Days and weeks on the calendar show 🎯 when the target is reached and 🛑 when the loss limit is reached.
 

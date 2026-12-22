@@ -136,6 +136,15 @@ function NavIcon({ v, size = 22 }) {
 
 const TIMEFRAMES = ["1m — Entry", "5m", "15m", "4H"];
 const SESSIONS = ["London", "New York", "Asian", "London/NY Overlap"];
+const EXIT_AFTER_DEFAULT = ["Reached my TP", "Went my way, short of TP", "Went against me", "Chopped sideways"];
+const EXIT_WHY_DEFAULT = ["Hit my plan target", "Plan reason (structure / invalidation)", "Fear of giving back profit", "Impatience", "Other"];
+const DEBRIEF_PICKS_DEFAULT = {
+  q1: ["No urge", "Wanted to move my stop", "Wanted to add or oversize", "Wanted a trade outside the plan", "Wanted to exit early"],
+  q2: ["I didn't", "Fear of giving back profit", "Fear of a news move", "Hit my daily goal", "Impatient"],
+  q3: ["No", "Afraid after a loss", "Waited for more than my plan needs", "Missed it", "Other"],
+  q4: ["No", "Yes, bored", "Yes, revenge", "Yes, FOMO", "Yes, other"],
+};
+const lines2list = t => String(t || "").split("\n").map(x => x.trim()).filter(Boolean);
 const WRONG_CHIPS = ["Moved SL","FOMO entry","Against HTF","Early exit","Overtraded","No confirmation","Wrong structure","Chased price","Revenge trade","Poor RR"];
 const RIGHT_CHIPS = ["Followed plan","Good RR","HTF aligned","Patient entry","Confirmation present","Hit full TP","Correct structure","Managed risk well"];
 const KNOWN_CHIPS = new Set([...WRONG_CHIPS,...RIGHT_CHIPS]);
@@ -1071,14 +1080,38 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
 
                 <Divider />
 
-                {/* Price continued */}
-                <div style={{ marginBottom: 16 }}>
-                  <SectionTitle>After Exit — Did Price…</SectionTitle>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-                    <BB label="↗ Continue" sub="in my direction" active={entry.priceContinued==="continued"} colorKey="green" onClick={()=>set("priceContinued","continued")} />
-                    <BB label="↙ Reverse"  sub="against me"      active={entry.priceContinued==="reversed"}  colorKey="red"   onClick={()=>set("priceContinued","reversed")} />
+                {/* After the exit: quick picks (old trades with a Continue / Reverse answer keep showing it) */}
+                {entry.priceContinued ? (
+                  <div style={{ marginBottom: 16 }}>
+                    <SectionTitle>After Exit — Did Price…</SectionTitle>
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                      <BB label="↗ Continue" sub="in my direction" active={entry.priceContinued==="continued"} colorKey="green" onClick={()=>set("priceContinued","continued")} />
+                      <BB label="↙ Reverse"  sub="against me"      active={entry.priceContinued==="reversed"}  colorKey="red"   onClick={()=>set("priceContinued","reversed")} />
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  <>
+                    {[
+                      { key: "exitAfter", title: "After I exited, price…", opts: settings.exitAfterOptions?.length ? settings.exitAfterOptions : EXIT_AFTER_DEFAULT },
+                      { key: "exitWhy",   title: "Why I exited",           opts: settings.exitWhyOptions?.length ? settings.exitWhyOptions : EXIT_WHY_DEFAULT },
+                    ].map(g => (
+                      <div key={g.key} style={{ marginBottom: 16 }}>
+                        <SectionTitle>{g.title}</SectionTitle>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                          {g.opts.map(o => {
+                            const on = entry[g.key] === o;
+                            return (
+                              <button key={o} onClick={() => set(g.key, on ? "" : o)} style={{
+                                padding: "7px 13px", borderRadius: 20, fontSize: 12, fontWeight: 600, cursor: "pointer", fontFamily: "inherit",
+                                border: `1px solid ${on ? C.accent : C.border}`, background: on ? C.accent + "18" : "transparent", color: on ? C.accent : C.muted,
+                              }}>{o}</button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </>
+                )}
 
                 <Divider />
 
@@ -1790,6 +1823,28 @@ function Analytics({ entries, settings, onDrillDown }) {
     const total = ts.reduce((sum, e) => sum + tradeDollars(e), 0);
     return { tag, count: ts.length, total, avg: ts.length ? total / ts.length : 0 };
   }).filter(r => r.count > 0).sort((a, b) => a.total - b.total);
+  // Exit patterns (quick picks)
+  const groupBy = key => {
+    const m = new Map();
+    entries.forEach(e => { const v = e[key]; if (!v) return; if (!m.has(v)) m.set(v, { label: v, n: 0, pnl: 0 }); const r = m.get(v); r.n++; r.pnl += tradeDollars(e); });
+    return [...m.values()].sort((a, b) => b.n - a.n);
+  };
+  const exitAfterStats = groupBy("exitAfter");
+  const exitWhyStats = groupBy("exitWhy");
+  // Debrief quick picks across every saved daily debrief
+  const debriefPickStats = (() => {
+    const out = {};
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!k || !k.startsWith("debrief_")) continue;
+        const d = JSON.parse(localStorage.getItem(k) || "{}");
+        Object.entries(d.coachingPick || {}).forEach(([q, v]) => { if (!v) return; out[q] = out[q] || {}; out[q][v] = (out[q][v] || 0) + 1; });
+      }
+    } catch {}
+    return out;
+  })();
+  const DEBRIEF_Q_LABELS = { q1: "Urge to deviate from the plan", q2: "Cut a winner early", q3: "Hesitated on a setup", q4: "Trade I can't justify" };
   // Rule stats: P&L on trades where each rule was followed vs broken (only trades where you answered the rule)
   const ruleStats = (() => {
     const map = new Map();
@@ -2230,6 +2285,43 @@ function Analytics({ entries, settings, onDrillDown }) {
             </div>
           ) : (
             <div style={{ color: C.muted, textAlign: "center", padding: "30px 0" }}>Tag your trades under "What Went Wrong?" and the cost of each mistake shows up here.</div>
+          )}
+        </Card>
+        <Card title="🚪 How I exit" full>
+          {exitAfterStats.length + exitWhyStats.length > 0 ? (
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 18 }}>
+              {[["After I exited, price…", exitAfterStats], ["Why I exited", exitWhyStats]].map(([title, rows]) => (
+                <div key={title}>
+                  <div style={{ fontSize: 11, color: C.muted, textTransform: "uppercase", letterSpacing: 1, marginBottom: 8 }}>{title}</div>
+                  {rows.length === 0 ? <div style={{ color: C.muted, fontSize: 12 }}>No answers yet.</div> : rows.map(r => (
+                    <div key={r.label} style={{ display: "flex", justifyContent: "space-between", gap: 10, padding: "7px 0", borderBottom: `1px solid ${C.border}`, fontSize: 13 }}>
+                      <span>{r.label} <span style={{ color: C.muted, fontSize: 12 }}>· {r.n}×</span></span>
+                      <span style={{ fontFamily: "'DM Mono', monospace", fontWeight: 700, color: r.pnl >= 0 ? C.accent : C.loss }}>{fmtDollar(r.pnl)}</span>
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div style={{ color: C.muted, textAlign: "center", padding: "30px 0" }}>Pick "After I exited" and "Why I exited" on your trades and the pattern shows up here.</div>
+          )}
+        </Card>
+        <Card title="🧠 Debrief patterns" full>
+          {Object.keys(debriefPickStats).length > 0 ? (
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 18 }}>
+              {Object.entries(DEBRIEF_Q_LABELS).filter(([q]) => debriefPickStats[q]).map(([q, label]) => (
+                <div key={q}>
+                  <div style={{ fontSize: 11, color: C.muted, textTransform: "uppercase", letterSpacing: 1, marginBottom: 8 }}>{label}</div>
+                  {Object.entries(debriefPickStats[q]).sort((a, b) => b[1] - a[1]).map(([opt, n]) => (
+                    <div key={opt} style={{ display: "flex", justifyContent: "space-between", padding: "6px 0", borderBottom: `1px solid ${C.border}`, fontSize: 13 }}>
+                      <span>{opt}</span><span style={{ fontFamily: "'DM Mono', monospace", color: C.muted }}>{n} day{n === 1 ? "" : "s"}</span>
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div style={{ color: C.muted, textAlign: "center", padding: "30px 0" }}>Tap the quick picks in your Daily Debrief and the counts show up here.</div>
           )}
         </Card>
         <Card title="📋 Rules: followed vs broken" full>
@@ -3160,6 +3252,15 @@ function PushAllButton({ entries, supabaseUrl, supabaseKey }) {
 }
 
 // ── Collapsible Section ───────────────────────────────────────────────────────
+// A box where each line is one option. Keeps what you type, saves the list as you go.
+function LinesEditor({ value, onChange, rows = 4 }) {
+  const [text, setText] = useState((value || []).join("\n"));
+  return (
+    <textarea value={text} rows={rows} onChange={e => { setText(e.target.value); onChange(lines2list(e.target.value)); }}
+      style={{ ...textareaStyle, marginTop: 0, minHeight: 0, fontFamily: "inherit", fontSize: 13, lineHeight: 1.6 }} />
+  );
+}
+
 function CollapsibleSection({ title, children, defaultOpen = true }) {
   const [open, setOpen] = useState(defaultOpen);
   return (
@@ -3429,6 +3530,33 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
           + Add Confluence
         </button>
         <div style={{ marginTop: 10, fontSize: 11, color: C.muted }}>Legacy: confluences 1–3 from old settings still work on existing trades.</div>
+      </CollapsibleSection>
+
+      {/* Exit & debrief picks */}
+      <CollapsibleSection title="🚪 Exit & Debrief Quick Picks" defaultOpen={false}>
+        <div style={{ fontSize: 12, color: C.muted, marginBottom: 12, lineHeight: 1.6 }}>
+          The buttons you tap instead of typing. One option per line. Changing the wording does not change past trades, which keep what you picked.
+        </div>
+        {[
+          { k: "exitAfterOptions", label: "After I exited, price…", def: EXIT_AFTER_DEFAULT },
+          { k: "exitWhyOptions", label: "Why I exited", def: EXIT_WHY_DEFAULT },
+        ].map(g => (
+          <div key={g.k} style={{ marginBottom: 14 }}>
+            <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6 }}>{g.label}</div>
+            <LinesEditor value={local[g.k]?.length ? local[g.k] : g.def} onChange={v => set(g.k, v)} />
+          </div>
+        ))}
+        {[
+          { id: "q1", label: "Debrief: urge to deviate from the plan" },
+          { id: "q2", label: "Debrief: cut a winner early" },
+          { id: "q3", label: "Debrief: hesitated on a setup" },
+          { id: "q4", label: "Debrief: trade I can't justify" },
+        ].map(q => (
+          <div key={q.id} style={{ marginBottom: 14 }}>
+            <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6 }}>{q.label}</div>
+            <LinesEditor value={(local.debriefPicks || DEBRIEF_PICKS_DEFAULT)[q.id]} onChange={v => set("debriefPicks", { ...(local.debriefPicks || DEBRIEF_PICKS_DEFAULT), [q.id]: v })} />
+          </div>
+        ))}
       </CollapsibleSection>
 
       {/* Goals */}
@@ -6076,7 +6204,7 @@ function DailyDebriefModal({ date, entries, settings, onClose }) {
       ${rules.map(r=>{ const c=ruleCompliance(r.id); return `<tr><td>${r.label}</td><td>${c?`${c.yes}/${c.total} trades`:"—"}</td></tr>`; }).join("")}</table>
 
       <h3>6. Coaching Questions</h3>
-      ${COACHING_QUESTIONS.map(q=>`<div style="margin-bottom:12px"><strong style="font-size:11px;color:#555">Q: ${q.label}</strong><div class="qa">${debrief.coachingQ[q.id]||"—"}</div></div>`).join("")}
+      ${COACHING_QUESTIONS.map(q=>`<div style="margin-bottom:12px"><strong style="font-size:11px;color:#555">Q: ${q.label}</strong><div class="qa">${(debrief.coachingPick||{})[q.id] ? "<strong>" + (debrief.coachingPick||{})[q.id] + "</strong><br>" : ""}${debrief.coachingQ[q.id]||"—"}</div></div>`).join("")}
 
       <h3>7. Daily Summary</h3>
       <table>
@@ -6242,7 +6370,7 @@ function DailyDebriefModal({ date, entries, settings, onClose }) {
         ${COACHING_QUESTIONS.map(q => `
           <div class="q-block">
             <div class="q-label">${q.label}</div>
-            <div class="q-answer">${(debrief.coachingQ||{})[q.id] || "<em style='color:#555'>No answer entered</em>"}</div>
+            <div class="q-answer">${((debrief.coachingPick||{})[q.id]) ? "<strong>" + (debrief.coachingPick||{})[q.id] + "</strong><br>" : ""}${(debrief.coachingQ||{})[q.id] || "<em style='color:#555'>No answer entered</em>"}</div>
           </div>
         `).join("")}
       </div>`;
@@ -6547,6 +6675,21 @@ function DailyDebriefModal({ date, entries, settings, onClose }) {
           {COACHING_QUESTIONS.map(q => (
             <div key={q.id} style={{ marginBottom: 16 }}>
               <div style={{ fontSize: 12, color: C.muted, marginBottom: 8, lineHeight: 1.6 }}><strong style={{ color: C.text }}>Q:</strong> {q.label}</div>
+              {(() => {
+                const opts = ((settings?.debriefPicks || DEBRIEF_PICKS_DEFAULT)[q.id]) || [];
+                if (!opts.length) return null;
+                const cur = (debrief.coachingPick || {})[q.id] || "";
+                return (
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
+                    {opts.map(o => (
+                      <button key={o} onClick={() => setNested("coachingPick", q.id, cur === o ? "" : o)} style={{
+                        padding: "6px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600, cursor: "pointer", fontFamily: "inherit",
+                        border: `1px solid ${cur === o ? "#a78bfa" : C.border}`, background: cur === o ? "#a78bfa22" : "transparent", color: cur === o ? "#a78bfa" : C.muted,
+                      }}>{o}</button>
+                    ))}
+                  </div>
+                );
+              })()}
               <textarea value={debrief.coachingQ[q.id] || ""} onChange={e => setNested("coachingQ", q.id, e.target.value)}
                 placeholder="Write honestly..." rows={3}
                 spellCheck={true} style={{ ...inputSt, resize: "vertical", lineHeight: 1.6 }} />
@@ -7196,6 +7339,7 @@ const DEFAULT_SETTINGS = {
   defaultUS30Lots: 10, defaultXAULots: 0.20,
   futuresContracts: DEFAULT_FUTURES, defaultFuturesContracts: 1,
   mistakeTags: WRONG_CHIPS, retiredTags: [],
+  exitAfterOptions: EXIT_AFTER_DEFAULT, exitWhyOptions: EXIT_WHY_DEFAULT, debriefPicks: DEBRIEF_PICKS_DEFAULT,
   anthropicApiKey: "", geminiApiKey: "", aiProvider: "gemini",
   tradingPlanText: EMBEDDED_PLAN_TEXT, tradingPlanName: 'Final_Revised_Trading_Plan.pdf',
   customPipValues: {},
