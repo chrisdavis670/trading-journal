@@ -4070,6 +4070,7 @@ function CollapsibleSection({ title, children, defaultOpen = true }) {
 
 function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
   const [local, setLocal] = useState(settings);
+  const [openAccts, setOpenAccts] = useState({});   // which account cards are expanded
   const [backupStatus, setBackupStatus] = useState("");
   function set(k, v) { setLocal(p => ({ ...p, [k]: v })); }
   function set2(k1, v1, k2, v2) { setLocal(p => ({ ...p, [k1]: v1, [k2]: v2 })); }
@@ -4207,15 +4208,31 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
         </div>
         {(local.propAccounts || []).map((a, i) => {
           const upd = (k, v) => set("propAccounts", (local.propAccounts || []).map((r, j) => j === i ? { ...r, [k]: v } : r));
+          const isLive = a.kind === "live";
+          const needType = !!a.fresh && !a.kind;          // a brand new account: pick the type first
+          const isOpen = !!openAccts[a.id] || needType;
+          const KIND_LABEL = { eval: "Prop, evaluation", funded: "Prop, funded", live: "Live (own money)" };
           return (
             <div key={a.id} style={{ border: `1px solid ${C.border}`, borderRadius: 10, padding: 12, marginBottom: 10 }}>
-              <div style={{ display: "flex", gap: 8, marginBottom: 8 }}>
+              {isOpen && <div style={{ marginBottom: 8 }}>
+                <label style={{ fontSize: 11, color: C.muted }}>{needType ? "Step 1: what kind of account is this?" : "Type"}
+                  <select value={a.kind || ""} onChange={e => set("propAccounts", (local.propAccounts || []).map((r, j) => j === i ? { ...r, kind: e.target.value, fresh: false } : r))} style={{ ...inputStyle, marginTop: 4 }}>
+                    <option value="">{needType ? "Choose a type…" : "Not set"}</option><option value="eval">Prop, evaluation</option><option value="funded">Prop, funded</option><option value="live">Live (own money)</option>
+                  </select>
+                </label>
+              </div>}
+              {needType && <div style={{ fontSize: 12, color: C.muted }}>The right fields will show once you pick a type.</div>}
+              {!needType && <div style={{ display: "flex", gap: 8, marginBottom: 8 }}>
                 <input value={a.nickname} onChange={e => upd("nickname", e.target.value)} placeholder="Nickname, for example Lucid 50k" style={{ ...inputStyle, flex: 1, fontWeight: 700 }} />
+                <button onClick={() => setOpenAccts(o => ({ ...o, [a.id]: !isOpen }))} title={isOpen ? "Hide the details" : "Show the details"}
+                  style={{ background: "transparent", border: `1px solid ${C.border}`, color: C.text, borderRadius: 6, padding: "6px 10px", cursor: "pointer", fontFamily: "inherit", fontSize: 12 }}>{isOpen ? "Hide ▴" : "Edit ▾"}</button>
                 <button onClick={() => { if (window.confirm(`Remove the account "${a.nickname || "Account"}"? Trades tagged to it keep their tag but it will no longer show a name.`)) set("propAccounts", (local.propAccounts || []).filter((_, j) => j !== i)); }}
                   style={{ background: "transparent", border: `1px solid ${C.border}`, color: C.muted, borderRadius: 6, padding: "6px 10px", cursor: "pointer", fontFamily: "inherit" }}>✕</button>
-              </div>
+              </div>}
+              {!needType && !isOpen && <div style={{ fontSize: 12, color: C.muted }}>{KIND_LABEL[a.kind] || "Type not set"}{a.closed ? " · closed" : ""}{!isLive && a.size ? ` · $${a.size}` : ""}{a.dailyLossLimit ? ` · daily loss limit ${a.dllMode === "pctDay" || a.dllMode === "pctStart" ? a.dailyLossLimit + "%" : "$" + a.dailyLossLimit}` : ""}. Tap Edit to change it.</div>}
+              {!needType && isOpen && <>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-                {[["size", "Account size $ (for example 50000)"], ["maxDrawdown", "Max drawdown $"], ["profitTarget", "Profit target $"], ["consistencyPct", "Consistency rule: best day at most this % of total profit (blank = off)"], ["winDaysCount", "Winning days needed (blank = off)"], ["winDayMin", "A winning day = at least $"], ["maxMini", "Max contracts: minis (YM, ES, NQ)"], ["maxMicro", "Max contracts: micros (MYM, MES, MNQ). Blank = 10 × minis"]].map(([k, label]) => (
+                {[["size", "Account size $ (for example 50000)"], ["maxDrawdown", "Max drawdown $"], ["profitTarget", "Profit target $"], ["consistencyPct", "Consistency rule: best day at most this % of total profit (blank = off)"], ["winDaysCount", "Winning days needed (blank = off)"], ["winDayMin", "A winning day = at least $"], ["maxMini", "Max contracts: minis (YM, ES, NQ)"], ["maxMicro", "Max contracts: micros (MYM, MES, MNQ). Blank = 10 × minis"]].filter(([k]) => !isLive || k === "maxMini" || k === "maxMicro").map(([k, label]) => (
                   <label key={k} style={{ fontSize: 11, color: C.muted }}>{label}
                     <input type="number" min="0" value={a[k] ?? ""} onChange={e => upd(k, e.target.value)} style={{ ...inputStyle, marginTop: 4, fontFamily: "'DM Mono',monospace" }} />
                   </label>
@@ -4231,27 +4248,22 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
                   </div>
                   {(a.dllMode === "pctDay" || a.dllMode === "pctStart") && parseFloat(a.dailyLossLimit) > 0 && !!accountBase(a) && <div style={{ marginTop: 4 }}>Today that is about ${Math.round(dailyLimitFor(a, (entries || []), "9999-12-31") * 100) / 100}. It needs a starting balance (props) or a first deposit (live).</div>}
                 </label>
-                <label style={{ fontSize: 11, color: C.muted }}>Type
-                  <select value={a.kind || ""} onChange={e => upd("kind", e.target.value)} style={{ ...inputStyle, marginTop: 4 }}>
-                    <option value="">Not set</option><option value="eval">Prop, evaluation</option><option value="funded">Prop, funded</option><option value="live">Live (own money)</option>
-                  </select>
-                </label>
-                {a.kind === "live" ? (
+                {isLive ? (
                   <div style={{ fontSize: 11, color: C.muted, alignSelf: "end", paddingBottom: 8 }}>Live account: no starting balance. Your first deposit below is the start.</div>
                 ) : (
                   <label style={{ fontSize: 11, color: C.muted }}>Starting balance $
                     <input type="number" value={a.startBalance ?? ""} onChange={e => upd("startBalance", e.target.value)} placeholder="50000" style={{ ...inputStyle, marginTop: 4, fontFamily: "'DM Mono',monospace" }} />
                   </label>
                 )}
-                <label style={{ fontSize: 11, color: C.muted }}>Drawdown type (uses "Max drawdown $" above)
+                {!isLive && <label style={{ fontSize: 11, color: C.muted }}>Drawdown type (uses "Max drawdown $" above)
                   <select value={a.ddType || ""} onChange={e => upd("ddType", e.target.value)} style={{ ...inputStyle, marginTop: 4 }}>
                     <option value="">Not tracked (just show biggest drop)</option>
                     <option value="static">Fixed (start minus the amount)</option>
                     <option value="trailing">Trailing (follows your highest balance)</option>
                     <option value="trailLock">Trailing, then locks</option>
                   </select>
-                </label>
-                {a.ddType === "trailLock" ? (
+                </label>}
+                {!isLive && a.ddType === "trailLock" ? (
                   <label style={{ fontSize: 11, color: C.muted }}>Locks at starting balance plus $ (once profit reaches the drawdown amount)
                     <input type="number" value={a.ddLockOffset ?? ""} onChange={e => upd("ddLockOffset", e.target.value)} placeholder="100" style={{ ...inputStyle, marginTop: 4, fontFamily: "'DM Mono',monospace" }} />
                   </label>
@@ -4263,7 +4275,7 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
                   <input type="checkbox" checked={!!a.closed} onChange={e => upd("closed", e.target.checked)} /> Closed account (hide from the trade form)
                 </label>
               </div>
-              <div style={{ marginTop: 10 }}>
+              {!isLive && <div style={{ marginTop: 10 }}>
                 <button onClick={() => {
                   const nextKind = a.kind === "eval" ? "funded" : a.kind === "funded" ? "live" : (a.kind || "");
                   const label = { funded: "Funded", live: "Live", eval: "Eval", "": "Next stage" }[nextKind];
@@ -4273,7 +4285,7 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
                   set("propAccounts", [...(local.propAccounts || []).map(r => r.id === a.id ? { ...r, closed: true } : r), fresh]);
                 }} style={{ background: "transparent", border: `1px solid ${C.accent}`, color: C.accent, borderRadius: 8, padding: "6px 12px", cursor: "pointer", fontFamily: "inherit", fontSize: 12 }}>Start next stage (eval → funded → live)</button>
                 <div style={{ fontSize: 11, color: C.muted, marginTop: 4 }}>Copies the limits and fees into a new account starting today, and marks this one closed. Its trades and history stay here. Change the starting balance on the new one if it resets to a different number.</div>
-              </div>
+              </div>}
               <div style={{ marginTop: 12, fontSize: 11, color: C.muted, textTransform: "uppercase", letterSpacing: 1 }}>{a.kind === "live" ? "Deposits and withdrawals (the first deposit is your starting balance)" : "Payouts (type the amount as a normal positive number; it comes off the balance)"}</div>
               {(a.cashflows || []).map((c, ci) => {
                 const updc = (k, v) => upd("cashflows", (a.cashflows || []).map((x, xi) => xi === ci ? { ...x, [k]: v } : x));
@@ -4315,10 +4327,11 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
                 )}
               </div>
               <div style={{ fontSize: 11, color: C.muted, marginTop: 4 }}>Leave empty to use the shared fees under Futures Contracts. Check your firm's commission page for the rates.</div>
+              </>}
             </div>
           );
         })}
-        <button onClick={() => set("propAccounts", [...(local.propAccounts || []), { id: "a" + Date.now(), nickname: "", dailyLossLimit: "", maxDrawdown: "", profitTarget: "", maxContracts: "" }])}
+        <button onClick={() => { const nid = "a" + Date.now(); setOpenAccts(o => ({ ...o, [nid]: true })); set("propAccounts", [...(local.propAccounts || []), { id: nid, fresh: true, kind: "", nickname: "", dailyLossLimit: "", maxDrawdown: "", profitTarget: "", maxContracts: "" }]); }}
           style={{ background: "transparent", border: `1px solid ${C.accent}`, color: C.accent, borderRadius: 8, padding: "8px 14px", cursor: "pointer", fontFamily: "inherit", fontWeight: 600, fontSize: 12 }}>+ Add account</button>
       </CollapsibleSection>
 

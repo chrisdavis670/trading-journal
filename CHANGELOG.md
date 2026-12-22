@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.34
+- Adding an account now asks for the type first (prop evaluation, prop funded, or live), then shows only the fields that fit.
+- Live accounts no longer show account size, profit target, consistency rule, winning days, drawdown or "Start next stage".
+- Each account in Settings is collapsed to one line (name, type, size, daily limit). Tap Edit to open it.
+
 ## 1.3.33
 - The Settings section is now called "Trading Accounts" (it holds live, prop and eval accounts). The "no accounts yet" hints say the same.
 
