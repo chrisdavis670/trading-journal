@@ -663,132 +663,6 @@ function sessionFromTime(dateTimeStr) {
   return "Asian";
 }
 
-// ── LINKED TRADE SELECTOR ─────────────────────────────────────────────────────
-function LinkedTradeSelector({ value, onChange, currentId, entries = [] }) {
-  const [open, setOpen] = useState(false);
-  const [search, setSearch] = useState("");
-  const [dropPos, setDropPos] = useState({ top: 0, left: 0, width: 0 });
-  const [localValue, setLocalValue] = useState(value || "");
-  const btnRef = useRef(null);
-  // Keep localValue in sync if parent value changes
-  useEffect(() => { setLocalValue(value || ""); }, [value]);
-
-  useEffect(() => {
-    if (!open) return;
-    const handler = (ev) => {
-      if (btnRef.current && !btnRef.current.contains(ev.target)) {
-        setOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, [open]);
-
-  const candidates = entries.filter(e =>
-    e.id !== currentId && !e.linkedTradeId // don't link to already-child entries
-  );
-
-  const filtered = search.trim()
-    ? candidates.filter(e =>
-        (e.instrument || "").toLowerCase().includes(search.toLowerCase()) ||
-        (e.dateTime || "").includes(search) ||
-        e.id === search.trim()
-      )
-    : candidates.slice().reverse().slice(0, 20); // show 20 most recent
-
-  // Use localValue for immediate feedback — parent state may lag one render
-  const selected = entries.find(e => e.id === localValue);
-
-  function label(e) {
-    return `${e.instrument || "—"} ${e.direction || ""} · ${(e.dateTime || "").slice(0, 16)} · ${e.result || "—"} · ${e.tradePipCount ? (parseFloat(e.tradePipCount) > 0 ? "+" : "") + e.tradePipCount + " pts" : "—"}`;
-  }
-
-  return (
-    <div style={{ background: C.bg, border: `1px solid ${C.border}`, borderRadius: 10, padding: 20, marginBottom: 16 }}>
-      <div style={{ fontSize: 11, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 10, fontWeight: 600 }}>
-        🔗 Partial Close — Link to Parent Trade (optional)
-      </div>
-      <div style={{ fontSize: 12, color: C.muted, marginBottom: 12, lineHeight: 1.5 }}>
-        If this is a partial close of an existing trade, select the original trade below. They'll display as one grouped position in the log.
-      </div>
-
-      {selected ? (
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <div style={{
-            flex: 1, background: C.panel, border: `1px solid ${C.accent}55`,
-            borderRadius: 8, padding: "10px 14px", fontSize: 13, color: C.accent, fontWeight: 600,
-          }}>
-            🔗 {label(selected)}
-          </div>
-          <button onClick={() => { onChange(""); setLocalValue(""); }} style={{
-            background: "transparent", border: `1px solid ${C.loss}44`, color: C.loss,
-            borderRadius: 6, padding: "6px 12px", cursor: "pointer", fontSize: 12, fontFamily: "inherit",
-          }}>✕ Unlink</button>
-        </div>
-      ) : (
-        <div style={{ position: "relative" }}>
-          <button ref={btnRef} onClick={() => {
-            if (!open && btnRef.current) {
-              const rect = btnRef.current.getBoundingClientRect();
-              const dropHeight = 300;
-              const spaceBelow = window.innerHeight - rect.bottom;
-              const openUpward = spaceBelow < dropHeight;
-              setDropPos({
-                left: rect.left,
-                width: rect.width,
-                top: openUpward ? rect.top - dropHeight - 4 : rect.bottom + 4,
-              });
-            }
-            setOpen(o => !o);
-          }} style={{
-            width: "100%", background: C.panel, border: `1px solid ${C.border}`,
-            borderRadius: 8, padding: "10px 14px", color: C.muted, fontSize: 13,
-            cursor: "pointer", fontFamily: "inherit", textAlign: "left",
-          }}>
-            {open ? "▲ Select parent trade…" : "▼ Select parent trade…"}
-          </button>
-          {open && (
-            <div style={{
-              position: "fixed", top: dropPos.top, left: dropPos.left, width: dropPos.width, zIndex: 9000,
-              background: C.panel, border: `1px solid ${C.border}`, borderRadius: 8,
-              boxShadow: "0 8px 32px rgba(0,0,0,0.6)", overflow: "hidden",
-            }}>
-              <div style={{ padding: 8, borderBottom: `1px solid ${C.border}` }}>
-                <input
-                  autoFocus
-                  type="text" value={search} onChange={e => setSearch(e.target.value)}
-                  placeholder="Search instrument, date…"
-                  style={{ width: "100%", background: C.bg, border: `1px solid ${C.border}`,
-                    borderRadius: 6, padding: "7px 10px", color: C.text, fontSize: 12,
-                    fontFamily: "inherit", outline: "none", boxSizing: "border-box" }}
-                />
-              </div>
-              <div style={{ maxHeight: 240, overflowY: "auto" }}>
-                {filtered.length === 0 ? (
-                  <div style={{ padding: "16px 14px", color: C.muted, fontSize: 12 }}>No trades found</div>
-                ) : filtered.map(e => (
-                  <div key={e.id} onClick={() => { onChange(e.id); setLocalValue(e.id); setOpen(false); setSearch(""); }} style={{
-                    padding: "10px 14px", cursor: "pointer", fontSize: 12, color: C.text,
-                    borderBottom: `1px solid ${C.border}`,
-                    display: "flex", justifyContent: "space-between", alignItems: "center",
-                  }}
-                    onMouseEnter={el => el.currentTarget.style.background = C.border}
-                    onMouseLeave={el => el.currentTarget.style.background = "transparent"}
-                  >
-                    <span>{label(e)}</span>
-                    <span style={{ color: e.result === "WIN" ? C.accent : C.loss, fontWeight: 700, fontSize: 11, marginLeft: 8, flexShrink: 0 }}>
-                      {e.result}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
 
 // Small inline component for adding a one-off rule to a specific trade
 function AddRuleInline({ onAdd }) {
@@ -1999,12 +1873,12 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
             )}
           </div>
 
-          <LinkedTradeSelector
-            value={entry.linkedTradeId || ""}
-            onChange={id => set("linkedTradeId", id)}
-            currentId={entry.id}
-            entries={entries}
-          />
+          {entry.linkedTradeId && (
+            <div style={{ background: C.bg, border: `1px solid ${C.border}`, borderRadius: 10, padding: "12px 16px", marginBottom: 16, display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
+              <div style={{ fontSize: 12, color: C.muted, flex: 1, minWidth: 200, lineHeight: 1.5 }}>This trade is linked to another trade (an old feature that has been removed). Order imports now combine partial exits into one trade by themselves.</div>
+              <button onClick={() => set("linkedTradeId", "")} style={{ background: "transparent", border: `1px solid ${C.accent}`, color: C.accent, borderRadius: 8, padding: "6px 12px", cursor: "pointer", fontFamily: "inherit", fontSize: 12 }}>Unlink</button>
+            </div>
+          )}
 
           <div style={{ display: "flex", gap: 12 }}>
             <button onClick={()=>onSave(entry)} style={{

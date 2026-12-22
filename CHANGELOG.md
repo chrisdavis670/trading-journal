@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.43
+- Removed the old "Partial Close, link to parent trade" picker from the trade form (order imports already join partial exits into one trade). Trades that were already linked keep working, and show an Unlink button when edited.
+
 ## 1.3.42
 - Replay is greyed out for futures trades (there is no futures candle data yet). Hover text points to the TradingView button. CFD trades such as US30 replay as before.
 
