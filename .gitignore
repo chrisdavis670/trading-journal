@@ -1,0 +1,10 @@
+node_modules/
+dist/
+release/
+*.log
+.env
+.env.*
+*.b64
+journal_*.json
+trading_journal_*.json
+candle_cache.json

@@ -1,0 +1,7518 @@
+import { useState, useEffect, useRef } from "react";
+import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, LineChart, Line, CartesianGrid } from "recharts";
+
+const STORAGE_KEY = "trading_journal_entries";
+const SETTINGS_KEY = "trading_journal_settings";
+const PDF_KEY = "trading_journal_plan_text";
+const SHARED = false;
+const IS_ELECTRON = typeof window !== "undefined" && !!window?.electronAPI?.isElectron;
+
+// ── Supabase Cloud Sync ───────────────────────────────────────────────────────
+// Credentials stored per-user in settings (supabaseUrl + supabaseKey).
+// Functions read from _supaSettings which is updated on settings load/save.
+let _supaSettings = { url: "", key: "" };
+
+function sbHeaders(key) {
+  return {
+    "Content-Type": "application/json",
+    "apikey": key,
+    "Authorization": `Bearer ${key}`,
+    "Prefer": "return=representation",
+  };
+}
+
+// Strip screenshots before cloud sync — too large, kept local only
+function stripScreenshots(entry) {
+  const { screenshots, ...rest } = entry;
+  return { ...rest, screenshots: (screenshots || []).map(s => ({ label: s.label, data: null })) };
+}
+
+async function sbFetch(path, options = {}) {
+  const { url, key } = _supaSettings;
+  if (!url || !key) return null; // no credentials — silent skip
+  const res = await fetch(`${url}/rest/v1/${path}`, {
+    ...options,
+    headers: { ...sbHeaders(key), ...(options.headers || {}) },
+  });
+  if (!res.ok) {
+    const err = await res.text();
+    throw new Error(`Supabase ${options.method || "GET"} /${path}: ${err}`);
+  }
+  const text = await res.text();
+  return text ? JSON.parse(text) : [];
+}
+
+async function sbLoadAll() {
+  const rows = await sbFetch("trades?order=updated_at.asc&select=*");
+  if (!Array.isArray(rows)) return [];
+  // Support both schemas: new { id, data } and old flat columns
+  return rows
+    .map(r => r.data && typeof r.data === "object" ? { ...r.data, id: r.id } : r)
+    .filter(r => r.instrument && r.dateTime); // skip malformed rows
+}
+
+async function sbUpsert(entry) {
+  // Store trade as { id, data: {...} } — single jsonb column avoids schema mismatch
+  return sbFetch("trades", {
+    method: "POST",
+    headers: { "Prefer": "resolution=merge-duplicates,return=representation" },
+    body: JSON.stringify({ id: entry.id, data: stripScreenshots(entry), updated_at: new Date().toISOString() }),
+  });
+}
+
+async function sbDelete(id) {
+  return sbFetch(`trades?id=eq.${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+// ── Candle Cache ──────────────────────────────────────────────────────────────
+// Module-level ref so TradeReplayModal can read it without prop drilling.
+// Updated by App on load and on each new cache write.
+let _candleCache = {};
+
+const C = {
+  bg: "#0a0c10", panel: "#10141c", border: "#1e2535",
+  accent: "#00e5a0", accentDim: "#00e5a022",
+  loss: "#ff4d6d", lossDim: "#ff4d6d22",
+  text: "#e2e8f0", muted: "#64748b",
+  yellow: "#f5c518", blue: "#3b82f6",
+};
+
+const TIMEFRAMES = ["1m — Entry", "5m", "15m", "4H"];
+const SESSIONS = ["London", "New York", "Asian", "London/NY Overlap"];
+const WRONG_CHIPS = ["Moved SL","FOMO entry","Against HTF","Early exit","Overtraded","No confirmation","Wrong structure","Chased price","Revenge trade","Poor RR"];
+const RIGHT_CHIPS = ["Followed plan","Good RR","HTF aligned","Patient entry","Confirmation present","Hit full TP","Correct structure","Managed risk well"];
+const KNOWN_CHIPS = new Set([...WRONG_CHIPS,...RIGHT_CHIPS]);
+const INSTRUMENTS_COMMON = ["US30", "XAUUSD"];
+
+function round2(n) { return Math.round(n * 100) / 100; }
+
+function calcTradeNumbers(entry, tp, sl, exit, direction) {
+  const e = parseFloat(entry), t = parseFloat(tp), s = parseFloat(sl), x = parseFloat(exit);
+  const isBuy = direction === "BUY";
+  const result = { tradePipCount: "", riskPips: "", rrRatio: "", result: "" };
+
+  // Trade pts + auto WIN/LOSS
+  if (!isNaN(e) && !isNaN(x) && direction) {
+    result.tradePipCount = String(round2(isBuy ? x - e : e - x));
+    result.result = parseFloat(result.tradePipCount) >= 0 ? "WIN" : "LOSS";
+  }
+
+  // Risk pts: absolute entry → SL distance
+  if (!isNaN(e) && !isNaN(s))
+    result.riskPips = String(-round2(Math.abs(e - s))); // negative = money at risk
+
+  // RR: absolute reward / absolute risk
+  if (!isNaN(e) && !isNaN(t) && !isNaN(s)) {
+    const reward = Math.abs(t - e);
+    const risk   = Math.abs(e - s);
+    if (risk > 0) result.rrRatio = String(round2(reward / risk));
+  }
+
+  return result;
+}
+
+function fmt(n, d = 1) { return Number(n).toFixed(d); }
+function pct(a, b) { return b === 0 ? 0 : Math.round((a / b) * 100); }
+
+function fileToBase64(file) {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(r.result);
+    r.onerror = rej;
+    r.readAsDataURL(file);
+  });
+}
+
+async function parseTradeFromText(text) {
+  const systemPrompt = `You are a trading journal assistant. Extract trade details from the user's description and return ONLY valid JSON with this exact shape:
+{"instrument":string,"session":string,"risk":string,"result":"WIN"|"LOSS","entryPrice":string,"exitPrice":string,"tradePipCount":string,"movePipCount":string,"htfTrend":string,"htfNotes":string,"ltfTrend":string,"ltfNotes":string,"structureSupport":boolean,"structureResistance":boolean,"candleReason":string,"whatWentWrong":string,"whatWentRight":string}
+session must be one of: London, New York, Asian, London/NY Overlap. If a field is not mentioned use "" or false. No markdown.`;
+  const res = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "anthropic-version": "2023-06-01",
+      "anthropic-dangerous-direct-browser-access": "true",
+    },
+    body: JSON.stringify({ model: "claude-sonnet-4-20250514", max_tokens: 1000, system: systemPrompt, messages: [{ role: "user", content: text }] }),
+  });
+  const data = await res.json();
+  const raw = data.content.map(i => i.text || "").join("");
+  try { return JSON.parse(raw.replace(/```json|```/g, "").trim()); } catch { return null; }
+}
+
+async function analyzeCharts(screenshots, tradeContext, provider, geminiKey, claudeKey) {
+  const filled = screenshots.filter(s => s.data);
+  if (filled.length === 0) return "No charts uploaded.";
+  const prompt = `${tradeContext.instrument||""} ${tradeContext.result||""} | Entry ${tradeContext.entryPrice||"—"} Exit ${tradeContext.exitPrice||"—"} | ${tradeContext.session||""} | Charts: ${filled.map(s=>s.label).join(",")}. Give 3 bullets max: trend alignment, entry quality, one lesson. One sentence each. No headers.`;
+
+  // Gemini vision path
+  if ((provider === "gemini" || !provider) && geminiKey) {
+    const parts = [
+      ...filled.map(s => ({
+        inline_data: { mime_type: s.data.split(";")[0].split(":")[1], data: s.data.split(",")[1] }
+      })),
+      { text: prompt }
+    ];
+    return callGemini(null, geminiKey, parts);
+  }
+
+  // Claude path (Electron IPC or browser)
+  const imageContent = filled.flatMap((s, i) => [
+    { type: "text", text: `Chart ${i+1} — ${s.label}:` },
+    { type: "image", source: { type: "base64", media_type: s.data.split(";")[0].split(":")[1], data: s.data.split(",")[1] } }
+  ]);
+  if (IS_ELECTRON && window.electronAPI?.aiCall) {
+    const d = await window.electronAPI.aiCall({
+      model: "claude-sonnet-4-20250514", max_tokens: 1000,
+      messages: [{ role: "user", content: [...imageContent, { type: "text", text: prompt }] }],
+      apiKey: claudeKey || "",
+    });
+    if (d.error) throw new Error(d.error.message || JSON.stringify(d.error));
+    return d.content.map(i => i.text || "").join("");
+  }
+  const res = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" },
+    body: JSON.stringify({ model: "claude-sonnet-4-20250514", max_tokens: 1000,
+      messages: [{ role: "user", content: [...imageContent, { type: "text", text: prompt }] }] }),
+  });
+  const d = await res.json();
+  if (d.error) throw new Error(d.error.message || JSON.stringify(d.error));
+  return d.content.map(i => i.text || "").join("");
+}
+
+function exportCSV(entries) {
+  const headers = ["Date","Instrument","Direction","Session","EntryType","Result","Entry","TP","SL","Exit","TradePts","RiskPts","RR","LotSize","HTFTrend","LTFTrend","EntryType","CandleReason","PriceContinued","WentWrong","WentRight","Charts"];
+  const rows = entries.map(e => [
+    e.dateTime, e.instrument, e.direction, e.session, e.entryType||"", e.result,
+    e.entryPrice, e.tpPrice, e.slPrice, e.exitPrice,
+    e.tradePipCount, e.riskPips, e.rrRatio, e.lotSize,
+    e.htfTrend, e.ltfTrend, e.entryType, e.candleReason, e.priceContinued,
+    e.whatWentWrong, e.whatWentRight,
+    (e.screenshots||[]).filter(s=>s.data).map(s=>s.label).join("|")
+  ].map(v => `"${(v||"").replace(/"/g,'""')}"`).join(","));
+  const csv = [headers.join(","), ...rows].join("\n");
+  if (typeof window !== "undefined" && window.electronAPI?.isElectron) {
+    window.electronAPI.exportCSV(csv);
+  } else {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+    a.download = "trading_journal.csv"; a.click();
+  }
+}
+
+function buildTradePDFHtml(entry) {
+  const charts = (entry.screenshots || []).filter(s => s.data);
+  const chartHtml = charts.length ? `
+    <div class="section">Charts</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:8px">
+      ${charts.map(s => `<div><div style="font-size:10px;color:#555;margin-bottom:4px;font-weight:bold">${s.label}</div><img src="${s.data}" style="width:100%;border:1px solid #ccc;border-radius:4px"/></div>`).join("")}
+    </div>` : "";
+  return `<html><head><title>Trade — ${entry.instrument||""} ${entry.dateTime||""}</title><style>
+    body{font-family:monospace;background:#fff;padding:32px;color:#111;max-width:800px;margin:auto}
+    h1{border-bottom:2px solid #000;padding-bottom:8px}
+    .grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:16px 0}
+    .label{font-size:11px;color:#555;text-transform:uppercase;letter-spacing:1px}
+    .value{font-size:15px;font-weight:bold;border-bottom:1px solid #ccc;padding-bottom:4px;margin-bottom:8px}
+    .win{color:green}.loss{color:red}
+    .section{margin-top:24px;font-weight:bold;font-size:13px;text-transform:uppercase;letter-spacing:2px;color:#333;border-bottom:1px solid #eee;padding-bottom:4px}
+    .box{margin:8px 0;border:1px solid #ccc;padding:8px;min-height:40px;white-space:pre-wrap}
+  </style></head><body>
+  <h1>Trading Review — ${entry.dateTime||"N/A"}</h1>
+  <div class="grid">
+    <div><div class="label">Instrument</div><div class="value">${entry.instrument||"—"}</div></div>
+    <div><div class="label">Session</div><div class="value">${entry.session||"—"}</div></div>
+    <div><div class="label">Result</div><div class="value ${entry.result?.toLowerCase()}">${entry.result||"—"}</div></div>
+    <div><div class="label">Entry Price</div><div class="value">${entry.entryPrice||"—"}</div></div>
+    <div><div class="label">Exit Price</div><div class="value">${entry.exitPrice||"—"}</div></div>
+    <div><div class="label">Take Profit (TP)</div><div class="value">${entry.tpPrice||"—"}</div></div>
+    <div><div class="label">Stop Loss (SL)</div><div class="value">${entry.slPrice||"—"}</div></div>
+    <div><div class="label">Trade Pts</div><div class="value">${entry.tradePipCount||"—"}</div></div>
+    <div><div class="label">Risk Pts (SL)</div><div class="value">${entry.riskPips||"—"}</div></div>
+    <div><div class="label">RR Ratio</div><div class="value">${entry.rrRatio ? "1 : "+entry.rrRatio : "—"}</div></div>
+    <div><div class="label">Direction</div><div class="value">${entry.direction||"—"}</div></div>
+    ${entry.setupGrade ? `<div><div class="label">Setup Grade</div><div class="value">${entry.setupGrade}</div></div>` : ""}
+  </div>
+  <div class="section">HTF Trend (1hr/4hr)</div><div class="box">${entry.htfTrend||"—"} ${entry.htfNotes?"— "+entry.htfNotes:""}</div>
+  <div class="section">LTF Trend (5m/15m)</div><div class="box">${entry.ltfTrend||"—"} ${entry.ltfNotes?"— "+entry.ltfNotes:""}</div>
+  <div class="section">Candle Reason</div><div class="box">${entry.candleReason||"—"}</div>
+  <div class="section">What Went Wrong?</div><div class="box">${entry.whatWentWrong||"—"}</div>
+  <div class="section">What Went Right?</div><div class="box">${entry.whatWentRight||"—"}</div>
+  ${entry.aiChartAnalysis?`<div class="section">AI Chart Analysis</div><div class="box">${entry.aiChartAnalysis}</div>`:""}
+  ${chartHtml}
+  </body></html>`;
+}
+
+function exportTradePDF(entry) {
+  const html = buildTradePDFHtml(entry);
+  if (IS_ELECTRON && window.electronAPI?.printPDF) {
+    // Electron path: open a new window via IPC so it can print properly
+    window.electronAPI.printPDF(html);
+  } else {
+    // Browser/artifact path
+    const w = window.open("", "_blank");
+    w.document.write(html);
+    w.document.close();
+    w.print();
+  }
+}
+
+
+// Format HH:MM (24h) to 12h AM/PM
+function fmtTime12(dtStr) {
+  if (!dtStr || dtStr.length < 16) return "";
+  const [h, m] = dtStr.slice(11, 16).split(":").map(Number);
+  const ampm = h >= 12 ? "PM" : "AM";
+  const h12 = h % 12 || 12;
+  return `${h12}:${String(m).padStart(2,"0")} ${ampm}`;
+}
+
+function blankEntry(instrument = "", settings = DEFAULT_SETTINGS) {
+  const lotSize = instrument === "XAUUSD"
+    ? String(settings.defaultXAULots)
+    : instrument === "US30"
+    ? String(settings.defaultUS30Lots)
+    : "";
+  return {
+    id: Date.now().toString(),
+    dateTime: new Date().toISOString().slice(0, 16),
+    tzOffset: -new Date().getTimezoneOffset(), // minutes from UTC, e.g. EST=-300, MT=-360
+    instrument: instrument || "", session: "", direction: "", result: "",
+    entryPrice: "", tpPrice: "", slPrice: "", exitPrice: "", lotSize: lotSize || "",
+    tradePipCount: "", riskPips: "", rrRatio: "",
+    priceContinued: "",
+    htfTrend: "", htfNotes: "", ltfTrend: "", ltfNotes: "",
+    structureSupport: false, structureResistance: false,
+    entryType: "", confluenceChecklist: {}, candleReason: "", whatWentWrong: "", whatWentRight: "",
+    screenshots: TIMEFRAMES.map(label => ({ label, data: null })),
+    aiChartAnalysis: "",
+    setupGrade: "",
+    linkedTradeId: "",
+    tradeRules: {}, // V3 per-trade rule compliance
+    snapshotRules: [], // rules at time of logging — set on save
+  };
+}
+
+// Get grade for an entry — uses manual setupGrade if set, otherwise confluence count
+function getEntryGrade(entry) {
+  if (entry.setupGrade) return entry.setupGrade;
+  // Legacy: fall back to confluence count for old entries
+  const cnt = ["htfBias","keyLevel","candleConf","c1","c2","c3"]
+    .filter((k,i) => i < 3
+      ? (entry.confluenceChecklist||{})[k]  // old keys
+      : (entry.confluenceChecklist||{})[k]) // new keys
+    .length;
+  // Count unique (avoid double-counting old+new)
+  const oldCnt = ["htfBias","keyLevel","candleConf"].filter(k=>(entry.confluenceChecklist||{})[k]).length;
+  const newCnt = ["c1","c2","c3"].filter(k=>(entry.confluenceChecklist||{})[k]).length;
+  const effectiveCnt = newCnt > 0 ? newCnt : oldCnt;
+  return effectiveCnt === 3 ? "A+" : effectiveCnt === 2 ? "B+" : effectiveCnt === 1 ? "C+" : "F";
+}
+
+function gradeColor(grade) {
+  return grade === "A+" ? C.accent : grade === "B+" ? "#f59e0b" : grade === "C+" ? C.loss : "#666";
+}
+
+function Stat({ label, value, color }) {
+  return (
+    <div style={{ background: C.panel, border: `1px solid ${C.border}`, borderRadius: 8, padding: "16px 20px" }}>
+      <div style={{ fontSize: 11, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 6 }}>{label}</div>
+      <div style={{ fontSize: 26, fontWeight: 700, color: color || C.text, fontFamily: "'DM Mono', monospace" }}>{value}</div>
+    </div>
+  );
+}
+
+function Tag({ children, active, color, onClick }) {
+  return (
+    <button onClick={onClick} style={{
+      background: active ? (color || C.accent) : "transparent",
+      color: active ? C.bg : C.muted,
+      border: `1px solid ${active ? (color || C.accent) : C.border}`,
+      borderRadius: 4, padding: "4px 12px", fontSize: 12, cursor: "pointer",
+      fontFamily: "'DM Mono', monospace", fontWeight: 600, transition: "all 0.15s"
+    }}>{children}</button>
+  );
+}
+
+function Field({ label, children }) {
+  return (
+    <div style={{ marginBottom: 16 }}>
+      <label style={{ display: "block", fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 6 }}>{label}</label>
+      {children}
+    </div>
+  );
+}
+
+const inputStyle = {
+  background: C.panel, border: `1px solid ${C.border}`, borderRadius: 6,
+  color: C.text, padding: "8px 12px", width: "100%", fontSize: 13,
+  fontFamily: "'DM Mono', monospace", outline: "none", boxSizing: "border-box",
+  colorScheme: "dark", // makes calendar/clock picker icons visible on dark bg
+};
+const textareaStyle = { ...inputStyle, minHeight: 72, resize: "vertical" };
+const textareaProps = { spellCheck: true }; // enable spellcheck on all free-text areas
+
+// ── Lightbox ──────────────────────────────────────────────────────────────────
+function Lightbox({ screenshots, startIndex = 0, onClose }) {
+  const filled = screenshots.filter(s => s.data);
+  const [active, setActive] = useState(Math.min(startIndex, filled.length - 1));
+
+  useEffect(() => {
+    function onKey(e) {
+      if (e.key === "Escape") onClose();
+      if (e.key === "ArrowRight") setActive(i => (i + 1) % filled.length);
+      if (e.key === "ArrowLeft") setActive(i => (i - 1 + filled.length) % filled.length);
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [filled.length, onClose]);
+
+  if (filled.length === 0) return null;
+
+  return (
+    <div onClick={onClose} style={{
+      position: "fixed", inset: 0, background: "#000000dd", zIndex: 1000,
+      display: "flex", alignItems: "center", justifyContent: "center",
+    }}>
+      <div onClick={e => e.stopPropagation()} style={{
+        background: C.panel, border: `1px solid ${C.border}`, borderRadius: 12,
+        padding: 20, maxWidth: "92vw", display: "flex", flexDirection: "column", gap: 14,
+      }}>
+        {/* Tabs */}
+        <div style={{ display: "flex", gap: 8, justifyContent: "space-between", alignItems: "center" }}>
+          <div style={{ display: "flex", gap: 6 }}>
+            {filled.map((s, i) => (
+              <button key={i} onClick={() => setActive(i)} style={{
+                background: active === i ? C.accent : "transparent",
+                color: active === i ? C.bg : C.muted,
+                border: `1px solid ${active === i ? C.accent : C.border}`,
+                borderRadius: 6, padding: "5px 14px", cursor: "pointer",
+                fontFamily: "'DM Mono', monospace", fontWeight: 700, fontSize: 11,
+              }}>{s.label}</button>
+            ))}
+          </div>
+          <button onClick={onClose} style={{
+            background: "transparent", color: C.muted, border: `1px solid ${C.border}`,
+            borderRadius: 6, padding: "5px 12px", cursor: "pointer", fontSize: 14,
+          }}>✕</button>
+        </div>
+
+        {/* Image */}
+        <img
+          src={filled[active].data} alt={filled[active].label}
+          style={{ maxWidth: "82vw", maxHeight: "72vh", objectFit: "contain", borderRadius: 8, border: `1px solid ${C.border}` }}
+        />
+
+        {/* Nav */}
+        {filled.length > 1 && (
+          <div style={{ display: "flex", justifyContent: "center", gap: 16, alignItems: "center" }}>
+            <button onClick={() => setActive(i => (i - 1 + filled.length) % filled.length)} style={{
+              background: "transparent", color: C.accent, border: `1px solid ${C.accent}`,
+              borderRadius: 6, padding: "6px 22px", cursor: "pointer", fontSize: 16,
+            }}>←</button>
+            <span style={{ color: C.muted, fontSize: 12 }}>{active + 1} / {filled.length}</span>
+            <button onClick={() => setActive(i => (i + 1) % filled.length)} style={{
+              background: "transparent", color: C.accent, border: `1px solid ${C.accent}`,
+              borderRadius: 6, padding: "6px 22px", cursor: "pointer", fontSize: 16,
+            }}>→</button>
+          </div>
+        )}
+        <div style={{ fontSize: 10, color: C.muted, textAlign: "center" }}>Use ← → arrow keys to navigate · ESC to close</div>
+      </div>
+    </div>
+  );
+}
+
+// ── Screenshot uploader ───────────────────────────────────────────────────────
+function ScreenshotUploader({ screenshots, onChange }) {
+  const inputRefs = useRef({});
+  const [preview, setPreview] = useState(null); // { index }
+
+  // Always ensure we have all 4 slots
+  const slots = TIMEFRAMES.map((label, i) =>
+    (screenshots || [])[i] || { label, data: null }
+  );
+
+  async function handleFile(index, file) {
+    if (!file || !file.type.startsWith("image/")) return;
+    const data = await fileToBase64(file);
+    onChange(slots.map((s, i) => i === index ? { ...s, data } : s));
+  }
+
+  function handleDrop(index, e) {
+    e.preventDefault();
+    handleFile(index, e.dataTransfer.files[0]);
+  }
+
+  function remove(index, e) {
+    e.stopPropagation();
+    onChange(slots.map((s, i) => i === index ? { ...s, data: null } : s));
+  }
+
+  return (
+    <div>
+      {preview !== null && (
+        <Lightbox screenshots={slots} startIndex={preview} onClose={() => setPreview(null)} />
+      )}
+      <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 10 }}>
+        Chart Screenshots
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 10 }}>
+        {slots.map((s, i) => (
+          <div
+            key={i}
+            onDrop={e => handleDrop(i, e)}
+            onDragOver={e => e.preventDefault()}
+            onClick={() => s.data ? setPreview(i) : inputRefs.current[i]?.click()}
+            style={{
+              border: `2px dashed ${s.data ? C.accent + "55" : C.border}`,
+              borderRadius: 8, overflow: "hidden",
+              cursor: "pointer",
+              background: s.data ? "#000" : C.panel,
+              position: "relative", aspectRatio: "16/9",
+              display: "flex", alignItems: "center", justifyContent: "center", flexDirection: "column",
+              transition: "border-color 0.15s",
+            }}
+          >
+            {s.data ? (
+              <>
+                <img src={s.data} alt={s.label} style={{ width: "100%", height: "100%", objectFit: "cover", opacity: 0.9 }} />
+                <div style={{
+                  position: "absolute", inset: 0, background: "transparent",
+                  display: "flex", alignItems: "center", justifyContent: "center",
+                  opacity: 0, transition: "opacity 0.15s",
+                }}
+                  onMouseEnter={e => e.currentTarget.style.opacity = 1}
+                  onMouseLeave={e => e.currentTarget.style.opacity = 0}
+                >
+                  <span style={{ background: "#000000aa", color: "#fff", borderRadius: 6, padding: "4px 10px", fontSize: 11 }}>🔍 View</span>
+                </div>
+                <button onClick={e => remove(i, e)} style={{
+                  position: "absolute", top: 4, right: 4, background: "#000000cc",
+                  color: C.loss, border: `1px solid ${C.loss}66`, borderRadius: 4,
+                  padding: "1px 6px", cursor: "pointer", fontSize: 11, lineHeight: 1.5, zIndex: 2,
+                }}>✕</button>
+                <div style={{
+                  position: "absolute", bottom: 0, left: 0, right: 0,
+                  background: "#000000bb", padding: "3px 8px",
+                  fontSize: 10, color: C.accent, fontFamily: "'DM Mono', monospace",
+                }}>{s.label}</div>
+              </>
+            ) : (
+              <>
+                <div style={{ fontSize: 22, color: C.border, marginBottom: 4 }}>＋</div>
+                <div style={{ fontSize: 10, color: C.muted, textAlign: "center", lineHeight: 1.4, padding: "0 6px" }}>{s.label}</div>
+              </>
+            )}
+            <input
+              ref={el => inputRefs.current[i] = el}
+              type="file" accept="image/*" style={{ display: "none" }}
+              onChange={e => handleFile(i, e.target.files[0])}
+            />
+          </div>
+        ))}
+      </div>
+      <div style={{ fontSize: 11, color: C.muted, marginTop: 8 }}>
+        Click a slot to upload · Drag & drop supported · Click a filled slot to preview
+      </div>
+    </div>
+  );
+}
+
+// ── FORM ──────────────────────────────────────────────────────────────────────
+
+// Determine trading session from UTC hour
+function sessionFromTime(dateTimeStr) {
+  if (!dateTimeStr) return "";
+  const d = new Date(dateTimeStr);
+  if (isNaN(d)) return "";
+  const h = d.getUTCHours();
+  // All times UTC
+  if (h >= 8  && h < 13) return "London";
+  if (h >= 13 && h < 16) return "London/NY Overlap";
+  if (h >= 16 && h < 21) return "New York";
+  return "Asian";
+}
+
+// ── LINKED TRADE SELECTOR ─────────────────────────────────────────────────────
+function LinkedTradeSelector({ value, onChange, currentId, entries = [] }) {
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const [dropPos, setDropPos] = useState({ top: 0, left: 0, width: 0 });
+  const [localValue, setLocalValue] = useState(value || "");
+  const btnRef = useRef(null);
+  // Keep localValue in sync if parent value changes
+  useEffect(() => { setLocalValue(value || ""); }, [value]);
+
+  useEffect(() => {
+    if (!open) return;
+    const handler = (ev) => {
+      if (btnRef.current && !btnRef.current.contains(ev.target)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, [open]);
+
+  const candidates = entries.filter(e =>
+    e.id !== currentId && !e.linkedTradeId // don't link to already-child entries
+  );
+
+  const filtered = search.trim()
+    ? candidates.filter(e =>
+        (e.instrument || "").toLowerCase().includes(search.toLowerCase()) ||
+        (e.dateTime || "").includes(search) ||
+        e.id === search.trim()
+      )
+    : candidates.slice().reverse().slice(0, 20); // show 20 most recent
+
+  // Use localValue for immediate feedback — parent state may lag one render
+  const selected = entries.find(e => e.id === localValue);
+
+  function label(e) {
+    return `${e.instrument || "—"} ${e.direction || ""} · ${(e.dateTime || "").slice(0, 16)} · ${e.result || "—"} · ${e.tradePipCount ? (parseFloat(e.tradePipCount) > 0 ? "+" : "") + e.tradePipCount + " pts" : "—"}`;
+  }
+
+  return (
+    <div style={{ background: C.bg, border: `1px solid ${C.border}`, borderRadius: 10, padding: 20, marginBottom: 16 }}>
+      <div style={{ fontSize: 11, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 10, fontWeight: 600 }}>
+        🔗 Partial Close — Link to Parent Trade (optional)
+      </div>
+      <div style={{ fontSize: 12, color: C.muted, marginBottom: 12, lineHeight: 1.5 }}>
+        If this is a partial close of an existing trade, select the original trade below. They'll display as one grouped position in the log.
+      </div>
+
+      {selected ? (
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <div style={{
+            flex: 1, background: C.panel, border: `1px solid ${C.accent}55`,
+            borderRadius: 8, padding: "10px 14px", fontSize: 13, color: C.accent, fontWeight: 600,
+          }}>
+            🔗 {label(selected)}
+          </div>
+          <button onClick={() => { onChange(""); setLocalValue(""); }} style={{
+            background: "transparent", border: `1px solid ${C.loss}44`, color: C.loss,
+            borderRadius: 6, padding: "6px 12px", cursor: "pointer", fontSize: 12, fontFamily: "inherit",
+          }}>✕ Unlink</button>
+        </div>
+      ) : (
+        <div style={{ position: "relative" }}>
+          <button ref={btnRef} onClick={() => {
+            if (!open && btnRef.current) {
+              const rect = btnRef.current.getBoundingClientRect();
+              const dropHeight = 300;
+              const spaceBelow = window.innerHeight - rect.bottom;
+              const openUpward = spaceBelow < dropHeight;
+              setDropPos({
+                left: rect.left,
+                width: rect.width,
+                top: openUpward ? rect.top - dropHeight - 4 : rect.bottom + 4,
+              });
+            }
+            setOpen(o => !o);
+          }} style={{
+            width: "100%", background: C.panel, border: `1px solid ${C.border}`,
+            borderRadius: 8, padding: "10px 14px", color: C.muted, fontSize: 13,
+            cursor: "pointer", fontFamily: "inherit", textAlign: "left",
+          }}>
+            {open ? "▲ Select parent trade…" : "▼ Select parent trade…"}
+          </button>
+          {open && (
+            <div style={{
+              position: "fixed", top: dropPos.top, left: dropPos.left, width: dropPos.width, zIndex: 9000,
+              background: C.panel, border: `1px solid ${C.border}`, borderRadius: 8,
+              boxShadow: "0 8px 32px rgba(0,0,0,0.6)", overflow: "hidden",
+            }}>
+              <div style={{ padding: 8, borderBottom: `1px solid ${C.border}` }}>
+                <input
+                  autoFocus
+                  type="text" value={search} onChange={e => setSearch(e.target.value)}
+                  placeholder="Search instrument, date…"
+                  style={{ width: "100%", background: C.bg, border: `1px solid ${C.border}`,
+                    borderRadius: 6, padding: "7px 10px", color: C.text, fontSize: 12,
+                    fontFamily: "inherit", outline: "none", boxSizing: "border-box" }}
+                />
+              </div>
+              <div style={{ maxHeight: 240, overflowY: "auto" }}>
+                {filtered.length === 0 ? (
+                  <div style={{ padding: "16px 14px", color: C.muted, fontSize: 12 }}>No trades found</div>
+                ) : filtered.map(e => (
+                  <div key={e.id} onClick={() => { onChange(e.id); setLocalValue(e.id); setOpen(false); setSearch(""); }} style={{
+                    padding: "10px 14px", cursor: "pointer", fontSize: 12, color: C.text,
+                    borderBottom: `1px solid ${C.border}`,
+                    display: "flex", justifyContent: "space-between", alignItems: "center",
+                  }}
+                    onMouseEnter={el => el.currentTarget.style.background = C.border}
+                    onMouseLeave={el => el.currentTarget.style.background = "transparent"}
+                  >
+                    <span>{label(e)}</span>
+                    <span style={{ color: e.result === "WIN" ? C.accent : C.loss, fontWeight: 700, fontSize: 11, marginLeft: 8, flexShrink: 0 }}>
+                      {e.result}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Small inline component for adding a one-off rule to a specific trade
+function AddRuleInline({ onAdd }) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  if (!open) return (
+    <button onClick={() => setOpen(true)} style={{
+      width: "100%", marginTop: 4, padding: "8px 14px", background: "transparent",
+      border: `1px dashed ${C.border}`, color: C.muted, borderRadius: 8,
+      cursor: "pointer", fontSize: 12, fontFamily: "inherit", textAlign: "left",
+    }}>+ Add rule to this trade</button>
+  );
+  return (
+    <div style={{ display: "flex", gap: 8, marginTop: 4 }}>
+      <input
+        autoFocus
+        value={text}
+        onChange={e => setText(e.target.value)}
+        onKeyDown={e => { if (e.key === "Enter") { onAdd(text); setText(""); setOpen(false); } if (e.key === "Escape") setOpen(false); }}
+        placeholder="Rule label..."
+        style={{ flex: 1, background: C.panel, border: `1px solid ${C.accent}55`, borderRadius: 8, padding: "8px 12px", color: C.text, fontSize: 12, fontFamily: "inherit", outline: "none" }}
+      />
+      <button onClick={() => { onAdd(text); setText(""); setOpen(false); }}
+        style={{ padding: "8px 14px", background: C.accentDim, border: `1px solid ${C.accent}55`, color: C.accent, borderRadius: 8, cursor: "pointer", fontSize: 12, fontFamily: "inherit", fontWeight: 700 }}>
+        Add
+      </button>
+      <button onClick={() => setOpen(false)}
+        style={{ padding: "8px 10px", background: "transparent", border: `1px solid ${C.border}`, color: C.muted, borderRadius: 8, cursor: "pointer", fontSize: 12 }}>
+        ✕
+      </button>
+    </div>
+  );
+}
+
+function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
+  const [entry, setEntry] = useState(() => initialEntry ? { ...initialEntry } : blankEntry("", settings));
+  const [aiText, setAiText] = useState("");
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState("");
+  const [chartAnalyzing, setChartAnalyzing] = useState(false);
+  const [tab, setTab] = useState(initialEntry ? "manual" : "ai");
+
+  function set(k, v) { setEntry(p => ({ ...p, [k]: v })); }
+
+  async function handleAI() {
+    if (!aiText.trim()) return;
+    setAiLoading(true); setAiError("");
+    try {
+      const parsed = await parseTradeFromText(aiText);
+      if (parsed) { setEntry(p => ({ ...p, ...parsed })); setTab("manual"); }
+      else setAiError("Couldn't parse. Add more detail and try again.");
+    } catch { setAiError("API error. Please try again."); }
+    setAiLoading(false);
+  }
+
+  async function handleAnalyzeCharts() {
+    if (!entry.screenshots.some(s => s.data)) return;
+    setChartAnalyzing(true);
+    try {
+      const analysis = await analyzeCharts(entry.screenshots, entry, settings.aiProvider, settings.geminiApiKey, settings.anthropicApiKey);
+      set("aiChartAnalysis", analysis);
+    } catch { set("aiChartAnalysis", "Analysis failed. Please try again."); }
+    setChartAnalyzing(false);
+  }
+
+  return (
+    <div style={{ maxWidth: 720, margin: "0 auto" }}>
+      <div style={{ display: initialEntry ? "none" : "flex", gap: 8, marginBottom: 24 }}>
+        {["ai","manual"].map(t => (
+          <button key={t} onClick={() => setTab(t)} style={{
+            background: tab === t ? C.accent : "transparent",
+            color: tab === t ? C.bg : C.muted,
+            border: `1px solid ${tab === t ? C.accent : C.border}`,
+            borderRadius: 6, padding: "8px 20px", cursor: "pointer",
+            fontFamily: "'DM Mono', monospace", fontWeight: 700, fontSize: 12,
+            textTransform: "uppercase", letterSpacing: 1,
+          }}>{t === "ai" ? "⚡ AI Fill" : "✏ Manual"}</button>
+        ))}
+      </div>
+
+      {tab === "ai" && (
+        <div style={{ background: C.panel, border: `1px solid ${C.border}`, borderRadius: 10, padding: 24, marginBottom: 24 }}>
+          <div style={{ fontSize: 13, color: C.muted, marginBottom: 12 }}>
+            Describe your trade in plain English — AI fills every field automatically.
+          </div>
+          <textarea
+            value={aiText} onChange={e => setAiText(e.target.value)}
+            placeholder={`e.g. "Took a long on XAUUSD during London, 1% risk. HTF bullish on 4hr, confirmed entry on 15m. Entered 2310, exited 2340. Won 30 pips, full move was 50. Should have waited for candle close."`}
+            style={{ ...textareaStyle, minHeight: 110, width: "100%", marginBottom: 12 }}
+          />
+          {aiError && <div style={{ color: C.loss, fontSize: 12, marginBottom: 8 }}>{aiError}</div>}
+          <button onClick={handleAI} disabled={aiLoading} style={{
+            background: aiLoading ? C.muted : C.accent, color: C.bg, border: "none", borderRadius: 6,
+            padding: "10px 24px", fontFamily: "'DM Mono', monospace", fontWeight: 700, fontSize: 13,
+            cursor: aiLoading ? "not-allowed" : "pointer",
+          }}>{aiLoading ? "Parsing…" : "Parse Trade →"}</button>
+          <div style={{ fontSize: 11, color: C.muted, marginTop: 10 }}>
+            Switch to Manual tab to review fields and upload your chart screenshots.
+          </div>
+        </div>
+      )}
+
+      {tab === "manual" && (
+        <div>
+
+          {/* BigBtn component inline */}
+          {(() => {
+            const BB = ({ label, sub, active, colorKey, onClick }) => {
+              const cols = {
+                green: { bg:"rgba(0,229,160,0.12)", border:C.accent, color:C.accent },
+                red:   { bg:"rgba(255,77,109,0.12)", border:C.loss,   color:C.loss   },
+                blue:  { bg:"rgba(59,130,246,0.12)", border:"#3b82f6", color:"#3b82f6"},
+              };
+              const col = active ? cols[colorKey] : null;
+              return (
+                <button onClick={onClick} style={{
+                  borderRadius: 10, padding: "14px 10px", fontSize: 14, fontWeight: 700,
+                  border: `2px solid ${col ? col.border : C.border}`,
+                  background: col ? col.bg : "transparent",
+                  color: col ? col.color : C.muted,
+                  cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s",
+                  textAlign: "center", lineHeight: 1.4, width: "100%",
+                }}>
+                  {label}
+                  {sub && <div style={{ fontSize: 11, fontWeight: 400, marginTop: 2, opacity: 0.8 }}>{sub}</div>}
+                </button>
+              );
+            };
+
+            const SectionTitle = ({ children }) => (
+              <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: "2px", marginBottom: 10, fontWeight: 600 }}>
+                {children}
+              </div>
+            );
+
+            const Divider = () => <div style={{ height: 1, background: C.border, margin: "20px 0" }} />;
+
+            const AutoStat = ({ label, val }) => {
+              const num = parseFloat(val);
+              const color = !val ? C.border : num >= 0 ? C.accent : C.loss;
+              const borderCol = !val ? C.border : num >= 0 ? "rgba(0,229,160,0.3)" : "rgba(255,77,109,0.3)";
+              return (
+                <div>
+                  <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 6, fontWeight: 600 }}>
+                    {label} <span style={{ color: C.accent, fontSize: 9 }}>AUTO</span>
+                  </div>
+                  <div style={{
+                    background: C.panel, border: `1px solid ${borderCol}`, borderRadius: 8,
+                    padding: "12px 14px", fontSize: 18, fontWeight: 700, color,
+                    fontFamily: "'DM Mono', monospace",
+                  }}>{val || "—"}</div>
+                </div>
+              );
+            };
+
+            return (
+              <>
+                {/* Date & Time */}
+                <div style={{ marginBottom: 16 }}>
+                  <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 6, fontWeight: 600 }}>Date & Time</div>
+                  <input type="datetime-local" value={entry.dateTime} onChange={e => { set("dateTime", e.target.value); const s = sessionFromTime(e.target.value); if (s) set("session", s); }} style={inputStyle} />
+                </div>
+
+                {/* Instrument */}
+                <div style={{ marginBottom: 16 }}>
+                  <SectionTitle>Instrument</SectionTitle>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10 }}>
+                    <BB label="🇺🇸 US30"   active={entry.instrument==="US30"}   colorKey="blue" onClick={()=>setEntry(p=>({...p,instrument:"US30",   lotSize: p.lotSize || String(settings.defaultUS30Lots)}))} />
+                    <BB label="🥇 XAUUSD" active={entry.instrument==="XAUUSD"} colorKey="blue" onClick={()=>setEntry(p=>({...p,instrument:"XAUUSD", lotSize: p.lotSize || String(settings.defaultXAULots)}))} />
+                    <BB label="+ Other" active={!!entry.instrument && entry.instrument!=="US30" && entry.instrument!=="XAUUSD"} colorKey="blue" onClick={()=>setEntry(p=>({ ...p, instrument: (p.instrument && p.instrument!=="US30" && p.instrument!=="XAUUSD") ? p.instrument : "Other", lotSize: (p.instrument && p.instrument!=="US30" && p.instrument!=="XAUUSD") ? p.lotSize : "" }))} />
+                  </div>
+                  {entry.instrument && entry.instrument!=="US30" && entry.instrument!=="XAUUSD" && (
+                    <select autoFocus value={entry.instrument==="Other"?"":entry.instrument} onChange={e=>setEntry(p=>({...p,instrument:e.target.value||"Other"}))} style={{...inputStyle, marginTop:8, cursor:"pointer", border:`1px solid ${C.accent}`, background: C.bg, color: C.text}}>
+                      <option value="">— Select instrument —</option>
+                      <optgroup label="Major Forex">
+                        <option>EURUSD</option><option>GBPUSD</option><option>USDJPY</option>
+                        <option>USDCHF</option><option>AUDUSD</option><option>USDCAD</option><option>NZDUSD</option>
+                      </optgroup>
+                      <optgroup label="Other Indices">
+                        <option>US500</option><option>US100</option><option>UK100</option>
+                        <option>GER40</option><option>JP225</option>
+                      </optgroup>
+                      <optgroup label="Commodities">
+                        <option>USOIL</option><option>UKOIL</option><option>SILVER</option><option>NATGAS</option>
+                      </optgroup>
+                      <optgroup label="Crypto">
+                        <option>BTCUSD</option><option>ETHUSD</option>
+                      </optgroup>
+                    </select>
+                  )}
+                </div>
+
+                {/* Lot Size */}
+                <div style={{ marginBottom: 16 }}>
+                  <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 6, fontWeight: 600 }}>Lot Size</div>
+                  <input
+                    type="text" inputMode="decimal"
+                    value={entry.lotSize}
+                    onChange={e => set("lotSize", e.target.value)}
+                    placeholder={entry.instrument === "XAUUSD" ? "e.g. 0.20" : "e.g. 10"}
+                    style={inputStyle}
+                  />
+                  {entry.lotSize && entry.instrument && (() => {
+                    const lots = parseFloat(entry.lotSize);
+                    const perPt = lots * pipValuePerLot(entry.instrument, settings);
+                    return (
+                      <div style={{ marginTop: 6, fontSize: 12, color: C.accent, fontFamily: "'DM Mono', monospace" }}>
+                        ${perPt.toFixed(2)} per point &nbsp;·&nbsp;
+                        100 pts = ${(perPt * 100).toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                      </div>
+                    );
+                  })()}
+                </div>
+
+                {/* Direction */}
+                <div style={{ marginBottom: 16 }}>
+                  <SectionTitle>Trade Direction</SectionTitle>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                    <BB label="▲ BUY / Long"   active={entry.direction==="BUY"}  colorKey="green"
+                      onClick={()=>setEntry(p=>({...p,direction:"BUY",...calcTradeNumbers(p.entryPrice,p.tpPrice,p.slPrice,p.exitPrice,"BUY")}))} />
+                    <BB label="▼ SELL / Short" active={entry.direction==="SELL"} colorKey="red"
+                      onClick={()=>setEntry(p=>({...p,direction:"SELL",...calcTradeNumbers(p.entryPrice,p.tpPrice,p.slPrice,p.exitPrice,"SELL")}))} />
+                  </div>
+                </div>
+
+                {/* Session */}
+                <div style={{ marginBottom: 16 }}>
+                  <SectionTitle>Session</SectionTitle>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                    {SESSIONS.map(s => (
+                      <BB key={s} label={s} active={entry.session===s} colorKey="blue" onClick={()=>set("session",s)} />
+                    ))}
+                  </div>
+                </div>
+
+                <Divider />
+
+                {/* Result */}
+                <div style={{ marginBottom: 16 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+                  <SectionTitle>Result</SectionTitle>
+                  {entry.result && entry.exitPrice && entry.entryPrice && entry.direction && (
+                    <div style={{ fontSize: 10, color: C.accent, fontFamily: "'DM Mono', monospace", letterSpacing: 1 }}>AUTO-DETECTED</div>
+                  )}
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                    <BB label="✓  WIN"  active={entry.result==="WIN"}  colorKey="green" onClick={()=>set("result","WIN")}  />
+                    <BB label="✗  LOSS" active={entry.result==="LOSS"} colorKey="red"   onClick={()=>set("result","LOSS")} />
+                  </div>
+                </div>
+
+                <Divider />
+
+                {/* Prices */}
+                <SectionTitle>Prices</SectionTitle>
+                <div style={{ marginBottom: 14 }}>
+                  <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 6, fontWeight: 600 }}>Entry Price</div>
+                  <input value={entry.entryPrice} onChange={e=>{const v=e.target.value;setEntry(p=>({...p,entryPrice:v,...calcTradeNumbers(v,p.tpPrice,p.slPrice,p.exitPrice,p.direction)}));}} placeholder="e.g. 2310.50" style={inputStyle} />
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14, marginBottom: 14 }}>
+                  <div>
+                    <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 6, fontWeight: 600 }}>Take Profit (TP)</div>
+                    <input value={entry.tpPrice||""} onChange={e=>{const v=e.target.value;setEntry(p=>({...p,tpPrice:v,...calcTradeNumbers(p.entryPrice,v,p.slPrice,p.exitPrice,p.direction)}));}} placeholder="e.g. 2360.00" style={inputStyle} />
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 6, fontWeight: 600 }}>Stop Loss (SL)</div>
+                    <input value={entry.slPrice||""} onChange={e=>{const v=e.target.value;setEntry(p=>({...p,slPrice:v,...calcTradeNumbers(p.entryPrice,p.tpPrice,v,p.exitPrice,p.direction)}));}} placeholder="e.g. 2295.00" style={inputStyle} />
+                  </div>
+                </div>
+                <div style={{ marginBottom: 14 }}>
+                  <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 6, fontWeight: 600 }}>Exit Price</div>
+                  <input value={entry.exitPrice} onChange={e=>{const v=e.target.value;setEntry(p=>({...p,exitPrice:v,...calcTradeNumbers(p.entryPrice,p.tpPrice,p.slPrice,v,p.direction)}));}} placeholder="e.g. 2340.00" style={inputStyle} />
+                </div>
+
+                {/* Auto stats */}
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12, marginBottom: 12 }}>
+                  <AutoStat label="Trade Pts"   val={entry.tradePipCount} />
+                  <AutoStat label="Risk Pts"    val={entry.riskPips ? (parseFloat(entry.riskPips) > 0 ? String(-parseFloat(entry.riskPips)) : entry.riskPips) : ""} />
+                  <AutoStat label="RR Ratio"    val={entry.rrRatio ? `1:${entry.rrRatio}` : ""} />
+                </div>
+
+                {/* P&L in dollars */}
+                {entry.tradePipCount && entry.lotSize && entry.instrument && (() => {
+                  const pts = parseFloat(entry.tradePipCount) || 0;
+                  const signed = pts; // tradePipCount already signed
+                  const dollar = pointsToDollars(signed, entry.instrument, entry.lotSize);
+                  const color = dollar >= 0 ? C.accent : C.loss;
+                  const borderColor = dollar >= 0 ? "rgba(0,229,160,0.3)" : "rgba(255,77,109,0.3)";
+                  return (
+                    <div style={{
+                      background: dollar >= 0 ? "rgba(0,229,160,0.08)" : "rgba(255,77,109,0.08)",
+                      border: `1px solid ${borderColor}`,
+                      borderRadius: 10, padding: "14px 18px", marginBottom: 12,
+                      display: "flex", alignItems: "center", justifyContent: "space-between",
+                    }}>
+                      <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, fontWeight: 600 }}>
+                        Est. P&L <span style={{ color: C.accent, fontSize: 9 }}>AUTO</span>
+                      </div>
+                      <div style={{ fontSize: 26, fontWeight: 700, fontFamily: "'DM Mono', monospace", color }}>
+                        {fmtDollar(dollar)}
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                <Divider />
+
+                {/* Price continued */}
+                <div style={{ marginBottom: 16 }}>
+                  <SectionTitle>After Exit — Did Price…</SectionTitle>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                    <BB label="↗ Continue" sub="in my direction" active={entry.priceContinued==="continued"} colorKey="green" onClick={()=>set("priceContinued","continued")} />
+                    <BB label="↙ Reverse"  sub="against me"      active={entry.priceContinued==="reversed"}  colorKey="red"   onClick={()=>set("priceContinued","reversed")} />
+                  </div>
+                </div>
+
+                <Divider />
+
+                {/* HTF */}
+                <SectionTitle>HTF Trend — 1hr / 4hr</SectionTitle>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10, marginBottom: 12 }}>
+                  {["Bullish","Bearish","Ranging"].map(t => (
+                    <BB key={t} label={t} active={entry.htfTrend===t} colorKey={t==="Bullish"?"green":t==="Bearish"?"red":"blue"} onClick={()=>set("htfTrend", entry.htfTrend===t?"":t)} />
+                  ))}
+                </div>
+                <div style={{ marginBottom: 16 }}>
+                  <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 6, fontWeight: 600 }}>HTF Notes</div>
+                  <textarea value={entry.htfNotes} onChange={e=>set("htfNotes",e.target.value)} placeholder="Notes on higher timeframe…" style={{...textareaStyle,minHeight:60}}/>
+                </div>
+
+                {/* LTF */}
+                <SectionTitle>LTF Trend — 5m / 15m</SectionTitle>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10, marginBottom: 12 }}>
+                  {["Bullish","Bearish","Ranging"].map(t => (
+                    <BB key={t} label={t} active={entry.ltfTrend===t} colorKey={t==="Bullish"?"green":t==="Bearish"?"red":"blue"} onClick={()=>set("ltfTrend", entry.ltfTrend===t?"":t)} />
+                  ))}
+                </div>
+                <div style={{ marginBottom: 16 }}>
+                  <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 6, fontWeight: 600 }}>LTF Notes</div>
+                  <textarea value={entry.ltfNotes} onChange={e=>set("ltfNotes",e.target.value)} placeholder="Notes on lower timeframe…" style={{...textareaStyle,minHeight:60}}/>
+                </div>
+
+                <Divider />
+
+                {/* Structure */}
+                <div style={{ marginBottom: 14 }}>
+                  <SectionTitle>Structure Reason</SectionTitle>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                    <BB label="Support"    active={entry.structureSupport}    colorKey="blue" onClick={()=>set("structureSupport",!entry.structureSupport)} />
+                    <BB label="Resistance" active={entry.structureResistance} colorKey="blue" onClick={()=>set("structureResistance",!entry.structureResistance)} />
+                  </div>
+                </div>
+
+                <div style={{ marginBottom: 16 }}>
+                  <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 6, fontWeight: 600 }}>Entry Type</div>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    {["Retest","Breakout","Reversal"].map(t => (
+                      <button key={t} onClick={() => set("entryType", entry.entryType === t ? "" : t)} style={{
+                        flex: 1, padding: "10px 0", borderRadius: 8, fontSize: 13, fontWeight: 600,
+                        cursor: "pointer", fontFamily: "inherit",
+                        border: `1px solid ${entry.entryType === t ? C.accent : C.border}`,
+                        background: entry.entryType === t ? C.accentDim : "transparent",
+                        color: entry.entryType === t ? C.accent : C.muted,
+                      }}>{t}</button>
+                    ))}
+                  </div>
+                </div>
+
+                <div style={{ marginBottom: 18 }}>
+                  <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 6, fontWeight: 600 }}>Candle Reason</div>
+                  <select value={entry.candleReason||""} onChange={e=>set("candleReason",e.target.value)} style={{...inputStyle, cursor:"pointer", color: entry.candleReason ? C.text : C.muted}}>
+                    <option value="">— Select pattern —</option>
+                    <optgroup label="Single Candle">
+                      <option>Bullish Engulfing</option>
+                      <option>Bearish Engulfing</option>
+                      <option>Hammer</option>
+                      <option>Inverted Hammer</option>
+                      <option>Shooting Star</option>
+                      <option>Hanging Man</option>
+                      <option>Doji</option>
+                      <option>Dragonfly Doji</option>
+                      <option>Gravestone Doji</option>
+                      <option>Spinning Top</option>
+                      <option>Marubozu (Bullish)</option>
+                      <option>Marubozu (Bearish)</option>
+                    </optgroup>
+                    <optgroup label="Two Candle">
+                      <option>Bullish Harami</option>
+                      <option>Bearish Harami</option>
+                      <option>Tweezer Bottom</option>
+                      <option>Tweezer Top</option>
+                      <option>Piercing Line</option>
+                      <option>Dark Cloud Cover</option>
+                      <option>Bullish Kicker</option>
+                      <option>Bearish Kicker</option>
+                    </optgroup>
+                    <optgroup label="Three Candle">
+                      <option>Morning Star</option>
+                      <option>Evening Star</option>
+                      <option>Three White Soldiers</option>
+                      <option>Three Black Crows</option>
+                      <option>Three Inside Up</option>
+                      <option>Three Inside Down</option>
+                      <option>Three Outside Up</option>
+                      <option>Three Outside Down</option>
+                      <option>Abandoned Baby (Bullish)</option>
+                      <option>Abandoned Baby (Bearish)</option>
+                    </optgroup>
+                  </select>
+                </div>
+
+                <Divider />
+
+                <div style={{ marginBottom: 14 }}>
+                  <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 8, fontWeight: 600 }}>What Went Wrong?</div>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
+                    <button key="Moved SL" onClick={() => {
+                      const cur = (entry.whatWentWrong||"").split(", ").filter(Boolean);
+                      const i = cur.indexOf("Moved SL");
+                      const next = i === -1 ? [...cur, "Moved SL"] : cur.filter(x => x !== "Moved SL");
+                      set("whatWentWrong", next.join(", "));
+                    }} style={{
+                      padding: "6px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600,
+                      cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s",
+                      border: `1px solid ${(entry.whatWentWrong||"").includes("Moved SL") ? "#ff4b4b88" : C.border}`,
+                      background: (entry.whatWentWrong||"").includes("Moved SL") ? "#ff4b4b18" : "transparent",
+                      color: (entry.whatWentWrong||"").includes("Moved SL") ? "#ff4b4b" : C.muted,
+                    }}>Moved SL</button>
+                    <button key="FOMO entry" onClick={() => {
+                      const cur = (entry.whatWentWrong||"").split(", ").filter(Boolean);
+                      const i = cur.indexOf("FOMO entry");
+                      const next = i === -1 ? [...cur, "FOMO entry"] : cur.filter(x => x !== "FOMO entry");
+                      set("whatWentWrong", next.join(", "));
+                    }} style={{
+                      padding: "6px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600,
+                      cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s",
+                      border: `1px solid ${(entry.whatWentWrong||"").includes("FOMO entry") ? "#ff4b4b88" : C.border}`,
+                      background: (entry.whatWentWrong||"").includes("FOMO entry") ? "#ff4b4b18" : "transparent",
+                      color: (entry.whatWentWrong||"").includes("FOMO entry") ? "#ff4b4b" : C.muted,
+                    }}>FOMO entry</button>
+                    <button key="Against HTF" onClick={() => {
+                      const cur = (entry.whatWentWrong||"").split(", ").filter(Boolean);
+                      const i = cur.indexOf("Against HTF");
+                      const next = i === -1 ? [...cur, "Against HTF"] : cur.filter(x => x !== "Against HTF");
+                      set("whatWentWrong", next.join(", "));
+                    }} style={{
+                      padding: "6px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600,
+                      cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s",
+                      border: `1px solid ${(entry.whatWentWrong||"").includes("Against HTF") ? "#ff4b4b88" : C.border}`,
+                      background: (entry.whatWentWrong||"").includes("Against HTF") ? "#ff4b4b18" : "transparent",
+                      color: (entry.whatWentWrong||"").includes("Against HTF") ? "#ff4b4b" : C.muted,
+                    }}>Against HTF</button>
+                    <button key="Early exit" onClick={() => {
+                      const cur = (entry.whatWentWrong||"").split(", ").filter(Boolean);
+                      const i = cur.indexOf("Early exit");
+                      const next = i === -1 ? [...cur, "Early exit"] : cur.filter(x => x !== "Early exit");
+                      set("whatWentWrong", next.join(", "));
+                    }} style={{
+                      padding: "6px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600,
+                      cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s",
+                      border: `1px solid ${(entry.whatWentWrong||"").includes("Early exit") ? "#ff4b4b88" : C.border}`,
+                      background: (entry.whatWentWrong||"").includes("Early exit") ? "#ff4b4b18" : "transparent",
+                      color: (entry.whatWentWrong||"").includes("Early exit") ? "#ff4b4b" : C.muted,
+                    }}>Early exit</button>
+                    <button key="Overtraded" onClick={() => {
+                      const cur = (entry.whatWentWrong||"").split(", ").filter(Boolean);
+                      const i = cur.indexOf("Overtraded");
+                      const next = i === -1 ? [...cur, "Overtraded"] : cur.filter(x => x !== "Overtraded");
+                      set("whatWentWrong", next.join(", "));
+                    }} style={{
+                      padding: "6px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600,
+                      cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s",
+                      border: `1px solid ${(entry.whatWentWrong||"").includes("Overtraded") ? "#ff4b4b88" : C.border}`,
+                      background: (entry.whatWentWrong||"").includes("Overtraded") ? "#ff4b4b18" : "transparent",
+                      color: (entry.whatWentWrong||"").includes("Overtraded") ? "#ff4b4b" : C.muted,
+                    }}>Overtraded</button>
+                    <button key="No confirmation" onClick={() => {
+                      const cur = (entry.whatWentWrong||"").split(", ").filter(Boolean);
+                      const i = cur.indexOf("No confirmation");
+                      const next = i === -1 ? [...cur, "No confirmation"] : cur.filter(x => x !== "No confirmation");
+                      set("whatWentWrong", next.join(", "));
+                    }} style={{
+                      padding: "6px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600,
+                      cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s",
+                      border: `1px solid ${(entry.whatWentWrong||"").includes("No confirmation") ? "#ff4b4b88" : C.border}`,
+                      background: (entry.whatWentWrong||"").includes("No confirmation") ? "#ff4b4b18" : "transparent",
+                      color: (entry.whatWentWrong||"").includes("No confirmation") ? "#ff4b4b" : C.muted,
+                    }}>No confirmation</button>
+                    <button key="Wrong structure" onClick={() => {
+                      const cur = (entry.whatWentWrong||"").split(", ").filter(Boolean);
+                      const i = cur.indexOf("Wrong structure");
+                      const next = i === -1 ? [...cur, "Wrong structure"] : cur.filter(x => x !== "Wrong structure");
+                      set("whatWentWrong", next.join(", "));
+                    }} style={{
+                      padding: "6px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600,
+                      cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s",
+                      border: `1px solid ${(entry.whatWentWrong||"").includes("Wrong structure") ? "#ff4b4b88" : C.border}`,
+                      background: (entry.whatWentWrong||"").includes("Wrong structure") ? "#ff4b4b18" : "transparent",
+                      color: (entry.whatWentWrong||"").includes("Wrong structure") ? "#ff4b4b" : C.muted,
+                    }}>Wrong structure</button>
+                    <button key="Chased price" onClick={() => {
+                      const cur = (entry.whatWentWrong||"").split(", ").filter(Boolean);
+                      const i = cur.indexOf("Chased price");
+                      const next = i === -1 ? [...cur, "Chased price"] : cur.filter(x => x !== "Chased price");
+                      set("whatWentWrong", next.join(", "));
+                    }} style={{
+                      padding: "6px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600,
+                      cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s",
+                      border: `1px solid ${(entry.whatWentWrong||"").includes("Chased price") ? "#ff4b4b88" : C.border}`,
+                      background: (entry.whatWentWrong||"").includes("Chased price") ? "#ff4b4b18" : "transparent",
+                      color: (entry.whatWentWrong||"").includes("Chased price") ? "#ff4b4b" : C.muted,
+                    }}>Chased price</button>
+                    <button key="Revenge trade" onClick={() => {
+                      const cur = (entry.whatWentWrong||"").split(", ").filter(Boolean);
+                      const i = cur.indexOf("Revenge trade");
+                      const next = i === -1 ? [...cur, "Revenge trade"] : cur.filter(x => x !== "Revenge trade");
+                      set("whatWentWrong", next.join(", "));
+                    }} style={{
+                      padding: "6px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600,
+                      cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s",
+                      border: `1px solid ${(entry.whatWentWrong||"").includes("Revenge trade") ? "#ff4b4b88" : C.border}`,
+                      background: (entry.whatWentWrong||"").includes("Revenge trade") ? "#ff4b4b18" : "transparent",
+                      color: (entry.whatWentWrong||"").includes("Revenge trade") ? "#ff4b4b" : C.muted,
+                    }}>Revenge trade</button>
+                    <button key="Poor RR" onClick={() => {
+                      const cur = (entry.whatWentWrong||"").split(", ").filter(Boolean);
+                      const i = cur.indexOf("Poor RR");
+                      const next = i === -1 ? [...cur, "Poor RR"] : cur.filter(x => x !== "Poor RR");
+                      set("whatWentWrong", next.join(", "));
+                    }} style={{
+                      padding: "6px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600,
+                      cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s",
+                      border: `1px solid ${(entry.whatWentWrong||"").includes("Poor RR") ? "#ff4b4b88" : C.border}`,
+                      background: (entry.whatWentWrong||"").includes("Poor RR") ? "#ff4b4b18" : "transparent",
+                      color: (entry.whatWentWrong||"").includes("Poor RR") ? "#ff4b4b" : C.muted,
+                    }}>Poor RR</button>
+                  </div>
+                  <textarea value={entry.whatWentWrong} onChange={e=>set("whatWentWrong",e.target.value)} placeholder="Add notes…" style={{...textareaStyle, marginTop: 0}}/>
+                </div>
+                <div style={{ marginBottom: 16 }}>
+                  <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 8, fontWeight: 600 }}>What Went Right?</div>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
+                    <button key="Followed plan" onClick={() => {
+                      const cur = (entry.whatWentRight||"").split(", ").filter(Boolean);
+                      const i = cur.indexOf("Followed plan");
+                      const next = i === -1 ? [...cur, "Followed plan"] : cur.filter(x => x !== "Followed plan");
+                      set("whatWentRight", next.join(", "));
+                    }} style={{
+                      padding: "6px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600,
+                      cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s",
+                      border: `1px solid ${(entry.whatWentRight||"").includes("Followed plan") ? "#00e5a088" : C.border}`,
+                      background: (entry.whatWentRight||"").includes("Followed plan") ? "#00e5a018" : "transparent",
+                      color: (entry.whatWentRight||"").includes("Followed plan") ? "#00e5a0" : C.muted,
+                    }}>Followed plan</button>
+                    <button key="Good RR" onClick={() => {
+                      const cur = (entry.whatWentRight||"").split(", ").filter(Boolean);
+                      const i = cur.indexOf("Good RR");
+                      const next = i === -1 ? [...cur, "Good RR"] : cur.filter(x => x !== "Good RR");
+                      set("whatWentRight", next.join(", "));
+                    }} style={{
+                      padding: "6px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600,
+                      cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s",
+                      border: `1px solid ${(entry.whatWentRight||"").includes("Good RR") ? "#00e5a088" : C.border}`,
+                      background: (entry.whatWentRight||"").includes("Good RR") ? "#00e5a018" : "transparent",
+                      color: (entry.whatWentRight||"").includes("Good RR") ? "#00e5a0" : C.muted,
+                    }}>Good RR</button>
+                    <button key="HTF aligned" onClick={() => {
+                      const cur = (entry.whatWentRight||"").split(", ").filter(Boolean);
+                      const i = cur.indexOf("HTF aligned");
+                      const next = i === -1 ? [...cur, "HTF aligned"] : cur.filter(x => x !== "HTF aligned");
+                      set("whatWentRight", next.join(", "));
+                    }} style={{
+                      padding: "6px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600,
+                      cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s",
+                      border: `1px solid ${(entry.whatWentRight||"").includes("HTF aligned") ? "#00e5a088" : C.border}`,
+                      background: (entry.whatWentRight||"").includes("HTF aligned") ? "#00e5a018" : "transparent",
+                      color: (entry.whatWentRight||"").includes("HTF aligned") ? "#00e5a0" : C.muted,
+                    }}>HTF aligned</button>
+                    <button key="Patient entry" onClick={() => {
+                      const cur = (entry.whatWentRight||"").split(", ").filter(Boolean);
+                      const i = cur.indexOf("Patient entry");
+                      const next = i === -1 ? [...cur, "Patient entry"] : cur.filter(x => x !== "Patient entry");
+                      set("whatWentRight", next.join(", "));
+                    }} style={{
+                      padding: "6px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600,
+                      cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s",
+                      border: `1px solid ${(entry.whatWentRight||"").includes("Patient entry") ? "#00e5a088" : C.border}`,
+                      background: (entry.whatWentRight||"").includes("Patient entry") ? "#00e5a018" : "transparent",
+                      color: (entry.whatWentRight||"").includes("Patient entry") ? "#00e5a0" : C.muted,
+                    }}>Patient entry</button>
+                    <button key="Confirmation present" onClick={() => {
+                      const cur = (entry.whatWentRight||"").split(", ").filter(Boolean);
+                      const i = cur.indexOf("Confirmation present");
+                      const next = i === -1 ? [...cur, "Confirmation present"] : cur.filter(x => x !== "Confirmation present");
+                      set("whatWentRight", next.join(", "));
+                    }} style={{
+                      padding: "6px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600,
+                      cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s",
+                      border: `1px solid ${(entry.whatWentRight||"").includes("Confirmation present") ? "#00e5a088" : C.border}`,
+                      background: (entry.whatWentRight||"").includes("Confirmation present") ? "#00e5a018" : "transparent",
+                      color: (entry.whatWentRight||"").includes("Confirmation present") ? "#00e5a0" : C.muted,
+                    }}>Confirmation present</button>
+                    <button key="Hit full TP" onClick={() => {
+                      const cur = (entry.whatWentRight||"").split(", ").filter(Boolean);
+                      const i = cur.indexOf("Hit full TP");
+                      const next = i === -1 ? [...cur, "Hit full TP"] : cur.filter(x => x !== "Hit full TP");
+                      set("whatWentRight", next.join(", "));
+                    }} style={{
+                      padding: "6px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600,
+                      cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s",
+                      border: `1px solid ${(entry.whatWentRight||"").includes("Hit full TP") ? "#00e5a088" : C.border}`,
+                      background: (entry.whatWentRight||"").includes("Hit full TP") ? "#00e5a018" : "transparent",
+                      color: (entry.whatWentRight||"").includes("Hit full TP") ? "#00e5a0" : C.muted,
+                    }}>Hit full TP</button>
+                    <button key="Correct structure" onClick={() => {
+                      const cur = (entry.whatWentRight||"").split(", ").filter(Boolean);
+                      const i = cur.indexOf("Correct structure");
+                      const next = i === -1 ? [...cur, "Correct structure"] : cur.filter(x => x !== "Correct structure");
+                      set("whatWentRight", next.join(", "));
+                    }} style={{
+                      padding: "6px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600,
+                      cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s",
+                      border: `1px solid ${(entry.whatWentRight||"").includes("Correct structure") ? "#00e5a088" : C.border}`,
+                      background: (entry.whatWentRight||"").includes("Correct structure") ? "#00e5a018" : "transparent",
+                      color: (entry.whatWentRight||"").includes("Correct structure") ? "#00e5a0" : C.muted,
+                    }}>Correct structure</button>
+                    <button key="Managed risk well" onClick={() => {
+                      const cur = (entry.whatWentRight||"").split(", ").filter(Boolean);
+                      const i = cur.indexOf("Managed risk well");
+                      const next = i === -1 ? [...cur, "Managed risk well"] : cur.filter(x => x !== "Managed risk well");
+                      set("whatWentRight", next.join(", "));
+                    }} style={{
+                      padding: "6px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600,
+                      cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s",
+                      border: `1px solid ${(entry.whatWentRight||"").includes("Managed risk well") ? "#00e5a088" : C.border}`,
+                      background: (entry.whatWentRight||"").includes("Managed risk well") ? "#00e5a018" : "transparent",
+                      color: (entry.whatWentRight||"").includes("Managed risk well") ? "#00e5a0" : C.muted,
+                    }}>Managed risk well</button>
+                  </div>
+                  <textarea value={entry.whatWentRight} onChange={e=>set("whatWentRight",e.target.value)} placeholder="Add notes…" style={{...textareaStyle, marginTop: 0}}/>
+                </div>
+
+                {/* Confluence Checklist — uses user-defined labels from settings */}
+                {/* Confluence Checklist — uses confluenceList (V3) with legacy fallback */}
+                {(() => {
+                  const list = (settings.confluenceList && settings.confluenceList.length > 0)
+                    ? settings.confluenceList
+                    : [
+                        { id: "c1", label: settings.confluence1 },
+                        { id: "c2", label: settings.confluence2 },
+                        { id: "c3", label: settings.confluence3 },
+                      ].filter(c => c.label);
+                  if (!list.length) return null;
+                  return (
+                    <div style={{ marginTop: 8, marginBottom: 18 }}>
+                      <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 10, fontWeight: 600 }}>✅ Confluence Checklist</div>
+                      <div style={{ fontSize: 11, color: C.muted, marginBottom: 12 }}>Check all confluences present before entry:</div>
+                      {list.map(c => {
+                        const checked = !!(entry.confluenceChecklist || {})[c.id];
+                        return (
+                          <button key={c.id} onClick={() => set("confluenceChecklist", { ...(entry.confluenceChecklist||{}), [c.id]: !checked })}
+                            style={{ display: "flex", alignItems: "center", gap: 10, width: "100%",
+                              background: checked ? C.accentDim : "transparent",
+                              border: `1px solid ${checked ? C.accent+"55" : C.border}`,
+                              borderRadius: 8, padding: "10px 14px", marginBottom: 8,
+                              cursor: "pointer", fontFamily: "inherit", textAlign: "left" }}>
+                            <div style={{ width: 18, height: 18, borderRadius: 4,
+                              border: `2px solid ${checked ? C.accent : C.muted}`,
+                              background: checked ? C.accent : "transparent",
+                              display: "flex", alignItems: "center", justifyContent: "center",
+                              flexShrink: 0, fontSize: 11, color: C.bg, fontWeight: 700 }}>
+                              {checked ? "✓" : ""}
+                            </div>
+                            <div style={{ flex: 1 }}>
+                              <div style={{ fontSize: 13, color: checked ? C.text : C.muted, fontWeight: checked ? 600 : 400 }}>{c.label}</div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
+
+                {/* V3 Discipline Rules — only for new trades (no old discipline score data) */}
+                {(() => {
+                  // For existing trades: use snapshotRules (locked at save time)
+                  // For new trades: use current settings.disciplineRules
+                  const formRules = (initialEntry && entry.snapshotRules?.length)
+                    ? entry.snapshotRules
+                    : (settings.disciplineRules || []);
+                  if (!formRules.length || Object.values(entry.disciplineScore || {}).some(Boolean)) return null;
+                  return (
+                  <div style={{ marginTop: 8, marginBottom: 18 }}>
+                    <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 10, fontWeight: 600 }}>📋 Rule Compliance</div>
+                    <div style={{ fontSize: 11, color: C.muted, marginBottom: 12 }}>Did you follow each rule on this trade?</div>
+                    {formRules.map(r => {
+                      const val = (entry.tradeRules || {})[r.id]; // true=yes, false=no, undefined=unanswered
+                      return (
+                        <div key={r.id} style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8, background: C.panel, borderRadius: 8, padding: "10px 14px", border: `1px solid ${C.border}` }}>
+                          <div style={{ flex: 1, fontSize: 13, color: C.text }}>{r.label}</div>
+                          <div style={{ display: "flex", gap: 6 }}>
+                            {[true, false].map(v => (
+                              <button key={String(v)} onClick={() => set("tradeRules", { ...(entry.tradeRules||{}), [r.id]: val === v ? undefined : v })}
+                                style={{
+                                  padding: "4px 12px", borderRadius: 6, fontSize: 12, fontWeight: 700,
+                                  cursor: "pointer", fontFamily: "inherit",
+                                  background: val === v ? (v ? C.accentDim : C.lossDim) : "transparent",
+                                  color: val === v ? (v ? C.accent : C.loss) : C.muted,
+                                  border: `1px solid ${val === v ? (v ? C.accent+"55" : C.loss+"55") : C.border}`,
+                                }}>
+                                {v ? "Yes" : "No"}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })}
+                    {/* Inline add rule for this trade only */}
+                    <AddRuleInline onAdd={label => {
+                      if (!label.trim()) return;
+                      const newRule = { id: "custom_" + Date.now(), label: label.trim() };
+                      set("snapshotRules", [...formRules, newRule]);
+                    }} />
+                  </div>
+                  );
+                })()}
+
+                {/* Setup Grade — manual pill selector */}
+                <div style={{ marginTop: 8, marginBottom: 18 }}>
+                  <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 10, fontWeight: 600 }}>🏆 Setup Grade</div>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 8 }}>
+                    {[
+                      { grade: "A+", color: C.accent, desc: settings.gradeAPlus },
+                      { grade: "B+", color: "#f59e0b", desc: settings.gradeBPlus },
+                      { grade: "C+", color: C.loss, desc: settings.gradeCPlus },
+                      { grade: "F",  color: "#666",   desc: settings.gradeF },
+                    ].map(({ grade, color, desc }) => {
+                      const active = entry.setupGrade === grade;
+                      return (
+                        <button key={grade} onClick={() => set("setupGrade", active ? "" : grade)}
+                          title={desc || ""}
+                          style={{ borderRadius: 8, padding: "12px 6px", fontWeight: 700, fontSize: 18,
+                            border: `2px solid ${active ? color : C.border}`,
+                            background: active ? color + "22" : "transparent",
+                            color: active ? color : C.muted,
+                            cursor: "pointer", fontFamily: "'DM Mono', monospace", transition: "all 0.15s",
+                            display: "flex", flexDirection: "column", alignItems: "center", gap: 4 }}>
+                          {grade}
+                          {desc && <div style={{ fontSize: 9, fontWeight: 400, color: active ? color : C.muted, lineHeight: 1.3, textAlign: "center", maxWidth: 80 }}>{desc.slice(0, 30)}{desc.length > 30 ? "…" : ""}</div>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Discipline Score — legacy, only for old trades that already have score data */}
+                {(initialEntry && Object.values(initialEntry.disciplineScore || {}).some(Boolean)) && <div style={{ marginTop: 8, marginBottom: 18 }}>
+                  <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 10, fontWeight: 600 }}>⭐ Discipline Score (Legacy)</div>
+                  <div style={{ fontSize: 11, color: C.muted, marginBottom: 12 }}>Tick each rule you followed:</div>
+                  {SCORE_RULES.filter(r => !r.hidden && r.key !== "stoppedConsecLoss" && r.key !== "noConsecLosses").map(r => {
+                    const checked = !!(entry.disciplineScore || {})[r.key];
+                    return (
+                      <button key={r.key} onClick={() => set("disciplineScore", { ...(entry.disciplineScore||{}), [r.key]: !checked })}
+                        style={{ display: "flex", alignItems: "center", gap: 10, width: "100%",
+                          background: checked ? C.accentDim : "transparent",
+                          border: `1px solid ${checked ? C.accent+"55" : C.border}`,
+                          borderRadius: 8, padding: "10px 14px", marginBottom: 8,
+                          cursor: "pointer", fontFamily: "inherit", textAlign: "left" }}>
+                        <div style={{ width: 18, height: 18, borderRadius: 4,
+                          border: `2px solid ${checked ? C.accent : C.muted}`,
+                          background: checked ? C.accent : "transparent",
+                          display: "flex", alignItems: "center", justifyContent: "center",
+                          flexShrink: 0, fontSize: 11, color: C.bg, fontWeight: 700 }}>
+                          {checked ? "✓" : ""}
+                        </div>
+                        <span style={{ fontSize: 13, color: checked ? C.text : C.muted, fontWeight: checked ? 600 : 400 }}>{r.label}</span>
+                        <span style={{ marginLeft: "auto", fontSize: 12, color: checked ? C.accent : C.border, fontWeight: 700 }}>+1</span>
+                      </button>
+                    );
+                  })}
+                  {/* Either/or: B2B losses rule */}
+                  <div style={{ marginBottom: 8 }}>
+                    <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 1, marginBottom: 6, fontWeight: 600 }}>Back-to-Back Losses (+1 for either)</div>
+                    <div style={{ display: "flex", gap: 8 }}>
+                      {[
+                        { key: "stoppedConsecLoss", label: "Stopped after B2B losses" },
+                        { key: "noConsecLosses",    label: "No B2B losses today" },
+                      ].map(opt => {
+                        const checked = !!(entry.disciplineScore||{})[opt.key];
+                        const otherKey = opt.key === "stoppedConsecLoss" ? "noConsecLosses" : "stoppedConsecLoss";
+                        return (
+                          <button key={opt.key} onClick={() => set("disciplineScore", {
+                            ...(entry.disciplineScore||{}),
+                            [opt.key]: !checked,
+                            [otherKey]: false,
+                          })}
+                            style={{ flex: 1, display: "flex", alignItems: "center", gap: 8,
+                              background: checked ? C.accentDim : "transparent",
+                              border: `1px solid ${checked ? C.accent+"55" : C.border}`,
+                              borderRadius: 8, padding: "10px 10px", marginBottom: 0,
+                              cursor: "pointer", fontFamily: "inherit", textAlign: "left" }}>
+                            <div style={{ width: 16, height: 16, borderRadius: 8,
+                              border: `2px solid ${checked ? C.accent : C.muted}`,
+                              background: checked ? C.accent : "transparent",
+                              flexShrink: 0 }} />
+                            <span style={{ fontSize: 12, color: checked ? C.text : C.muted, fontWeight: checked ? 600 : 400 }}>{opt.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  {entry.disciplineScore && Object.values(entry.disciplineScore).some(Boolean) && (() => {
+                    const pts = calcScore(entry.disciplineScore);
+                    return (
+                      <div style={{ marginTop: 4, padding: "10px 14px", borderRadius: 8,
+                        background: C.panel, border: `1px solid ${C.border}`,
+                        fontSize: 14, fontWeight: 700, textAlign: "center" }}>
+                        Score: <span style={{ color: scoreColor(pts/6*100), fontSize: 18 }}>{pts}/6</span>
+                      </div>
+                    );
+                  })()}
+                </div>}
+
+                {/* V3 Rule Compliance score display */}
+                {!Object.values(entry.disciplineScore || {}).some(Boolean) && (() => {
+                  const rules = (initialEntry && entry.snapshotRules?.length)
+                    ? entry.snapshotRules
+                    : (settings.disciplineRules || []);
+                  if (!rules.length) return null;
+                  const yes = rules.filter(r => (entry.tradeRules || {})[r.id] === true).length;
+                  const answered = rules.filter(r => (entry.tradeRules || {})[r.id] !== undefined).length;
+                  if (!answered) return null;
+                  const pct = Math.round(yes / answered * 100);
+                  return (
+                    <div style={{ marginTop: 4, padding: "10px 14px", borderRadius: 8,
+                      background: C.panel, border: `1px solid ${C.border}`,
+                      fontSize: 14, fontWeight: 700, textAlign: "center", marginBottom: 18 }}>
+                      Discipline Score: <span style={{ color: scoreColor(pct), fontSize: 18 }}>{yes}/{answered}</span>
+                    </div>
+                  );
+                })()}
+              </>
+            );
+          })()}
+
+          {/* Screenshots section */}
+          <div style={{ background: C.bg, border: `1px solid ${C.border}`, borderRadius: 10, padding: 20, marginBottom: 16 }}>
+            <ScreenshotUploader screenshots={entry.screenshots} onChange={ss=>set("screenshots",ss)}/>
+            {entry.screenshots.some(s=>s.data) && (
+              <div style={{ marginTop: 16 }}>
+                <button onClick={handleAnalyzeCharts} disabled={chartAnalyzing} style={{
+                  background: chartAnalyzing ? C.muted : "transparent",
+                  color: chartAnalyzing ? C.bg : C.accent,
+                  border: `1px solid ${C.accent}`,
+                  borderRadius: 6, padding: "8px 18px", cursor: chartAnalyzing?"not-allowed":"pointer",
+                  fontFamily: "'DM Mono', monospace", fontWeight: 700, fontSize: 12,
+                }}>
+                  {chartAnalyzing ? "Analyzing…" : "⚡ AI Analyze Charts"}
+                </button>
+                {entry.aiChartAnalysis && (
+                  <div style={{
+                    marginTop: 12, background: C.accentDim, border: `1px solid ${C.accent}33`,
+                    borderRadius: 8, padding: 16, fontSize: 13, color: C.text, lineHeight: 1.6,
+                    whiteSpace: "pre-wrap",
+                  }}>
+                    <div style={{ fontSize: 10, color: C.accent, textTransform: "uppercase", letterSpacing: 2, marginBottom: 8 }}>AI Chart Analysis</div>
+                    {entry.aiChartAnalysis}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          <LinkedTradeSelector
+            value={entry.linkedTradeId || ""}
+            onChange={id => set("linkedTradeId", id)}
+            currentId={entry.id}
+            entries={entries}
+          />
+
+          <div style={{ display: "flex", gap: 12 }}>
+            <button onClick={()=>onSave(entry)} style={{
+              background: C.accent, color: C.bg, border: "none", borderRadius: 6,
+              padding: "12px 32px", fontFamily: "'DM Mono', monospace", fontWeight: 700, fontSize: 13, cursor: "pointer",
+            }}>Save Trade</button>
+            <button onClick={onCancel} style={{
+              background: "transparent", color: C.muted, border: `1px solid ${C.border}`,
+              borderRadius: 6, padding: "12px 24px", fontFamily: "'DM Mono', monospace", fontSize: 13, cursor: "pointer",
+            }}>Cancel</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── ANALYTICS ─────────────────────────────────────────────────────────────────
+function Analytics({ entries, settings, onDrillDown }) {
+  const [sub, setSub] = useState("overview");
+
+  // Helper: navigate to log with filtered entries
+  function drillDown(label, filterFn) {
+    if (!onDrillDown) return;
+    const ids = entries.filter(filterFn).map(e => e.id);
+    onDrillDown({ label, ids });
+  }
+
+  const SUB_TABS = [
+    ["overview",  "Overview"],
+    ["pnl",       "P&L Curve"],
+    ["sessions",  "Sessions"],
+    ["timeofday", "Time of Day"],
+    ["winloss",   "Win / Loss"],
+    ["setups",    "Setups"],
+    ["grades",    "Setup Grades"],
+    ["mistakes",  "Mistakes"],
+  ];
+
+  const TabBar = () => (
+    <div style={{
+      display: "flex", gap: 6, marginBottom: 24, flexWrap: "wrap",
+    }}>
+      {SUB_TABS.map(([key, label]) => (
+        <button key={key} onClick={() => setSub(key)} style={{
+          background: sub === key ? C.accent : C.panel,
+          color: sub === key ? C.bg : C.muted,
+          border: `1px solid ${sub === key ? C.accent : C.border}`,
+          borderRadius: 20, padding: "7px 18px", cursor: "pointer",
+          fontFamily: "'DM Sans', sans-serif", fontWeight: 700, fontSize: 13,
+          transition: "all 0.15s",
+        }}>{label}</button>
+      ))}
+    </div>
+  );
+
+  if (entries.length === 0) return (
+    <div>
+      <TabBar />
+      <div style={{ textAlign: "center", color: C.muted, padding: "80px 0" }}>No trades yet — log some trades to see analytics.</div>
+    </div>
+  );
+
+  // ── Derived data ──
+  // Exclude child (partial) trades from win rate so partials don't skew stats
+  const deduped = entries.filter(e => !e.linkedTradeId);
+  const wins   = deduped.filter(e => e.result === "WIN");
+  const losses = deduped.filter(e => e.result === "LOSS");
+  const winRate = pct(wins.length, deduped.length);
+
+  const totalDollars = entries.reduce((s, e) => {
+    return s + pointsToDollars(parseFloat(e.tradePipCount) || 0, e.instrument, e.lotSize);
+  }, 0);
+
+  const avgWin = wins.length ? wins.reduce((s, e) => {
+    return s + pointsToDollars(parseFloat(e.tradePipCount) || 0, e.instrument, e.lotSize);
+  }, 0) / wins.length : 0;
+
+  const avgLoss = losses.length ? Math.abs(losses.reduce((s, e) => {
+    return s + pointsToDollars(parseFloat(e.tradePipCount) || 0, e.instrument, e.lotSize);
+  }, 0) / losses.length) : 0;
+
+  const avgRR = entries.filter(e => e.rrRatio).reduce((s, e, _, a) =>
+    s + parseFloat(e.rrRatio) / a.length, 0);
+
+  let running = 0;
+  const pnlCurve = entries.map((e, i) => {
+    const tradePnl = Math.round(pointsToDollars(parseFloat(e.tradePipCount) || 0, e.instrument, e.lotSize));
+    running += tradePnl;
+    return { trade: i + 1, dollars: Math.round(running), tradePnl, date: (e.dateTime || "").slice(5, 10) };
+  });
+
+  const sessionData = SESSIONS.map(s => ({
+    name: s.replace("/NY Overlap", "").replace("New York", "NY"),
+    wins: entries.filter(e => e.session === s && e.result === "WIN").length,
+    losses: entries.filter(e => e.session === s && e.result === "LOSS").length,
+    pnl: Math.round(entries.filter(e => e.session === s).reduce((sum, e) => {
+      return sum + pointsToDollars(parseFloat(e.tradePipCount) || 0, e.instrument, e.lotSize);
+    }, 0)),
+  })).filter(s => s.wins + s.losses > 0);
+
+  // ── Time of Day periods ──────────────────────────────────────────────────────
+  const TIME_PERIODS = [
+    { label: "Asia Pre",     start: "18:00", end: "19:00" },
+    { label: "Asia Open",    start: "19:00", end: "22:00" },
+    { label: "Asia Mid",     start: "22:00", end: "01:00" },
+    { label: "London Pre",   start: "01:00", end: "03:00" },
+    { label: "London Open",  start: "03:00", end: "05:00" },
+    { label: "London Mid",   start: "05:00", end: "08:00" },
+    { label: "NY Pre",       start: "08:00", end: "09:30" },
+    { label: "NY Open",      start: "09:30", end: "10:30" },
+    { label: "NY Mid",       start: "10:30", end: "12:00" },
+    { label: "NY Lunch",     start: "12:00", end: "13:30" },
+    { label: "NY Afternoon", start: "13:30", end: "15:00" },
+    { label: "NY EOD",       start: "15:00", end: "17:00" },
+  ];
+
+  function timeToMins(t) {
+    const [h, m] = t.split(":").map(Number);
+    return h * 60 + m;
+  }
+
+  function entryPeriod(entry) {
+    if (!entry.dateTime) return null;
+    const timeStr = entry.dateTime.slice(11, 16); // "HH:MM"
+    if (!timeStr) return null;
+    const mins = timeToMins(timeStr);
+    for (const p of TIME_PERIODS) {
+      const s = timeToMins(p.start);
+      const e = timeToMins(p.end);
+      // Handle overnight periods (e.g. 22:00 - 01:00)
+      if (s > e) {
+        if (mins >= s || mins < e) return p.label;
+      } else {
+        if (mins >= s && mins < e) return p.label;
+      }
+    }
+    return null;
+  }
+
+  const periodData = TIME_PERIODS.map(p => {
+    const periodEntries = entries.filter(e => entryPeriod(e) === p.label);
+    const wins   = periodEntries.filter(e => e.result === "WIN").length;
+    const losses = periodEntries.filter(e => e.result === "LOSS").length;
+    const pnl    = Math.round(periodEntries.reduce((s, e) => s + pointsToDollars(parseFloat(e.tradePipCount) || 0, e.instrument, e.lotSize), 0));
+    return { name: p.label, range: `${p.start}–${p.end}`, wins, losses, total: wins + losses, pnl, winRate: pct(wins, wins + losses) };
+  }).filter(p => p.total > 0);
+
+  const instrData = ["US30", "XAUUSD"].map(inst => ({
+    name: inst,
+    wins: entries.filter(e => e.instrument === inst && e.result === "WIN").length,
+    losses: entries.filter(e => e.instrument === inst && e.result === "LOSS").length,
+    pnl: Math.round(entries.filter(e => e.instrument === inst).reduce((sum, e) => {
+      return sum + pointsToDollars(parseFloat(e.tradePipCount) || 0, e.instrument, e.lotSize);
+    }, 0)),
+    total: entries.filter(e => e.instrument === inst).length,
+  })).filter(i => i.total > 0);
+
+  const candleFreq = {};
+  entries.forEach(e => { if (e.candleReason) candleFreq[e.candleReason] = (candleFreq[e.candleReason] || 0) + 1; });
+  const candleData = Object.entries(candleFreq).map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value);
+
+  const entryTypeFreq = {};
+  entries.forEach(e => { if (e.entryType) entryTypeFreq[e.entryType] = (entryTypeFreq[e.entryType] || 0) + 1; });
+  const entryTypeData = Object.entries(entryTypeFreq).map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value);
+
+  const dirData = ["BUY", "SELL"].map(d => ({
+    name: d,
+    wins: entries.filter(e => e.direction === d && e.result === "WIN").length,
+    losses: entries.filter(e => e.direction === d && e.result === "LOSS").length,
+    total: entries.filter(e => e.direction === d).length,
+  })).filter(d => d.total > 0);
+
+  // Setup grade analytics
+  const gradeStats = ["A+", "B+", "C+", "F"].map(grade => {
+    const graded = entries.filter(e => {
+      const cnt = 0; // unused - using getEntryGrade below
+      const g = getEntryGrade(e);
+      {/* cnt unused */}
+      return g === grade;
+    });
+    const wins   = graded.filter(e => e.result === "WIN");
+    const losses = graded.filter(e => e.result === "LOSS");
+    const pnl    = graded.reduce((s,e) => {
+      return s + pointsToDollars(parseFloat(e.tradePipCount)||0, e.instrument, e.lotSize, settings);
+    }, 0);
+    const avgRR  = wins.length ? wins.reduce((s,e) => s + (parseFloat(e.rrRatio)||0), 0) / wins.length : 0;
+    const winRate = graded.length ? Math.round(wins.length / graded.length * 100) : 0;
+    return { grade, total: graded.length, wins: wins.length, losses: losses.length, winRate, pnl, avgRR };
+  }).filter(g => g.total > 0);
+
+  const gradeColor = g => g==="A+"?C.accent:g==="B+"?"#f59e0b":g==="C+"?C.loss:"#555";
+
+  // Stop words to filter out
+  const STOP_WORDS = new Set(["that","this","with","from","have","been","were","they","then","when","just","into","back","also","more","some","than","over","your","will","went","give","exit","what","made","felt","felt","could","would","should","trade","price","took","took","make","came","want","need","move","wait","lost","gain","felt","does","like","know","into","only","even","much","such","well","very","didnt","wasnt","wasnt","couldnt","shouldnt","wouldnt","against","still"]);
+  
+  function extractPhrases(text) {
+    if (!text) return [];
+    // Split by sentence/clause boundaries
+    return text.split(/[.,;!?]/)
+      .map(s => s.trim())
+      .filter(s => s.length > 8 && s.length < 80)
+      .map(s => s.charAt(0).toUpperCase() + s.slice(1).toLowerCase());
+  }
+
+  function extractKeyTerms(texts) {
+    const freq = {};
+    texts.forEach(text => {
+      if (!text) return;
+      // Extract 2-3 word meaningful phrases
+      const words = text.toLowerCase().replace(/[^a-z\s]/g, " ").split(/\s+/).filter(w => w.length > 3 && !STOP_WORDS.has(w));
+      // Single meaningful words
+      words.forEach(w => { freq[w] = (freq[w] || 0) + 1; });
+      // Bigrams from original (capitalised for display)
+      const origWords = text.replace(/[^a-zA-Z\s]/g, " ").split(/\s+/).filter(w => w.length > 2);
+      for (let i = 0; i < origWords.length - 1; i++) {
+        const a = origWords[i].toLowerCase(), b = origWords[i+1].toLowerCase();
+        if (!STOP_WORDS.has(a) && !STOP_WORDS.has(b) && a.length > 3 && b.length > 3) {
+          const phrase = origWords[i] + " " + origWords[i+1];
+          freq[phrase] = (freq[phrase] || 0) + 0.5;
+        }
+      }
+    });
+    return Object.entries(freq)
+      .filter(([k, v]) => v >= 1)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 10)
+      .map(([word, count]) => ({ word, count: Math.round(count) }));
+  }
+
+  // Extract only chip tags (comma-separated known items), not free-text notes
+  const extractChips = (text) => (text||"").split(",").map(s=>s.trim()).filter(s => KNOWN_CHIPS.has(s));
+  const lossTexts = losses.flatMap(e => extractChips(e.whatWentWrong));
+  const winTexts  = wins.flatMap(e => extractChips(e.whatWentRight));
+  // Count chip occurrences directly
+  const countChips = (arr) => {
+    const freq = {};
+    arr.forEach(chip => { freq[chip] = (freq[chip]||0) + 1; });
+    return Object.entries(freq).sort((a,b)=>b[1]-a[1]).slice(0,8).map(([word,count])=>({word,count}));
+  };
+  const topLossReasons = countChips(lossTexts);
+  const topWinReasons  = countChips(winTexts);
+  
+  // Raw phrases for display
+  const lossPhrases = losses.flatMap(e => extractPhrases(e.whatWentWrong));
+  const winPhrases  = wins.flatMap(e => extractPhrases(e.whatWentRight));
+
+  const COLORS = [C.accent, "#3b82f6", C.yellow, "#a78bfa", "#fb923c", "#34d399"];
+
+  const Card = ({ title, children, full, onClick, style: cardStyle }) => (
+    <div onClick={onClick} style={{
+      background: C.panel, border: `1px solid ${C.border}`, borderRadius: 12,
+      padding: 20, gridColumn: full ? "1 / -1" : undefined,
+      ...(onClick ? { cursor: "pointer", transition: "border-color 0.15s" } : {}),
+      ...cardStyle,
+    }}
+      onMouseEnter={onClick ? (el => el.currentTarget.style.borderColor = C.accent + "88") : undefined}
+      onMouseLeave={onClick ? (el => el.currentTarget.style.borderColor = C.border) : undefined}
+    >
+      <div style={{ fontSize: 11, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 16, fontWeight: 600 }}>{title}</div>
+      {children}
+    </div>
+  );
+
+  const StatRow = ({ label, val, color }) => (
+    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "10px 0", borderBottom: `1px solid ${C.border}` }}>
+      <span style={{ fontSize: 13, color: C.muted }}>{label}</span>
+      <span style={{ fontSize: 15, fontWeight: 700, fontFamily: "'DM Mono', monospace", color: color || C.text }}>{val}</span>
+    </div>
+  );
+
+  const chartStyle = { background: C.panel, border: `1px solid ${C.border}`, borderRadius: 8, fontSize: 11 };
+  const tooltipProps = {
+    contentStyle: chartStyle,
+    labelStyle: { color: C.text, fontWeight: 700, marginBottom: 2 },
+    itemStyle: { color: C.muted },
+  };
+
+  // ── Views ──
+  const views = {
+
+    overview: (
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
+        <Card title="Performance Summary" full>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: 0 }}>
+            <StatRow label="Total Trades" val={entries.length} />
+            <StatRow label="Win Rate" val={`${winRate}%`} color={winRate >= 50 ? C.accent : C.loss} />
+            <StatRow label="Net P&L" val={fmtDollar(totalDollars)} color={totalDollars >= 0 ? C.accent : C.loss} />
+            <StatRow label="Wins / Losses" val={`${wins.length} / ${losses.length}`} />
+            <StatRow label="Avg Win" val={fmtDollar(avgWin)} color={C.accent} />
+            <StatRow label="Avg Loss" val={fmtDollar(avgLoss)} color={C.loss} />
+            <StatRow label="Avg RR" val={avgRR ? `1 : ${fmt(avgRR)}` : "—"} />
+            <StatRow label="Profit Factor" val={avgLoss > 0 ? fmt(avgWin / avgLoss) : "—"} color={C.accent} />
+          </div>
+        </Card>
+
+        {instrData.map(inst => (
+          <Card key={inst.name} title={`${inst.name} Breakdown`} onClick={() => drillDown(`${inst.name} trades`, x => x.instrument === inst.name)}>
+            <StatRow label="Trades" val={inst.total} />
+            <StatRow label="Win Rate" val={`${pct(inst.wins, inst.total)}%`} color={pct(inst.wins, inst.total) >= 50 ? C.accent : C.loss} />
+            <StatRow label="Net P&L" val={fmtDollar(inst.pnl)} color={inst.pnl >= 0 ? C.accent : C.loss} />
+            <StatRow label="W / L" val={`${inst.wins} / ${inst.losses}`} />
+          </Card>
+        ))}
+
+        {dirData.map(d => (
+          <Card key={d.name} title={`${d.name === "BUY" ? "▲ BUY" : "▼ SELL"} Breakdown`} onClick={() => drillDown(`${d.name} trades`, x => x.direction === d.name)}>
+            <StatRow label="Trades" val={d.total} />
+            <StatRow label="Win Rate" val={`${pct(d.wins, d.total)}%`} color={pct(d.wins, d.total) >= 50 ? C.accent : C.loss} />
+            <StatRow label="W / L" val={`${d.wins} / ${d.losses}`} />
+          </Card>
+        ))}
+      </div>
+    ),
+
+    pnl: (
+      <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        <Card title="Cumulative P&L Over Time" full>
+          <ResponsiveContainer width="100%" height={280}>
+            <LineChart data={pnlCurve} onClick={(d) => { if (d?.activePayload?.[0]) { const idx = d.activePayload[0].payload.trade - 1; const e = entries[idx]; if (e) drillDown(`Trade #${idx+1} — ${e.instrument} ${e.result}`, x => x.id === e.id); } }} style={{ cursor: "pointer" }}>
+              <CartesianGrid stroke={C.border} strokeDasharray="3 3" />
+              <XAxis dataKey="trade" stroke={C.muted} tick={{ fontSize: 10 }} label={{ value: "Trade # (click to view)", position: "insideBottom", offset: -2, fill: C.muted, fontSize: 11 }} />
+              <YAxis stroke={C.muted} tick={{ fontSize: 10 }} tickFormatter={v => `$${v}`} />
+              <Tooltip {...tooltipProps} formatter={v => [fmtDollar(v), "P&L"]} labelFormatter={l => `Trade #${l} — click to view`} />
+              <Line type="monotone" dataKey="dollars" stroke={C.accent} strokeWidth={2.5} dot={{ fill: C.accent, r: 3 }} activeDot={{ r: 6, cursor: "pointer" }} />
+            </LineChart>
+          </ResponsiveContainer>
+        </Card>
+        <Card title="Trade-by-Trade P&L" full>
+          <ResponsiveContainer width="100%" height={220}>
+            <BarChart data={pnlCurve} onClick={(d) => { if (d?.activePayload?.[0]) { const idx = d.activePayload[0].payload.trade - 1; const e = entries[idx]; if (e) drillDown(`Trade #${idx+1} — ${e.instrument} ${e.result}`, x => x.id === e.id); } }} style={{ cursor: "pointer" }}>
+              <CartesianGrid stroke={C.border} strokeDasharray="3 3" />
+              <XAxis dataKey="trade" stroke={C.muted} tick={{ fontSize: 10 }} />
+              <YAxis stroke={C.muted} tick={{ fontSize: 10 }} tickFormatter={v => `$${v}`} />
+              <Tooltip {...tooltipProps} formatter={(v) => [fmtDollar(v), "Trade P&L — click to view"]} labelFormatter={l => `Trade #${l}`} />
+              <Bar dataKey="tradePnl" radius={[3, 3, 0, 0]}>
+                {pnlCurve.map((entry, i) => (
+                  <Cell key={i} fill={entry.tradePnl >= 0 ? C.accent : C.loss} />
+                ))}
+              </Bar>
+            </BarChart>
+          </ResponsiveContainer>
+        </Card>
+      </div>
+    ),
+
+    sessions: (
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
+        <Card title="Session Wins vs Losses (click to filter)" full>
+          <ResponsiveContainer width="100%" height={240}>
+            <BarChart data={sessionData} style={{ cursor: "pointer" }} onClick={(d) => { if (d?.activeLabel) { const sess = d.activeLabel; const fullSess = SESSIONS.find(s => s.replace("/NY Overlap","").replace("New York","NY") === sess) || sess; drillDown(`${sess} trades`, x => x.session === fullSess); } }}>
+              <CartesianGrid stroke={C.border} strokeDasharray="3 3" />
+              <XAxis dataKey="name" stroke={C.muted} tick={{ fontSize: 11 }} />
+              <YAxis stroke={C.muted} tick={{ fontSize: 10 }} />
+              <Tooltip {...tooltipProps} formatter={(v, name) => [`${v} trades — click to view`, name]} />
+              <Bar dataKey="wins" name="Wins" fill={C.accent} radius={[3, 3, 0, 0]} />
+              <Bar dataKey="losses" name="Losses" fill={C.loss} radius={[3, 3, 0, 0]} />
+            </BarChart>
+          </ResponsiveContainer>
+        </Card>
+        <Card title="Session P&L (click to filter)" full>
+          <ResponsiveContainer width="100%" height={200}>
+            <BarChart data={sessionData} onClick={(d) => { if (d?.activeLabel) { const sess = d.activeLabel; const fullSess = SESSIONS.find(s => s.replace("/NY Overlap","").replace("New York","NY") === sess) || sess; drillDown(`${sess} trades`, x => x.session === fullSess); } }} style={{ cursor: "pointer" }}>
+              <CartesianGrid stroke={C.border} strokeDasharray="3 3" />
+              <XAxis dataKey="name" stroke={C.muted} tick={{ fontSize: 11 }} />
+              <YAxis stroke={C.muted} tick={{ fontSize: 10 }} tickFormatter={v => `$${v}`} />
+              <Tooltip {...tooltipProps} formatter={(v, name) => [fmtDollar(v) + " — click to view", "P&L"]} labelFormatter={label => `Session: ${label}`} />
+              <Bar dataKey="pnl" radius={[3, 3, 0, 0]}>
+                {sessionData.map((s, i) => <Cell key={i} fill={s.pnl >= 0 ? C.accent : C.loss} />)}
+              </Bar>
+            </BarChart>
+          </ResponsiveContainer>
+        </Card>
+        {sessionData.map(s => (
+          <Card key={s.name} title={s.name} onClick={() => { const fullSess = SESSIONS.find(x => x.replace("/NY Overlap","").replace("New York","NY") === s.name) || s.name; drillDown(`${s.name} trades`, x => x.session === fullSess); }}>
+            <StatRow label="Win Rate" val={`${pct(s.wins, s.wins + s.losses)}%`} color={pct(s.wins, s.wins + s.losses) >= 50 ? C.accent : C.loss} />
+            <StatRow label="Trades" val={s.wins + s.losses} />
+            <StatRow label="Net P&L" val={fmtDollar(s.pnl)} color={s.pnl >= 0 ? C.accent : C.loss} />
+            <StatRow label="W / L" val={`${s.wins} / ${s.losses}`} />
+          </Card>
+        ))}
+      </div>
+    ),
+
+    timeofday: (
+      <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        {periodData.length === 0 ? (
+          <Card title="Time of Day" full>
+            <div style={{ color: C.muted, textAlign: "center", padding: "40px 0" }}>No trades with timestamps yet.</div>
+          </Card>
+        ) : (
+          <>
+            <Card title="Trades by Time Period — Win / Loss (click to filter)" full>
+              <ResponsiveContainer width="100%" height={Math.max(220, periodData.length * 38)}>
+                <BarChart data={periodData} layout="vertical" style={{ cursor: "pointer" }}
+                  onClick={(d) => { if (d?.activeLabel) drillDown(`${d.activeLabel} trades`, x => entryPeriod(x) === d.activeLabel); }}>
+                  <CartesianGrid stroke={C.border} strokeDasharray="3 3" />
+                  <XAxis type="number" stroke={C.muted} tick={{ fontSize: 10 }} allowDecimals={false} />
+                  <YAxis type="category" dataKey="name" stroke={C.muted} tick={{ fontSize: 11 }} width={90} />
+                  <Tooltip {...tooltipProps} formatter={(v, name) => [`${v} — click to view`, name]} labelFormatter={l => { const p = TIME_PERIODS.find(x => x.label === l); return `${l}${p ? ` (${p.start}–${p.end})` : ""}`; }} />
+                  <Bar dataKey="wins" name="Wins" stackId="a" fill={C.accent} radius={[0, 0, 0, 0]} />
+                  <Bar dataKey="losses" name="Losses" stackId="a" fill={C.loss} radius={[0, 3, 3, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </Card>
+            <Card title="P&L by Time Period (click to filter)" full>
+              <ResponsiveContainer width="100%" height={Math.max(220, periodData.length * 38)}>
+                <BarChart data={periodData} layout="vertical" style={{ cursor: "pointer" }}
+                  onClick={(d) => { if (d?.activeLabel) drillDown(`${d.activeLabel} trades`, x => entryPeriod(x) === d.activeLabel); }}>
+                  <CartesianGrid stroke={C.border} strokeDasharray="3 3" />
+                  <XAxis type="number" stroke={C.muted} tick={{ fontSize: 10 }} tickFormatter={v => `$${v}`} />
+                  <YAxis type="category" dataKey="name" stroke={C.muted} tick={{ fontSize: 11 }} width={90} />
+                  <Tooltip {...tooltipProps} formatter={(v) => [fmtDollar(v) + " — click to view", "P&L"]} labelFormatter={l => { const p = TIME_PERIODS.find(x => x.label === l); return `${l}${p ? ` (${p.start}–${p.end})` : ""}`; }} />
+                  <Bar dataKey="pnl" radius={[0, 3, 3, 0]}>
+                    {periodData.map((p, i) => <Cell key={i} fill={p.pnl >= 0 ? C.accent : C.loss} />)}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </Card>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))", gap: 12 }}>
+              {periodData.map(p => (
+                <Card key={p.name} title={p.name} onClick={() => drillDown(`${p.name} trades`, x => entryPeriod(x) === p.name)}>
+                  <div style={{ fontSize: 10, color: C.muted, marginBottom: 10 }}>{p.range} EST</div>
+                  <StatRow label="Trades" val={p.total} />
+                  <StatRow label="Win Rate" val={`${p.winRate}%`} color={p.winRate >= 50 ? C.accent : C.loss} />
+                  <StatRow label="W / L" val={`${p.wins} / ${p.losses}`} />
+                  <StatRow label="Net P&L" val={fmtDollar(p.pnl)} color={p.pnl >= 0 ? C.accent : C.loss} />
+                </Card>
+              ))}
+            </div>
+          </>
+        )}
+      </div>
+    ),
+
+    winloss: (
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
+        <Card title="Win / Loss Split">
+          <div style={{ display: "flex", alignItems: "center", gap: 24, justifyContent: "center", padding: "10px 0" }}>
+            <ResponsiveContainer width={160} height={160}>
+              <PieChart>
+                <Pie data={[{ value: wins.length }, { value: losses.length }]} cx="50%" cy="50%" innerRadius={45} outerRadius={70} dataKey="value" strokeWidth={0}>
+                  <Cell fill={C.accent} /><Cell fill={C.loss} />
+                </Pie>
+              </PieChart>
+            </ResponsiveContainer>
+            <div>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
+                <div style={{ width: 12, height: 12, borderRadius: 3, background: C.accent }} />
+                <span style={{ fontSize: 14 }}>WIN  <strong>{wins.length}</strong> ({winRate}%)</span>
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <div style={{ width: 12, height: 12, borderRadius: 3, background: C.loss }} />
+                <span style={{ fontSize: 14 }}>LOSS  <strong>{losses.length}</strong> ({100 - winRate}%)</span>
+              </div>
+            </div>
+          </div>
+        </Card>
+        <Card title="Key Metrics">
+          <StatRow label="Win Rate" val={`${winRate}%`} color={winRate >= 50 ? C.accent : C.loss} />
+          <StatRow label="Avg Win $" val={fmtDollar(avgWin)} color={C.accent} />
+          <StatRow label="Avg Loss $" val={fmtDollar(avgLoss)} color={C.loss} />
+          <StatRow label="Profit Factor" val={avgLoss > 0 ? fmt(avgWin / avgLoss) : "—"} color={C.accent} />
+          <StatRow label="Avg RR" val={avgRR ? `1 : ${fmt(avgRR)}` : "—"} />
+          <StatRow label="Net P&L" val={fmtDollar(totalDollars)} color={totalDollars >= 0 ? C.accent : C.loss} />
+        </Card>
+        {dirData.length > 0 && (
+          <Card title="BUY vs SELL Performance (click to filter)" full>
+            <ResponsiveContainer width="100%" height={200}>
+              <BarChart data={dirData} style={{ cursor: "pointer" }}>
+                <CartesianGrid stroke={C.border} strokeDasharray="3 3" />
+                <XAxis dataKey="name" stroke={C.muted} tick={{ fontSize: 12 }} />
+                <YAxis stroke={C.muted} tick={{ fontSize: 10 }} />
+                <Tooltip {...tooltipProps} formatter={(v, name) => [`${v} — click to view`, name]} />
+                <Bar dataKey="wins" name="Wins" fill={C.accent} radius={[3, 3, 0, 0]} onClick={(d) => drillDown(`${d.name} trades`, x => x.direction === d.name)} />
+                <Bar dataKey="losses" name="Losses" fill={C.loss} radius={[3, 3, 0, 0]} onClick={(d) => drillDown(`${d.name} trades`, x => x.direction === d.name)} />
+              </BarChart>
+            </ResponsiveContainer>
+          </Card>
+        )}
+      </div>
+    ),
+
+    setups: (
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
+        {candleData.length > 0 ? (
+          <>
+            <Card title="Candle Setups — Frequency" full>
+              <ResponsiveContainer width="100%" height={220}>
+                <BarChart data={candleData} layout="vertical" onClick={(d) => { if (d?.activeLabel) drillDown(`${d.activeLabel}`, x => x.candleReason === d.activeLabel); }} style={{ cursor: "pointer" }}>
+                  <CartesianGrid stroke={C.border} strokeDasharray="3 3" />
+                  <XAxis type="number" stroke={C.muted} tick={{ fontSize: 10 }} />
+                  <YAxis type="category" dataKey="name" stroke={C.muted} tick={{ fontSize: 11 }} width={100} />
+                  <Tooltip {...tooltipProps} formatter={(v) => [`${v} — click to view`, "Trades"]} />
+                  <Bar dataKey="value" name="Trades" radius={[0, 3, 3, 0]}>
+                    {candleData.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </Card>
+            <Card title="Candle Setup Distribution">
+              <ResponsiveContainer width="100%" height={200}>
+                <PieChart onClick={(d) => { const name = d?.activePayload?.[0]?.payload?.name; if (name) drillDown(name, x => x.candleReason === name); }} style={{ cursor: "pointer" }}>
+                  <Pie data={candleData} cx="50%" cy="50%" outerRadius={80} dataKey="value" label={({ name, percent }) => `${name} ${Math.round(percent * 100)}%`} labelLine={false} fontSize={10}>
+                    {candleData.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
+                  </Pie>
+                  <Tooltip {...tooltipProps} formatter={(v, name) => [`${v} — click to view`, name]} />
+                </PieChart>
+              </ResponsiveContainer>
+            </Card>
+          </>
+        ) : (
+          <Card title="Candle Setups" full>
+            <div style={{ color: C.muted, textAlign: "center", padding: "40px 0" }}>No candle setup data yet — fill in the Candle Reason field when logging trades.</div>
+          </Card>
+        )}
+        {entryTypeData.length > 0 && (
+          <Card title="Entry Type Performance">
+            {entryTypeData.map(({ name, value }) => {
+              const wins = entries.filter(e => e.entryType === name && e.result === "WIN").length;
+              const wr = value ? Math.round(wins/value*100) : 0;
+              return (
+                <div key={name} style={{ display:"flex", alignItems:"center", gap:10, marginBottom:10 }}>
+                  <div style={{ width:80, fontSize:13, fontWeight:600 }}>{name}</div>
+                  <div style={{ flex:1, background:C.border, borderRadius:4, height:8, overflow:"hidden" }}>
+                    <div style={{ width:wr+"%", background:C.accent, height:"100%", borderRadius:4 }} />
+                  </div>
+                  <div style={{ fontSize:12, color:C.muted, width:90, textAlign:"right" }}>{value} trades · {wr}% WR</div>
+                </div>
+              );
+            })}
+          </Card>
+        )}
+      </div>
+    ),
+
+    grades: (
+      <div>
+        {gradeStats.length === 0 ? (
+          <div style={{ textAlign: "center", color: C.muted, padding: "60px 0" }}>No graded trades yet — use the Confluence Checklist when logging trades.</div>
+        ) : (
+          <>
+            {/* Summary cards */}
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 14, marginBottom: 24 }}>
+              {gradeStats.map(g => (
+                <div key={g.grade} onClick={() => drillDown(`${g.grade} setups`, x => getEntryGrade(x) === g.grade)} style={{ background: C.panel, border: `2px solid ${gradeColor(g.grade)}55`, borderRadius: 12, padding: "18px 16px", cursor: "pointer" }}
+                  onMouseEnter={el => el.currentTarget.style.border = `2px solid ${gradeColor(g.grade)}`}
+                  onMouseLeave={el => el.currentTarget.style.border = `2px solid ${gradeColor(g.grade)}55`}>
+                  <div style={{ fontSize: 28, fontWeight: 700, color: gradeColor(g.grade), fontFamily: "'DM Mono', monospace", marginBottom: 4 }}>{g.grade}</div>
+                  <div style={{ fontSize: 12, color: C.muted, marginBottom: 12 }}>{g.total} trade{g.total!==1?"s":""}</div>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                    {[
+                      { label: "Win Rate", val: g.winRate + "%", color: g.winRate >= 50 ? C.accent : C.loss },
+                      { label: "P&L",      val: fmtDollar(g.pnl), color: g.pnl >= 0 ? C.accent : C.loss },
+                      { label: "Wins",     val: g.wins, color: C.accent },
+                      { label: "Avg RR",   val: g.avgRR ? "1:" + round2(g.avgRR) : "—", color: C.text },
+                    ].map(s => (
+                      <div key={s.label} style={{ background: C.bg, borderRadius: 6, padding: "8px 10px" }}>
+                        <div style={{ fontSize: 9, color: C.muted, textTransform: "uppercase", letterSpacing: 1, marginBottom: 3 }}>{s.label}</div>
+                        <div style={{ fontSize: 14, fontWeight: 700, color: s.color, fontFamily: "'DM Mono', monospace" }}>{s.val}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Comparison bar chart */}
+            <Card title="Win Rate by Setup Grade" full>
+              <ResponsiveContainer width="100%" height={200}>
+                <BarChart data={gradeStats} margin={{ top: 10, right: 10, left: -10, bottom: 0 }} onClick={(d) => { if (d?.activeLabel) { const grade = d.activeLabel; drillDown(`${grade} setups`, x => getEntryGrade(x) === grade); } }} style={{ cursor: "pointer" }}>
+                  <CartesianGrid stroke={C.border} strokeDasharray="3 3" />
+                  <XAxis dataKey="grade" tick={{ fill: C.muted, fontSize: 11 }} />
+                  <YAxis tick={{ fill: C.muted, fontSize: 10 }} domain={[0,100]} unit="%" />
+                  <Tooltip {...tooltipProps} formatter={(v, name) => [v + "% — click to view", name]} labelFormatter={label => `Grade: ${label}`} />
+                  <Bar dataKey="winRate" name="Win Rate" radius={[4,4,0,0]}>
+                    {gradeStats.map(g => <Cell key={g.grade} fill={gradeColor(g.grade)} />)}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </Card>
+
+            {/* P&L by grade */}
+            <Card title="Net P&L by Setup Grade" full style={{ marginTop: 14 }}>
+              <ResponsiveContainer width="100%" height={200}>
+                <BarChart data={gradeStats} margin={{ top: 10, right: 10, left: 0, bottom: 0 }} onClick={(d) => { if (d?.activeLabel) { const grade = d.activeLabel; drillDown(`${grade} setups`, x => getEntryGrade(x) === grade); } }} style={{ cursor: "pointer" }}>
+                  <CartesianGrid stroke={C.border} strokeDasharray="3 3" />
+                  <XAxis dataKey="grade" tick={{ fill: C.muted, fontSize: 11 }} />
+                  <YAxis tick={{ fill: C.muted, fontSize: 10 }} tickFormatter={v => "$"+Math.round(v)} />
+                  <Tooltip {...tooltipProps} formatter={(v, name) => [fmtDollar(v) + " — click to view", name]} labelFormatter={label => `Grade: ${label}`} />
+                  <Bar dataKey="pnl" name="Net P&L" radius={[4,4,0,0]}>
+                    {gradeStats.map(g => <Cell key={g.grade} fill={g.pnl >= 0 ? gradeColor(g.grade) : C.loss} />)}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </Card>
+
+            {/* Trade volume by grade */}
+            <Card title="Trade Volume by Grade" full style={{ marginTop: 14 }}>
+              <ResponsiveContainer width="100%" height={200}>
+                <BarChart data={gradeStats} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
+                  <CartesianGrid stroke={C.border} strokeDasharray="3 3" />
+                  <XAxis dataKey="grade" tick={{ fill: C.muted, fontSize: 11 }} />
+                  <YAxis tick={{ fill: C.muted, fontSize: 10 }} />
+                  <Tooltip {...tooltipProps} />
+                  <Bar dataKey="wins"   name="Wins"   stackId="a" fill={C.accent}  radius={[0,0,0,0]} />
+                  <Bar dataKey="losses" name="Losses" stackId="a" fill={C.loss}    radius={[4,4,0,0]} />
+                </BarChart>
+              </ResponsiveContainer>
+              <div style={{ display: "flex", gap: 16, justifyContent: "center", marginTop: 10 }}>
+                <span style={{ fontSize: 11, color: C.accent }}>■ Wins</span>
+                <span style={{ fontSize: 11, color: C.loss }}>■ Losses</span>
+              </div>
+            </Card>
+
+            {/* Key insight */}
+            {gradeStats.length >= 2 && (() => {
+              const best = [...gradeStats].sort((a,b) => b.winRate - a.winRate)[0];
+              const mostProfitable = [...gradeStats].sort((a,b) => b.pnl - a.pnl)[0];
+              return (
+                <div style={{ marginTop: 14, background: C.accentDim, border: `1px solid ${C.accent}44`, borderRadius: 10, padding: "14px 18px" }}>
+                  <div style={{ fontSize: 12, fontWeight: 700, color: C.accent, marginBottom: 6 }}>💡 Key Insights</div>
+                  <div style={{ fontSize: 12, color: C.muted, lineHeight: 1.8 }}>
+                    • Highest win rate: <strong style={{ color: C.text }}>{best.grade}</strong> at <strong style={{ color: C.accent }}>{best.winRate}%</strong> ({best.total} trades)<br/>
+                    • Most profitable: <strong style={{ color: C.text }}>{mostProfitable.grade}</strong> at <strong style={{ color: mostProfitable.pnl>=0?C.accent:C.loss }}>{fmtDollar(mostProfitable.pnl)}</strong><br/>
+                    {gradeStats.find(g=>g.grade==="A+") && (gradeStats.find(g=>g.grade==="C+") || gradeStats.find(g=>g.grade==="F")) && (
+                      <>• A+ vs C+/F win rate: <strong style={{ color: C.accent }}>{gradeStats.find(g=>g.grade==="A+").winRate}%</strong> vs <strong style={{ color: C.loss }}>{(gradeStats.find(g=>g.grade==="C+") || gradeStats.find(g=>g.grade==="F"))?.winRate}%</strong></>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
+          </>
+        )}
+      </div>
+    ),
+
+    mistakes: (
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
+        <Card title="🔴 What Went Wrong" full>
+          {lossTexts.length > 0 ? (
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              {/* Key themes */}
+              {topLossReasons.length > 0 && (
+                <div style={{ marginBottom: 8 }}>
+                  <div style={{ fontSize: 11, color: C.muted, textTransform: "uppercase", letterSpacing: 1, marginBottom: 10 }}>Recurring Themes</div>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                    {topLossReasons.map(({ word, count }) => (
+                      <div key={word} style={{ background: C.lossDim, border: `1px solid ${C.loss}33`, borderRadius: 20, padding: "5px 14px", display: "flex", gap: 8, alignItems: "center" }}>
+                        <span style={{ fontSize: 13 }}>{word}</span>
+                        {count > 1 && <span style={{ color: C.loss, fontSize: 11, fontFamily: "'DM Mono', monospace" }}>{count}×</span>}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {/* Actual notes */}
+              <div style={{ fontSize: 11, color: C.muted, textTransform: "uppercase", letterSpacing: 1, marginBottom: 6 }}>Trade Notes</div>
+              {losses.filter(e => e.whatWentWrong).map(e => (
+                <div key={e.id} style={{ background: C.lossDim, border: `1px solid ${C.loss}22`, borderRadius: 8, padding: "10px 14px" }}>
+                  <div style={{ fontSize: 11, color: C.loss, marginBottom: 4, fontFamily: "'DM Mono', monospace" }}>
+                    {e.instrument} {e.direction} · {(e.dateTime||"").slice(0,10)}
+                  </div>
+                  <div style={{ fontSize: 13, color: C.text, lineHeight: 1.6 }}>{e.whatWentWrong}</div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div style={{ color: C.muted, textAlign: "center", padding: "40px 0" }}>No loss notes yet — fill in "What Went Wrong?" when logging losing trades.</div>
+          )}
+        </Card>
+        <Card title="🟢 What Went Right" full>
+          {winTexts.length > 0 ? (
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              {topWinReasons.length > 0 && (
+                <div style={{ marginBottom: 8 }}>
+                  <div style={{ fontSize: 11, color: C.muted, textTransform: "uppercase", letterSpacing: 1, marginBottom: 10 }}>Recurring Themes</div>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                    {topWinReasons.map(({ word, count }) => (
+                      <div key={word} style={{ background: C.accentDim, border: `1px solid ${C.accent}33`, borderRadius: 20, padding: "5px 14px", display: "flex", gap: 8, alignItems: "center" }}>
+                        <span style={{ fontSize: 13 }}>{word}</span>
+                        {count > 1 && <span style={{ color: C.accent, fontSize: 11, fontFamily: "'DM Mono', monospace" }}>{count}×</span>}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <div style={{ fontSize: 11, color: C.muted, textTransform: "uppercase", letterSpacing: 1, marginBottom: 6 }}>Trade Notes</div>
+              {wins.filter(e => e.whatWentRight).map(e => (
+                <div key={e.id} style={{ background: C.accentDim, border: `1px solid ${C.accent}22`, borderRadius: 8, padding: "10px 14px" }}>
+                  <div style={{ fontSize: 11, color: C.accent, marginBottom: 4, fontFamily: "'DM Mono', monospace" }}>
+                    {e.instrument} {e.direction} · {(e.dateTime||"").slice(0,10)}
+                  </div>
+                  <div style={{ fontSize: 13, color: C.text, lineHeight: 1.6 }}>{e.whatWentRight}</div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div style={{ color: C.muted, textAlign: "center", padding: "40px 0" }}>No win notes yet — fill in "What Went Right?" when logging winning trades.</div>
+          )}
+        </Card>
+      </div>
+    ),
+  };
+
+  return (
+    <div>
+      <TabBar />
+      {views[sub]}
+    </div>
+  );
+}
+
+// ── TRADE LOG ─────────────────────────────────────────────────────────────────
+function TradeLog({ entries, onDelete, onEditEntry, settings, filterDay, onClearFilter, onViewPlan, analyticsFilter, onClearAnalyticsFilter }) {
+  const [lightbox, setLightbox] = useState(null);
+  const [suggestionModal, setSuggestionModal] = useState(null);
+  const [replayEntry, setReplayEntry] = useState(null);
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
+  const [deleteConfirm, setDeleteConfirm] = useState(null);
+  const [showDebrief, setShowDebrief] = useState(false);
+
+  async function handleSuggest(entry) {
+    setSuggestionModal({ entry, text: "", loading: true });
+    try {
+      const text = await getPerTradeSuggestion(entry, settings.tradingPlanText || null, settings.anthropicApiKey, settings.aiProvider, settings.geminiApiKey, entries);
+      setSuggestionModal({ entry, text, loading: false });
+    } catch(err) {
+      // API call failed (common in iOS Safari due to CORS) — show copy-prompt fallback
+      const pts = parseFloat(entry.tradePipCount) || 0;
+      const prompt = `Review this trade vs my plan. Be brief and direct — max 4 bullet points total. Format: ✓ what worked, ✗ rule violations, → one key improvement.
+
+TRADING PLAN:
+${settings.tradingPlanText || "No plan uploaded"}
+
+TRADE:
+- Instrument: ${entry.instrument || "—"} | Direction: ${entry.direction || "—"} | Session: ${entry.session || "—"}
+- Entry: ${entry.entryPrice || "—"} | TP: ${entry.tpPrice || "—"} | SL: ${entry.slPrice || "—"} | Exit: ${entry.exitPrice || "—"}
+- Result: ${entry.result || "—"} | Points: ${pts} | RR: ${entry.rrRatio ? "1:"+entry.rrRatio : "—"}
+- HTF: ${entry.htfTrend || "—"} | LTF: ${entry.ltfTrend || "—"}
+- Entry Type: ${entry.entryType || "—"} | Candle reason: ${entry.candleReason || "—"}
+- What went wrong: ${entry.whatWentWrong || "—"}
+- What went right: ${entry.whatWentRight || "—"}`;
+      setSuggestionModal({ entry, text: "__COPY_PROMPT__:" + prompt, loading: false });
+    }
+  }
+
+  const displayed = (() => {
+    let list = analyticsFilter
+      ? entries.filter(e => analyticsFilter.ids.includes(e.id))
+      : filterDay
+      ? entries.filter(e => (e.dateTime || "").slice(0, 10) === filterDay)
+      : entries;
+    // Apply date range filter
+    if (!filterDay) {
+      if (dateFrom) list = list.filter(e => (e.dateTime || "").slice(0, 10) >= dateFrom);
+      if (dateTo)   list = list.filter(e => (e.dateTime || "").slice(0, 10) <= dateTo);
+    }
+    return list;
+  })();
+
+  const filterDate = filterDay
+    ? new Date(filterDay + "T12:00:00").toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" })
+    : null;
+
+  const dayPnL = filterDay
+    ? displayed.reduce((sum, e) => {
+        const pts = parseFloat(e.tradePipCount) || 0;
+        return sum + pointsToDollars(pts, e.instrument, e.lotSize);
+      }, 0)
+    : null;
+
+  const dayPts = filterDay
+    ? displayed.reduce((sum, e) => {
+        const pts = parseFloat(e.tradePipCount) || 0;
+        return sum + pts;
+      }, 0)
+    : null;
+
+  if (entries.length === 0 && !filterDay) return (
+    <div style={{ textAlign: "center", color: C.muted, padding: "80px 0" }}>No trades logged yet.</div>
+  );
+
+  return (
+    <>
+      {lightbox && <Lightbox screenshots={lightbox} onClose={() => setLightbox(null)} />}
+
+      {/* Suggestion Modal */}
+      {suggestionModal && (
+        <div onClick={() => setSuggestionModal(null)} style={{
+          position: "fixed", inset: 0, background: "rgba(0,0,0,0.75)", zIndex: 300,
+          display: "flex", alignItems: "center", justifyContent: "center", padding: 20,
+        }}>
+          <div onClick={e => e.stopPropagation()} style={{
+            background: C.panel, border: `1px solid ${C.border}`, borderRadius: 14,
+            padding: 24, width: "100%", maxWidth: 540, maxHeight: "80vh", overflow: "auto",
+          }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
+              <div>
+                <div style={{ fontWeight: 700, fontSize: 16 }}>⚡ AI Trade Suggestion</div>
+                <div style={{ fontSize: 12, color: C.muted, marginTop: 2 }}>
+                  {suggestionModal.entry.instrument} {suggestionModal.entry.direction} · {suggestionModal.entry.dateTime?.slice(0,10)}
+                  {settings.tradingPlanText ? " · Based on your trading plan" : " · No plan uploaded — general feedback"}
+                </div>
+              </div>
+              <button onClick={() => setSuggestionModal(null)} style={{
+                background: "transparent", color: C.muted, border: `1px solid ${C.border}`,
+                borderRadius: 6, padding: "5px 12px", cursor: "pointer", fontSize: 13,
+              }}>✕</button>
+            </div>
+            {suggestionModal.loading ? (
+              <div style={{ textAlign: "center", padding: "40px 0", color: C.muted }}>
+                <div style={{ fontSize: 28, marginBottom: 12 }}>⚡</div>
+                <div>Analysing trade{settings.tradingPlanText ? " against your plan" : ""}…</div>
+              </div>
+            ) : suggestionModal.text.startsWith("__COPY_PROMPT__:") ? (
+              <div>
+                <div style={{ background: "#2a1f00", border: "1px solid #f59e0b44", borderRadius: 8, padding: "12px 14px", marginBottom: 12 }}>
+                  <div style={{ fontSize: 12, color: "#f59e0b", fontWeight: 600, marginBottom: 6 }}>⚠️ Direct AI call blocked on this device</div>
+                  <div style={{ fontSize: 12, color: C.muted, lineHeight: 1.6 }}>Copy the prompt below and paste it into the Claude chat to get your trade review.</div>
+                </div>
+                <textarea readOnly value={suggestionModal.text.slice("__COPY_PROMPT__:".length)}
+                  style={{ background: C.bg, border: `1px solid ${C.border}`, borderRadius: 8,
+                    padding: "10px 12px", color: C.text, width: "100%", minHeight: 160,
+                    fontSize: 11, fontFamily: "'DM Mono', monospace", lineHeight: 1.6,
+                    resize: "none", boxSizing: "border-box", marginBottom: 10 }} />
+                <button onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(suggestionModal.text.slice("__COPY_PROMPT__:".length));
+                    alert("✓ Prompt copied — paste it into Claude chat");
+                  } catch { alert("Long-press the text above and copy it manually"); }
+                }} style={{
+                  width: "100%", background: C.accent, color: C.bg, border: "none",
+                  borderRadius: 8, padding: "12px 0", fontWeight: 700, fontSize: 14,
+                  cursor: "pointer", fontFamily: "inherit",
+                }}>📋 Copy Prompt</button>
+              </div>
+            ) : (
+              <div style={{
+                background: C.accentDim, border: `1px solid ${C.accent}33`,
+                borderRadius: 10, padding: 16, fontSize: 13, color: C.text,
+                lineHeight: 1.8, whiteSpace: "pre-wrap",
+              }}>
+                {suggestionModal.text}
+              </div>
+            )}
+            {!settings.tradingPlanText && !suggestionModal.loading && !suggestionModal.text.startsWith("__COPY_PROMPT__:") && (
+              <div style={{ marginTop: 12, fontSize: 11, color: C.muted, fontStyle: "italic" }}>
+                💡 Upload your trading plan in Settings for plan-specific feedback.
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Date range filter */}
+      {!filterDay && (
+        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 20, flexWrap: "wrap" }}>
+          <span style={{ fontSize: 12, color: C.muted, fontWeight: 600 }}>Filter:</span>
+          <input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)} style={{
+            background: C.panel, border: `1px solid ${C.border}`, color: dateFrom ? C.text : C.muted,
+            borderRadius: 6, padding: "6px 10px", fontSize: 12, fontFamily: "inherit", cursor: "pointer",
+            colorScheme: "dark",
+          }} />
+          <span style={{ color: C.muted, fontSize: 12 }}>→</span>
+          <input type="date" value={dateTo} onChange={e => setDateTo(e.target.value)} style={{
+            background: C.panel, border: `1px solid ${C.border}`, color: dateTo ? C.text : C.muted,
+            borderRadius: 6, padding: "6px 10px", fontSize: 12, fontFamily: "inherit", cursor: "pointer",
+            colorScheme: "dark",
+          }} />
+          {(dateFrom || dateTo) && (
+            <button onClick={() => { setDateFrom(""); setDateTo(""); }} style={{
+              background: "transparent", border: `1px solid ${C.border}`, color: C.muted,
+              borderRadius: 6, padding: "6px 10px", fontSize: 12, fontFamily: "inherit", cursor: "pointer",
+            }}>✕ Clear</button>
+          )}
+          {(dateFrom || dateTo) && (
+            <span style={{ fontSize: 12, color: C.accent, marginLeft: 4 }}>
+              {displayed.length} trade{displayed.length !== 1 ? "s" : ""}
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Analytics drill-down filter header */}
+      {analyticsFilter && (
+        <div style={{
+          display: "flex", alignItems: "center", justifyContent: "space-between",
+          marginBottom: 20, background: C.accentDim, border: `1px solid ${C.accent}44`,
+          borderRadius: 10, padding: "14px 20px",
+        }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
+            <button onClick={onClearAnalyticsFilter} style={{
+              background: "transparent", color: C.accent, border: `1px solid ${C.accent}55`,
+              borderRadius: 6, padding: "5px 12px", cursor: "pointer", fontSize: 12,
+              fontFamily: "inherit", fontWeight: 600,
+            }}>← Analytics</button>
+            <div>
+              <div style={{ fontWeight: 700, fontSize: 15, color: C.accent }}>📊 {analyticsFilter.label}</div>
+              <div style={{ fontSize: 12, color: C.muted, marginTop: 2 }}>{displayed.length} trade{displayed.length !== 1 ? "s" : ""}</div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Day filter header */}
+      {filterDay && (
+        <div style={{
+          display: "flex", alignItems: "center", justifyContent: "space-between",
+          marginBottom: 20, background: C.panel, border: `1px solid ${C.border}`,
+          borderRadius: 10, padding: "14px 20px",
+        }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
+            <button onClick={onClearFilter} style={{
+              background: "transparent", color: C.accent, border: `1px solid ${C.accent}55`,
+              borderRadius: 6, padding: "5px 12px", cursor: "pointer", fontSize: 12,
+              fontFamily: "inherit", fontWeight: 600,
+            }}>← Calendar</button>
+            <div>
+              <div style={{ fontWeight: 700, fontSize: 15 }}>{filterDate}</div>
+              <div style={{ fontSize: 12, color: C.muted, marginTop: 2 }}>{displayed.length} trade{displayed.length !== 1 ? "s" : ""}</div>
+            </div>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            <button onClick={() => setShowDebrief(true)} style={{
+              background: "#7c3aed22", border: "1px solid #7c3aed55", color: "#a78bfa",
+              borderRadius: 6, padding: "6px 14px", cursor: "pointer", fontSize: 12,
+              fontFamily: "inherit", fontWeight: 600,
+            }}>📝 Daily Debrief</button>
+            <div style={{ textAlign: "right" }}>
+              <div style={{ fontSize: 22, fontWeight: 700, fontFamily: "'DM Mono', monospace", color: dayPnL >= 0 ? C.accent : C.loss }}>
+                {fmtDollar(dayPnL)}
+              </div>
+              <div style={{ fontSize: 12, color: C.muted, fontFamily: "'DM Mono', monospace" }}>
+                {dayPts >= 0 ? "+" : ""}{round2(dayPts)} pts
+              </div>
+              {(() => {
+                if (!displayed.length) return null;
+                const totals = displayed.reduce((s,e) => {
+                  const { pts, max } = calcEntryScore(e, settings?.disciplineRules);
+                  return { pts: s.pts + pts, max: s.max + max };
+                }, { pts: 0, max: 0 });
+                if (!totals.max) return null;
+                const pct = Math.round(totals.pts/totals.max*100);
+                return (
+                  <div style={{ marginTop:6, fontSize:11, fontWeight:700, color:scoreColor(pct),
+                    fontFamily:"'DM Mono',monospace" }}>⭐ {totals.pts}/{totals.max} discipline</div>
+                );
+              })()}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Daily Discipline Score Card */}
+      {filterDay && (() => {
+        const scored = displayed;
+        if (!scored.length) return null;
+        const totals = scored.reduce((s,e) => {
+          const { pts, max } = calcEntryScore(e, settings?.disciplineRules);
+          return { pts: s.pts + pts, max: s.max + max };
+        }, { pts: 0, max: 0 });
+        const total = totals.pts;
+        const max = totals.max || 1;
+        const pct = Math.round(total/max*100);
+        return (
+          <div style={{ background: C.panel, border: `2px solid ${scoreColor(pct)}44`,
+            borderRadius: 12, padding: "16px 20px", marginBottom: 16 }}>
+            <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:12 }}>
+              <div style={{ fontSize:11, color:C.muted, textTransform:"uppercase", letterSpacing:2, fontWeight:600 }}>
+                ⭐ Daily Discipline Score
+              </div>
+              <div style={{ fontSize:26, fontWeight:700, color:scoreColor(pct), fontFamily:"'DM Mono',monospace" }}>
+                {total}/{max} <span style={{ fontSize:13 }}>({pct}%)</span>
+              </div>
+            </div>
+            <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:"6px 16px" }}>
+              {(() => {
+                const legacyTrades = scored.filter(e => Object.values(e.disciplineScore || {}).some(Boolean));
+                const v3Trades = scored.filter(e => !Object.values(e.disciplineScore || {}).some(Boolean));
+                const rows = [];
+
+                // Legacy rows
+                if (legacyTrades.length) {
+                  SCORE_RULES.filter(r => !r.hidden && r.key !== "noConsecLosses").forEach(r => {
+                    const cnt = r.key === "stoppedConsecLoss"
+                      ? legacyTrades.filter(e => (e.disciplineScore||{}).stoppedConsecLoss || (e.disciplineScore||{}).noConsecLosses).length
+                      : legacyTrades.filter(e => (e.disciplineScore||{})[r.key]).length;
+                    const label = r.key === "stoppedConsecLoss" ? "B2B losses rule" : r.label;
+                    const allGood = cnt === legacyTrades.length;
+                    rows.push(
+                      <div key={"leg_"+r.key} style={{ display:"flex", alignItems:"center", gap:8 }}>
+                        <span style={{ color: allGood ? C.accent : cnt===0 ? C.loss : "#f59e0b", fontSize:13, flexShrink:0 }}>
+                          {allGood ? "✓" : cnt===0 ? "✗" : "~"}
+                        </span>
+                        <span style={{ fontSize:12, color: allGood ? C.text : C.muted }}>{label}</span>
+                        <span style={{ marginLeft:"auto", fontSize:11, fontFamily:"'DM Mono',monospace", fontWeight:700, flexShrink:0,
+                          color: allGood ? C.accent : cnt===0 ? C.loss : "#f59e0b" }}>
+                          {cnt}/{legacyTrades.length}
+                        </span>
+                      </div>
+                    );
+                  });
+                }
+
+                // V3 rows — aggregate rules from each trade's snapshotRules
+                if (v3Trades.length) {
+                  // Collect all unique rules across all v3 trades
+                  const ruleMap = new Map(); // id -> { label, yes, total }
+                  v3Trades.forEach(e => {
+                    const tradeRules = e.snapshotRules?.length ? e.snapshotRules : (settings?.disciplineRules || []);
+                    tradeRules.forEach(r => {
+                      if (!ruleMap.has(r.id)) ruleMap.set(r.id, { label: r.label, yes: 0, total: 0 });
+                      const val = (e.tradeRules||{})[r.id];
+                      if (val !== undefined) {
+                        ruleMap.get(r.id).total++;
+                        if (val === true) ruleMap.get(r.id).yes++;
+                      }
+                    });
+                  });
+                  ruleMap.forEach((data, id) => {
+                    if (!data.total) return;
+                    const allGood = data.yes === data.total;
+                    rows.push(
+                      <div key={"v3_"+id} style={{ display:"flex", alignItems:"center", gap:8 }}>
+                        <span style={{ color: allGood ? C.accent : data.yes===0 ? C.loss : "#f59e0b", fontSize:13, flexShrink:0 }}>
+                          {allGood ? "✓" : data.yes===0 ? "✗" : "~"}
+                        </span>
+                        <span style={{ fontSize:12, color: allGood ? C.text : C.muted }}>{data.label}</span>
+                        <span style={{ marginLeft:"auto", fontSize:11, fontFamily:"'DM Mono',monospace", fontWeight:700, flexShrink:0,
+                          color: allGood ? C.accent : data.yes===0 ? C.loss : "#f59e0b" }}>
+                          {data.yes}/{data.total}
+                        </span>
+                      </div>
+                    );
+                  });
+                }
+
+                return rows;
+              })()}
+            </div>
+          </div>
+        );
+      })()}
+
+      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        {displayed.length === 0 && filterDay ? (
+          <div style={{ textAlign: "center", color: C.muted, padding: "60px 0" }}>
+            No trades logged on this day.
+          </div>
+        ) : (
+          [...displayed].reverse().map((e, _idx, reversed) => {
+          const isChild = !!e.linkedTradeId;
+          const isParent = reversed.some(c => c.linkedTradeId === e.id);
+          const isGrouped = isChild || isParent;
+          const children = isParent ? reversed.filter(c => c.linkedTradeId === e.id) : [];
+
+          const chartCount = (e.screenshots||[]).filter(s=>s.data).length;
+
+          function renderCard(entry, badge = null, isChildCard = false) {
+            const cc = (entry.screenshots||[]).filter(s=>s.data).length;
+            const isLegacyTrade = Object.values(entry.disciplineScore || {}).some(Boolean);
+            const disciplinePts = isLegacyTrade ? calcScore(entry.disciplineScore) : null;
+            // Use snapshotRules (rules at time of logging) for accurate compliance display
+            const entryRules = entry.snapshotRules?.length ? entry.snapshotRules : (settings?.disciplineRules || []);
+            const ruleCompliancePts = !isLegacyTrade && entry.tradeRules && entryRules.length ? (() => {
+              const yes = entryRules.filter(r => entry.tradeRules[r.id] === true).length;
+              const answered = entryRules.filter(r => entry.tradeRules[r.id] !== undefined).length;
+              return answered > 0 ? { yes, total: entryRules.length, answered } : null;
+            })() : null;
+            return (
+              <div key={entry.id} onClick={() => onEditEntry && onEditEntry(entry)} style={{
+                background: C.panel,
+                border: `1px solid ${entry.result==="WIN" ? C.accent+"44" : C.loss+"44"}`,
+                borderRadius: 10, padding: "16px 20px",
+                display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12,
+                cursor: "pointer",
+                marginLeft: isChildCard ? 20 : 0,
+                borderLeft: isChildCard ? `3px solid ${C.accent}55` : undefined,
+              }}>
+                <div style={{ display: "flex", gap: 16, alignItems: "center", flexWrap: "wrap", flex: 1 }}>
+                  {badge && <span style={{ fontSize: 11, color: C.accent, fontWeight: 700, fontFamily: "'DM Mono', monospace" }}>{badge}</span>}
+                  <div style={{
+                    background: entry.result==="WIN" ? C.accentDim : C.lossDim,
+                    color: entry.result==="WIN" ? C.accent : C.loss,
+                    border: `1px solid ${entry.result==="WIN" ? C.accent : C.loss}`,
+                    borderRadius: 4, padding: "2px 10px", fontSize: 11, fontWeight: 700,
+                    fontFamily: "'DM Mono', monospace", letterSpacing: 1, minWidth: 46, textAlign: "center",
+                  }}>{entry.result||"—"}</div>
+
+                  <div>
+                    <div style={{ fontSize: 14, fontWeight: 600 }}>{entry.instrument||"—"}</div>
+                    <div style={{ fontSize: 11, color: C.muted }}>{entry.dateTime?.slice(0,10)} · {entry.session||"—"}</div>
+                  </div>
+
+                  <div style={{ fontFamily: "'DM Mono', monospace", fontSize: 13 }}>
+                    <span style={{ color: C.muted }}>Entry </span>{entry.entryPrice||"—"}
+                    <span style={{ color: C.muted }}> → </span>{entry.exitPrice||"—"}
+                  </div>
+
+                  <div style={{ fontFamily: "'DM Mono', monospace", fontSize: 13, color: entry.result==="WIN"?C.accent:C.loss }}>
+                    {entry.tradePipCount ? `${entry.result==="WIN" ? "+" : ""}${entry.tradePipCount} pts` : "—"}
+                  </div>
+
+                  {entry.tradePipCount && (
+                    <div style={{ fontFamily: "'DM Mono', monospace", fontSize: 14, fontWeight: 700, color: entry.result==="WIN"?C.accent:C.loss }}>
+                      {fmtDollar(pointsToDollars(parseFloat(entry.tradePipCount)||0, entry.instrument, entry.lotSize, settings))}
+                    </div>
+                  )}
+
+                  {/* Score badge — legacy: discipline score, new: rule compliance */}
+                  {isLegacyTrade && disciplinePts !== null && (() => {
+                    const sc = disciplinePts;
+                    return (
+                      <div style={{ background: C.panel, border: `1px solid ${scoreColor(sc/6*100)}55`,
+                        borderRadius: 6, padding: "3px 10px", fontSize: 12, fontWeight: 700,
+                        color: scoreColor(sc/6*100), fontFamily: "'DM Mono', monospace" }}>
+                        ⭐ {sc}/6
+                      </div>
+                    );
+                  })()}
+                  {!isLegacyTrade && ruleCompliancePts && (() => {
+                    const { yes, total } = ruleCompliancePts;
+                    return (
+                      <div style={{ background: C.panel, border: `1px solid ${scoreColor(yes/total*100)}55`,
+                        borderRadius: 6, padding: "3px 10px", fontSize: 12, fontWeight: 700,
+                        color: scoreColor(yes/total*100), fontFamily: "'DM Mono', monospace" }}>
+                        ✓ {yes}/{total}
+                      </div>
+                    );
+                  })()}
+
+                  {(() => {
+                    const grade = getEntryGrade(entry);
+                    const gc = gradeColor(grade);
+                    // Only show if there's actually a grade (has confluence data or manual grade)
+                    const hasGrade = entry.setupGrade || Object.values(entry.confluenceChecklist || {}).some(Boolean);
+                    if (!hasGrade) return null;
+                    return (
+                      <div style={{
+                        background: gc + "18", border: `1px solid ${gc}55`,
+                        borderRadius: 6, padding: "3px 10px", fontSize: 12, fontWeight: 700,
+                        color: gc, fontFamily: "'DM Mono', monospace",
+                      }}>
+                        {grade}
+                      </div>
+                    );
+                  })()}
+
+                  {(entry.direction || entry.rrRatio) && (
+                    <div style={{ fontFamily: "'DM Mono', monospace", fontSize: 12, color: C.muted, display: "flex", gap: 8 }}>
+                      {entry.direction && <span style={{ color: entry.direction==="BUY"?C.accent:C.loss }}>{entry.direction==="BUY"?"▲":"▼"} {entry.direction}</span>}
+                      {entry.rrRatio && <span>RR 1:{entry.rrRatio}</span>}
+                    </div>
+                  )}
+
+                  {cc > 0 && (
+                    <div style={{ display: "flex", gap: 4, cursor: "pointer" }} onClick={(ev) => { ev.stopPropagation(); setLightbox(entry.screenshots); }}>
+                      {entry.screenshots.filter(s=>s.data).slice(0,4).map((s,i) => (
+                        <div key={i} style={{ position: "relative" }}>
+                          <img src={s.data} alt={s.label} style={{
+                            width: 44, height: 30, objectFit: "cover", borderRadius: 4,
+                            border: `1px solid ${C.border}`,
+                          }}/>
+                          <div style={{
+                            position: "absolute", bottom: 0, left: 0, right: 0,
+                            background: "#000000bb", fontSize: 8, color: C.accent,
+                            textAlign: "center", borderRadius: "0 0 3px 3px",
+                            fontFamily: "'DM Mono', monospace", lineHeight: "14px",
+                          }}>{s.label.split("—")[0].trim()}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div style={{ display: "flex", gap: 8, flexShrink: 0, flexWrap: "wrap", justifyContent: "flex-end" }}>
+                  {cc > 0 && (
+                    <button onClick={(ev) => { ev.stopPropagation(); setLightbox(entry.screenshots); }} style={{
+                      background: C.accentDim, color: C.accent,
+                      border: `1px solid ${C.accent}44`, borderRadius: 6,
+                      padding: "6px 12px", cursor: "pointer", fontSize: 11,
+                      fontFamily: "'DM Mono', monospace", whiteSpace: "nowrap",
+                    }}>📈 {cc} chart{cc>1?"s":""}</button>
+                  )}
+                  {settings.tradingPlanText && (
+                    <button onClick={ev => {ev.stopPropagation(); if(onViewPlan) onViewPlan();}} style={{
+                      background: "transparent", color: C.yellow, border: `1px solid ${C.yellow}44`,
+                      borderRadius: 6, padding: "6px 12px", cursor: "pointer", fontSize: 11,
+                      fontFamily: "inherit", whiteSpace: "nowrap",
+                    }}>📋 Plan</button>
+                  )}
+                  <button onClick={ev => {ev.stopPropagation(); handleSuggest(entry);}} style={{
+                    background: "transparent", color: C.accent, border: `1px solid ${C.accent}44`,
+                    borderRadius: 6, padding: "6px 12px", cursor: "pointer", fontSize: 11,
+                    fontFamily: "inherit", whiteSpace: "nowrap",
+                  }}>⚡ Suggest</button>
+                  <button onClick={ev => {ev.stopPropagation(); setReplayEntry(entry);}} style={{
+                    background: "transparent", color: "#3b82f6", border: `1px solid #3b82f644`,
+                    borderRadius: 6, padding: "6px 12px", cursor: "pointer", fontSize: 11,
+                    fontFamily: "inherit", whiteSpace: "nowrap",
+                  }}>📈 Replay</button>
+                  <button onClick={ev => {ev.stopPropagation(); exportTradePDF(entry);}} style={{
+                    background: "transparent", color: C.muted, border: `1px solid ${C.border}`,
+                    borderRadius: 6, padding: "6px 12px", cursor: "pointer", fontSize: 11,
+                  }}>PDF</button>
+                  <button onClick={ev => { ev.stopPropagation(); setDeleteConfirm(entry.id); }} style={{
+                    background: "transparent", color: C.loss, border: `1px solid ${C.loss}44`,
+                    borderRadius: 6, padding: "6px 12px", cursor: "pointer", fontSize: 11,
+                  }}>✕</button>
+                </div>
+              </div>
+            );
+          }
+
+          // Skip children — they're rendered as part of their parent group
+          if (isChild) return null;
+
+          // Skip malformed entries with no instrument (e.g. corrupted sync records)
+          if (!e.instrument && !e.result && !e.dateTime) return null;
+
+          if (isParent && children.length > 0) {
+            return (
+              <div key={e.id} style={{
+                border: `1px solid ${C.accent}44`, borderRadius: 12, overflow: "hidden",
+              }}>
+                <div style={{
+                  background: C.accentDim, padding: "8px 16px", fontSize: 11, fontWeight: 700,
+                  color: C.accent, fontFamily: "'DM Mono', monospace", letterSpacing: 1,
+                }}>
+                  🔗 Partial Position · {e.instrument} · {children.length + 1} parts
+                </div>
+                <div style={{ display: "flex", flexDirection: "column", gap: 2, padding: 8 }}>
+                  {renderCard(e, null, false)}
+                  {children.map((child, ci) => renderCard(child, `Part ${ci + 2}`, true))}
+                </div>
+              </div>
+            );
+          }
+
+          return renderCard(e, null, false);
+        })
+        )}
+      </div>
+      {replayEntry && <TradeReplayModal entry={replayEntry} onClose={() => setReplayEntry(null)} settings={settings} />}
+      {showDebrief && filterDay && (
+        <DailyDebriefModal
+          date={filterDay}
+          entries={displayed}
+          settings={settings}
+          onClose={() => setShowDebrief(false)}
+        />
+      )}
+
+      {/* Delete confirmation modal */}
+      {deleteConfirm && (
+        <div style={{
+          position: "fixed", inset: 0, background: "#000a", zIndex: 1000,
+          display: "flex", alignItems: "center", justifyContent: "center",
+        }} onClick={() => setDeleteConfirm(null)}>
+          <div onClick={e => e.stopPropagation()} style={{
+            background: C.panel, border: `1px solid ${C.border}`, borderRadius: 14,
+            padding: "32px 36px", maxWidth: 360, width: "90%", textAlign: "center",
+          }}>
+            <div style={{ fontSize: 32, marginBottom: 12 }}>🗑️</div>
+            <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 8 }}>Delete this trade?</div>
+            <div style={{ color: C.muted, fontSize: 13, marginBottom: 28 }}>This cannot be undone.</div>
+            <div style={{ display: "flex", gap: 12, justifyContent: "center" }}>
+              <button onClick={() => setDeleteConfirm(null)} style={{
+                background: "transparent", border: `1px solid ${C.border}`, color: C.muted,
+                borderRadius: 8, padding: "10px 24px", cursor: "pointer", fontSize: 13, fontFamily: "inherit",
+              }}>Cancel</button>
+              <button onClick={() => { onDelete(deleteConfirm); setDeleteConfirm(null); }} style={{
+                background: C.loss, border: "none", color: "#fff",
+                borderRadius: 8, padding: "10px 24px", cursor: "pointer", fontSize: 13,
+                fontFamily: "inherit", fontWeight: 700,
+              }}>Delete</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+// ── POINT VALUE HELPER ────────────────────────────────────────────────────────
+// US30:   $1 per point per 1.0 lot  → dollarPerPt = lots * 1
+// XAUUSD: $100 per $1 move per 1.0 lot → dollarPerPt = lots * 100
+const INDICES   = new Set(["US30","US500","US100","UK100","GER40","JP225"]);
+const COMMODITIES = new Set(["XAUUSD","SILVER","USOIL","UKOIL","NATGAS"]);
+const FOREX_CRYPTO = new Set(["EURUSD","GBPUSD","USDJPY","USDCHF","AUDUSD","USDCAD","NZDUSD","BTCUSD","ETHUSD"]);
+
+function pipValuePerLot(instrument, settings) {
+  if (INDICES.has(instrument))    return 1;          // $1/pt/lot for all indices
+  if (COMMODITIES.has(instrument)) return 100;        // $100/pt/lot for commodities
+  if (FOREX_CRYPTO.has(instrument)) {
+    // Use custom pip value from settings if set
+    const custom = settings && settings.customPipValues && settings.customPipValues[instrument];
+    return custom ? parseFloat(custom) : 10; // default $10/pip/lot
+  }
+  return 1; // fallback
+}
+
+function pointsToDollars(pts, instrument, lotSize, settings) {
+  const lots = parseFloat(lotSize) || 0;
+  const perPtPerLot = pipValuePerLot(instrument, settings);
+  return parseFloat(pts) * lots * perPtPerLot;
+}
+
+function fmtDollar(n) {
+  if (isNaN(n) || n === 0) return "$0.00";
+  const abs = Math.abs(n).toFixed(2);
+  return (n >= 0 ? "+$" : "-$") + Number(abs).toLocaleString("en-US", { minimumFractionDigits: 2 });
+}
+
+// ── SETTINGS VIEW ─────────────────────────────────────────────────────────────
+async function handlePlanFileUpload(e, set2) {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  const name = file.name;
+  const ext = name.split(".").pop().toLowerCase();
+  try {
+    if (ext === "txt") {
+      const text = await file.text();
+      set2("tradingPlanText", text.trim(), "tradingPlanName", name);
+    } else if (ext === "pdf") {
+      const arrayBuffer = await file.arrayBuffer();
+      if (!window.pdfjsLib) {
+        await new Promise((res, rej) => {
+          const s = document.createElement("script");
+          s.src = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js";
+          s.onload = res; s.onerror = rej;
+          document.head.appendChild(s);
+        });
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+          "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+      }
+      const pdf = await window.pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+      let text = "";
+      for (let i = 1; i <= pdf.numPages; i++) {
+        const page = await pdf.getPage(i);
+        const content = await page.getTextContent();
+        // Group items by Y position to reconstruct lines
+        const lines = [];
+        let currentLine = [];
+        let lastY = null;
+        for (const item of content.items) {
+          const y = Math.round(item.transform[5]);
+          if (lastY === null) lastY = y;
+          if (Math.abs(y - lastY) > 2) {
+            // New line — check if it's a bigger gap (paragraph break)
+            const gap = Math.abs(y - lastY);
+            if (currentLine.length) lines.push({ text: currentLine.join(" "), gap });
+            currentLine = [];
+            lastY = y;
+          }
+          if (item.str.trim()) currentLine.push(item.str);
+        }
+        if (currentLine.length) lines.push({ text: currentLine.join(" "), gap: 0 });
+
+        // Build text with paragraph breaks for large gaps
+        const avgGap = lines.length > 1
+          ? lines.slice(0,-1).reduce((s,l) => s + l.gap, 0) / (lines.length - 1)
+          : 14;
+        for (const line of lines) {
+          if (!line.text.trim()) continue;
+          text += line.text + "\n";
+          if (line.gap > avgGap * 1.5) text += "\n"; // paragraph break
+        }
+        text += "\n"; // page break
+      }
+      set2("tradingPlanText", text.trim(), "tradingPlanName", name);
+    } else if (ext === "docx" || ext === "doc") {
+      const arrayBuffer = await file.arrayBuffer();
+      if (!window.mammoth) {
+        await new Promise((res, rej) => {
+          const s = document.createElement("script");
+          s.src = "https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js";
+          s.onload = res; s.onerror = rej;
+          document.head.appendChild(s);
+        });
+      }
+      const result = await window.mammoth.extractRawText({ arrayBuffer });
+      set2("tradingPlanText", result.value.trim(), "tradingPlanName", name);
+    } else {
+      alert("Unsupported file type. Please use PDF, DOCX, or TXT.");
+    }
+  } catch(err) {
+    alert("Could not read file: " + err.message);
+  }
+}
+
+function CacheAllCandlesButton({ entries, apiKey }) {
+  const [status, setStatus] = useState("idle");
+  const [progress, setProgress] = useState({ done: 0, total: 0 });
+
+  function getUncached() {
+    const seen = new Set();
+    const pairs = [];
+    entries.forEach(e => {
+      if (!e.instrument || !e.dateTime) return;
+      const key = `${e.instrument}_${e.dateTime.slice(0, 10)}`;
+      if (!seen.has(key) && !_candleCache[key]) { seen.add(key); pairs.push({ instrument: e.instrument, date: e.dateTime.slice(0, 10), key }); }
+    });
+    return pairs;
+  }
+
+  async function cacheAll() {
+    if (!IS_ELECTRON || !window.electronAPI?.fetchCandlesForDay) return;
+    if (!apiKey) { alert("Add your Oanda API token in Settings → Trade Replay first."); return; }
+    const pairs = getUncached();
+    if (!pairs.length) { setStatus("done"); setTimeout(() => setStatus("idle"), 3000); return; }
+    setStatus("caching");
+    setProgress({ done: 0, total: pairs.length });
+    let newCache = { ..._candleCache };
+    for (let i = 0; i < pairs.length; i++) {
+      try {
+        const candles = await window.electronAPI.fetchCandlesForDay({ instrument: pairs[i].instrument, date: pairs[i].date, apiKey });
+        if (candles && (candles.m1?.length || candles.m5?.length)) {
+          newCache[pairs[i].key] = candles;
+        }
+      } catch {}
+      setProgress({ done: i + 1, total: pairs.length });
+    }
+    _candleCache = newCache;
+    window.electronAPI.candleCacheSet(newCache).catch(() => {});
+    setStatus("done");
+    setTimeout(() => setStatus("idle"), 4000);
+  }
+
+  const uncached = getUncached();
+  if (!IS_ELECTRON) return null;
+
+  return (
+    <button onClick={cacheAll} disabled={status === "caching"} style={{
+      background: status === "done" ? C.accentDim : C.panel,
+      color: status === "done" ? C.accent : C.text,
+      border: `1px solid ${status === "done" ? C.accent + "55" : C.border}`,
+      borderRadius: 8, padding: "9px 18px", cursor: status === "caching" ? "default" : "pointer",
+      fontSize: 13, fontWeight: 600, fontFamily: "inherit",
+      opacity: status === "caching" ? 0.7 : 1, width: "100%", marginTop: 8,
+    }}>
+      {status === "caching" ? `↻ Caching… ${progress.done} / ${progress.total} days` :
+       status === "done"    ? `✓ Candle cache up to date` :
+       uncached.length === 0 ? `✓ All candles already cached` :
+       `📦 Cache candles for ${uncached.length} uncached trade day${uncached.length !== 1 ? "s" : ""}`}
+    </button>
+  );
+}
+
+function PushAllButton({ entries, supabaseUrl, supabaseKey }) {
+  const [status, setStatus] = useState("idle"); // idle | pushing | done | error
+  const [progress, setProgress] = useState(0);
+
+  // Only valid trades — must have instrument and dateTime
+  const validEntries = entries.filter(e => e.instrument && e.dateTime);
+
+  async function pushAll() {
+    if (!supabaseUrl || !supabaseKey) { setStatus("error"); setTimeout(() => setStatus("idle"), 3000); return; }
+    setStatus("pushing");
+    setProgress(0);
+
+    // Temporarily override _supaSettings with the current credentials from the settings form
+    const prev = { ..._supaSettings };
+    _supaSettings = { url: supabaseUrl, key: supabaseKey };
+
+    let succeeded = 0, failed = 0;
+    for (let i = 0; i < validEntries.length; i++) {
+      try {
+        await sbUpsert(validEntries[i]);
+        succeeded++;
+      } catch {
+        failed++;
+      }
+      setProgress(i + 1);
+    }
+
+    _supaSettings = prev; // restore
+
+    if (failed === 0) {
+      setStatus("done");
+    } else if (succeeded === 0) {
+      setStatus("error");
+    } else {
+      setStatus("partial");
+    }
+    setTimeout(() => { setStatus("idle"); setProgress(0); }, 4000);
+  }
+
+  const label = () => {
+    if (status === "pushing") return `↻ Uploading… ${progress} / ${validEntries.length}`;
+    if (status === "done")    return `✓ All ${validEntries.length} trades synced to Supabase`;
+    if (status === "error")   return "⚠ Upload failed — check credentials";
+    if (status === "partial") return `⚠ Partial upload — check Errors tab`;
+    return `☁ Push all ${validEntries.length} trades to Supabase`;
+  };
+
+  const bg    = status === "done" || status === "partial" ? C.accentDim : status === "error" ? C.lossDim : C.panel;
+  const color = status === "done" || status === "partial" ? C.accent    : status === "error" ? C.loss    : C.text;
+  const bdr   = status === "done" || status === "partial" ? C.accent+"55" : status === "error" ? C.loss+"55" : C.border;
+
+  return (
+    <button onClick={pushAll} disabled={status === "pushing"} style={{
+      background: bg, color, border: `1px solid ${bdr}`,
+      borderRadius: 8, padding: "9px 18px", cursor: status === "pushing" ? "default" : "pointer",
+      fontSize: 13, fontWeight: 600, fontFamily: "inherit", opacity: status === "pushing" ? 0.7 : 1,
+      width: "100%", transition: "all 0.2s",
+    }}>
+      {label()}
+    </button>
+  );
+}
+
+// ── Collapsible Section ───────────────────────────────────────────────────────
+function CollapsibleSection({ title, children, defaultOpen = true }) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <div style={{ background: C.panel, border: `1px solid ${C.border}`, borderRadius: 10, marginBottom: 14, overflow: "hidden" }}>
+      <button onClick={() => setOpen(o => !o)} style={{
+        width: "100%", display: "flex", justifyContent: "space-between", alignItems: "center",
+        padding: "16px 20px", background: "transparent", border: "none", cursor: "pointer",
+        color: C.text, fontFamily: "inherit",
+      }}>
+        <span style={{ fontWeight: 700, fontSize: 15 }}>{title}</span>
+        <span style={{ color: C.muted, fontSize: 12, transition: "transform 0.2s", display: "inline-block", transform: open ? "rotate(180deg)" : "rotate(0deg)" }}>▼</span>
+      </button>
+      {open && <div style={{ padding: "0 20px 20px" }}>{children}</div>}
+    </div>
+  );
+}
+
+function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
+  const [local, setLocal] = useState(settings);
+  const [backupStatus, setBackupStatus] = useState("");
+  function set(k, v) { setLocal(p => ({ ...p, [k]: v })); }
+  function set2(k1, v1, k2, v2) { setLocal(p => ({ ...p, [k1]: v1, [k2]: v2 })); }
+
+  const isElectron = typeof window !== "undefined" && window.electronAPI?.isElectron;
+
+  function status(msg, isError) {
+    setBackupStatus({ msg, isError });
+    setTimeout(() => setBackupStatus(""), 4000);
+  }
+
+  // Mobile — copies JSON text to clipboard
+  async function handleExportMobile() {
+    const json = JSON.stringify(entries, null, 2);
+    try {
+      await navigator.clipboard.writeText(json);
+      status("✓ Copied to clipboard — paste into Notes or email to yourself");
+    } catch {
+      status("✗ Clipboard not available — try Export Desktop instead", true);
+    }
+  }
+
+  // Desktop — triggers a file download
+  async function handleExportDesktop() {
+    if (isElectron) {
+      const ok = await window.electronAPI.exportBackup();
+      ok ? status("✓ Backup file saved") : status("Cancelled");
+    } else {
+      const blob = new Blob([JSON.stringify(entries, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `trading_journal_backup_${new Date().toISOString().slice(0,10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      status("✓ Backup file downloaded");
+    }
+  }
+
+  // Restore — accepts a backup JSON file
+  async function handleRestore(restoredEntries) {
+    setEntries(restoredEntries);
+    if (IS_ELECTRON) window.electronAPI.storageSet(restoredEntries).catch(()=>{});
+  }
+
+  const btnBase = {
+    borderRadius: 8, padding: "12px 20px", fontWeight: 700, fontSize: 13,
+    cursor: "pointer", fontFamily: "inherit",
+  };
+
+  return (
+    <div style={{ maxWidth: 520 }}>
+
+      {/* Backup & Restore */}
+      <CollapsibleSection title="💾 Backup & Restore" defaultOpen={false}>
+        <div style={{ fontSize: 12, color: C.muted, marginBottom: 18, lineHeight: 1.6 }}>
+          Back up all your trades so you can restore them on a new device or after reinstalling.
+        </div>
+
+        {/* Export row */}
+        <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 8, fontWeight: 600 }}>Export</div>
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 16 }}>
+          <button onClick={handleExportMobile} style={{ ...btnBase, background: C.accentDim, color: C.accent, border: `1px solid ${C.accent}55` }}>
+            📱 Export Mobile
+          </button>
+          <button onClick={handleExportDesktop} style={{ ...btnBase, background: C.panel, color: C.text, border: `1px solid ${C.border}` }}>
+            💻 Export Desktop
+          </button>
+        </div>
+        <div style={{ fontSize: 11, color: C.muted, marginBottom: 18, lineHeight: 1.6 }}>
+          <strong style={{ color: C.text }}>Mobile</strong> — copies backup text to clipboard. Paste into Notes, WhatsApp, or email to yourself.<br/>
+          <strong style={{ color: C.text }}>Desktop</strong> — saves a .json backup file to your computer.
+        </div>
+
+        {/* Restore row */}
+        <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 8, fontWeight: 600 }}>Restore</div>
+        <button onClick={handleRestore} style={{ ...btnBase, background: "transparent", color: C.text, border: `1px solid ${C.border}` }}>
+          ↑ Restore from Backup File
+        </button>
+
+        {backupStatus && (
+          <div style={{
+            marginTop: 14, fontSize: 13, fontWeight: 600, lineHeight: 1.5,
+            color: backupStatus.isError ? C.loss : C.accent,
+            fontFamily: "'DM Mono', monospace",
+          }}>{backupStatus.msg}</div>
+        )}
+
+        <div style={{ marginTop: 16, fontSize: 11, color: C.muted, lineHeight: 1.6, borderTop: `1px solid ${C.border}`, paddingTop: 12 }}>
+          {isElectron
+            ? "Data file location: AppData/Roaming/trading-journal/ (Windows) · ~/Library/Application Support/trading-journal/ (Mac)"
+            : "Your data is saved in this Claude conversation. Use Export Mobile to back it up regularly."
+          }
+        </div>
+      </CollapsibleSection>
+
+      {/* Trading Plan */}
+      <CollapsibleSection title="📄 Trading Plan" defaultOpen={false}>
+        <div style={{ fontSize: 12, color: C.muted, marginBottom: 16, lineHeight: 1.6 }}>
+          The AI uses your trading plan to review each trade and weekly performance against your own rules.
+        </div>
+        {local.tradingPlanName ? (
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", background: C.accentDim, border: `1px solid ${C.accent}44`, borderRadius: 8, padding: "10px 14px", marginBottom: 12 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <span style={{ fontSize: 18 }}>📄</span>
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 600, color: C.accent }}>{local.tradingPlanName}</div>
+                <div style={{ fontSize: 11, color: C.muted }}>Plan loaded — AI suggestions active</div>
+              </div>
+            </div>
+            <button onClick={() => { if(window.confirm("Clear the current plan? You can paste or upload a new one.")) { set2("tradingPlanText", "", "tradingPlanName", ""); } }} style={{
+              background: "transparent", color: C.muted, border: `1px solid ${C.border}`,
+              borderRadius: 6, padding: "4px 10px", cursor: "pointer", fontSize: 11, fontFamily: "inherit",
+            }}>Reset</button>
+          </div>
+        ) : (
+          <div style={{ fontSize: 12, color: C.muted, marginBottom: 12 }}>No plan — AI will give general feedback.</div>
+        )}
+        {/* Upload button */}
+        <div style={{ marginBottom: 10 }}>
+          <label style={{
+            display: "flex", alignItems: "center", gap: 8, padding: "10px 14px",
+            background: C.bg, border: `1px dashed ${C.border}`, borderRadius: 8,
+            cursor: "pointer", fontSize: 12, color: C.muted,
+          }}>
+            <span style={{ fontSize: 16 }}>📎</span>
+            <span>Upload PDF, Word (.docx), or .txt plan — replaces current plan</span>
+            <input type="file" accept=".pdf,.doc,.docx,.txt" style={{ display: "none" }}
+              onChange={async e => {
+                await handlePlanFileUpload(e, set2);
+                // Auto-save after upload so new plan is immediately active
+                setTimeout(() => document.getElementById("settings-save-btn")?.click(), 200);
+              }}
+            />
+          </label>
+        </div>
+
+        {/* Paste fallback */}
+        <details style={{ marginTop: 4 }}>
+          <summary style={{ fontSize: 12, color: C.muted, cursor: "pointer", userSelect: "none" }}>
+            ✏️ Or paste plan text directly
+          </summary>
+          <div style={{ marginTop: 10 }}>
+            <textarea
+              value={local.tradingPlanText || ""}
+              onChange={e => set2("tradingPlanText", e.target.value, "tradingPlanName", local.tradingPlanName || "Custom Plan")}
+              placeholder="Paste your trading plan text here..."
+              style={{ background: C.bg, border: `1px solid ${C.border}`, borderRadius: 8,
+                padding: "10px 12px", color: C.text, resize: "vertical", outline: "none",
+                width: "100%", minHeight: 120, fontSize: 12, fontFamily: "inherit",
+                lineHeight: 1.6, boxSizing: "border-box", marginBottom: 6 }}
+            />
+            <div style={{ fontSize: 11, color: C.muted }}>Changes apply when you click Save Settings.</div>
+          </div>
+        </details>
+      </CollapsibleSection>
+
+      {/* AI Provider Settings */}
+      {IS_ELECTRON && (
+        <CollapsibleSection title="🤖 AI Provider" defaultOpen={false}>
+          <div style={{ fontSize: 12, color: C.muted, marginBottom: 14, lineHeight: 1.6 }}>
+            Used for trade suggestions, weekly reviews, and chart analysis.
+          </div>
+
+          {/* Provider toggle */}
+          <div style={{ display:"flex", gap:8, marginBottom:16 }}>
+            {[["gemini","🟢 Gemini (Free)"],["claude","🟣 Claude"]].map(([v,label]) => (
+              <button key={v} onClick={() => set("aiProvider", v)} style={{
+                flex:1, padding:"10px 0", borderRadius:8, cursor:"pointer",
+                fontWeight:700, fontSize:13, fontFamily:"inherit",
+                background: local.aiProvider===v ? (v==="gemini" ? "#22c55e22" : C.accentDim) : "transparent",
+                color: local.aiProvider===v ? (v==="gemini" ? "#22c55e" : C.accent) : C.muted,
+                border: `1px solid ${local.aiProvider===v ? (v==="gemini" ? "#22c55e" : C.accent) : C.border}`,
+              }}>{label}</button>
+            ))}
+          </div>
+
+          {/* Gemini key */}
+          {(local.aiProvider === "gemini" || !local.aiProvider) && (
+            <div>
+              <div style={{ fontSize:12, color:C.muted, marginBottom:8 }}>
+                Gemini API key — free at <span style={{ color:"#22c55e" }}>aistudio.google.com</span>
+              </div>
+              <input type="password" value={local.geminiApiKey || ""}
+                onChange={e => set("geminiApiKey", e.target.value)}
+                placeholder="AIza..."
+                style={{ ...inputStyle, fontFamily:"'DM Mono',monospace" }}
+              />
+            </div>
+          )}
+
+          {/* Claude key */}
+          {local.aiProvider === "claude" && (
+            <div>
+              <div style={{ fontSize:12, color:C.muted, marginBottom:8 }}>
+                Claude API key — from <span style={{ color:C.accent }}>console.anthropic.com</span>
+              </div>
+              <input type="password" value={local.anthropicApiKey || ""}
+                onChange={e => set("anthropicApiKey", e.target.value)}
+                placeholder="sk-ant-..."
+                style={{ ...inputStyle, fontFamily:"'DM Mono',monospace" }}
+              />
+            </div>
+          )}
+
+          <div style={{ fontSize:11, color:C.muted, marginTop:10 }}>
+            Keys are stored locally on your machine only.
+          </div>
+        </CollapsibleSection>
+      )}
+
+      {/* Default Lot Sizes */}
+      <div style={{ fontSize: 13, color: C.muted, marginBottom: 14, lineHeight: 1.6 }}>
+        Default lot sizes — pre-fill the lot size field when logging a new trade.
+      </div>
+
+      {[
+        { key: "defaultUS30Lots", label: "US30 / Indices", sub: "$1 per point per lot (US30, US500, US100…)", placeholder: "10", instrument: "US30" },
+        { key: "defaultXAULots", label: "Gold / Commodities", sub: "$100 per point per lot (XAUUSD, SILVER, OIL…)", placeholder: "0.20", instrument: "XAUUSD" },
+      ].map(({ key, label, sub, placeholder, instrument }) => {
+        const lots = parseFloat(local[key]) || 0;
+        const perPt = lots * pipValuePerLot(instrument, local);
+        return (
+          <div key={key} style={{ background: C.panel, border: `1px solid ${C.border}`, borderRadius: 10, padding: 20, marginBottom: 14 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+              <div>
+                <div style={{ fontWeight: 700, fontSize: 15 }}>{label}</div>
+                <div style={{ fontSize: 12, color: C.muted, marginTop: 2 }}>{sub}</div>
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <input
+                  type="number" value={local[key]}
+                  onChange={e => set(key, e.target.value)}
+                  placeholder={placeholder}
+                  style={{ ...inputStyle, width: 100, textAlign: "right", fontFamily: "'DM Mono', monospace", fontSize: 16, fontWeight: 700 }}
+                />
+                <span style={{ color: C.muted, fontSize: 12 }}>lots</span>
+              </div>
+            </div>
+            {lots > 0 && (
+              <div style={{ fontSize: 12, color: C.accent, fontFamily: "'DM Mono', monospace" }}>
+                ${perPt.toFixed(2)}/pt &nbsp;·&nbsp;
+                100 pts = ${(perPt * 100).toLocaleString("en-US", { minimumFractionDigits: 2 })} &nbsp;·&nbsp;
+                50 pts = ${(perPt * 50).toLocaleString("en-US", { minimumFractionDigits: 2 })}
+              </div>
+            )}
+          </div>
+        );
+      })}
+
+      {/* Forex / Crypto Custom Pip Values */}
+      <div style={{ background: C.panel, border: `1px solid ${C.border}`, borderRadius: 10, padding: 20, marginBottom: 14 }}>
+        <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>Forex &amp; Crypto — Pip Value</div>
+        <div style={{ fontSize: 12, color: C.muted, marginBottom: 14 }}>
+          Set $ value per 1 pip per 1 lot. Leave blank to use default ($10/pip/lot).
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+          {["EURUSD","GBPUSD","USDJPY","USDCHF","AUDUSD","USDCAD","NZDUSD","BTCUSD","ETHUSD"].map(sym => {
+            const val = (local.customPipValues||{})[sym] || "";
+            return (
+              <div key={sym} style={{ display:"flex", alignItems:"center", gap:8 }}>
+                <span style={{ fontSize:12, color:C.muted, width:70 }}>{sym}</span>
+                <input type="number" value={val} placeholder="10"
+                  onChange={e => set("customPipValues", {...(local.customPipValues||{}), [sym]: e.target.value})}
+                  style={{...inputStyle, width:80, textAlign:"right", fontFamily:"'DM Mono',monospace", fontSize:13}}
+                />
+                <span style={{ fontSize:11, color:C.muted }}>$/pip/lot</span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Custom Confluences — dynamic list */}
+      <CollapsibleSection title="✅ Confluences" defaultOpen={false}>
+        <div style={{ fontSize: 12, color: C.muted, marginBottom: 14, lineHeight: 1.6 }}>
+          Define your confluence criteria. These appear on the trade entry form and in the daily debrief.
+        </div>
+        {(local.confluenceList || []).map((c, i) => (
+          <div key={i} style={{ display: "flex", gap: 8, marginBottom: 8, alignItems: "center" }}>
+            <input
+              type="text" value={c.label}
+              onChange={e => { const l = [...(local.confluenceList||[])]; l[i] = { ...l[i], label: e.target.value }; set("confluenceList", l); }}
+              placeholder={`Confluence ${i+1}`}
+              style={{ ...inputStyle, flex: 1 }}
+            />
+            <button onClick={() => { const l = [...(local.confluenceList||[])]; l.splice(i,1); set("confluenceList", l); }}
+              style={{ background: "transparent", border: `1px solid ${C.loss}44`, color: C.loss, borderRadius: 6, padding: "6px 10px", cursor: "pointer", fontSize: 12, fontFamily: "inherit" }}>✕</button>
+          </div>
+        ))}
+        <button onClick={() => set("confluenceList", [...(local.confluenceList||[]), { id: Date.now().toString(), label: "" }])}
+          style={{ background: C.accentDim, border: `1px solid ${C.accent}44`, color: C.accent, borderRadius: 6, padding: "8px 14px", cursor: "pointer", fontSize: 12, fontFamily: "inherit", fontWeight: 600, marginTop: 4 }}>
+          + Add Confluence
+        </button>
+        <div style={{ marginTop: 10, fontSize: 11, color: C.muted }}>Legacy: confluences 1–3 from old settings still work on existing trades.</div>
+      </CollapsibleSection>
+
+      {/* Discipline Rules — dynamic list */}
+      <CollapsibleSection title="📋 Discipline Rules" defaultOpen={false}>
+        <div style={{ fontSize: 12, color: C.muted, marginBottom: 14, lineHeight: 1.6 }}>
+          Your trading rules. Each trade will have a Yes/No for each rule. The daily debrief shows compliance across all trades.
+        </div>
+        {(local.disciplineRules || []).map((r, i) => (
+          <div key={i} style={{ display: "flex", gap: 8, marginBottom: 8, alignItems: "center" }}>
+            <input
+              type="text" value={r.label}
+              onChange={e => { const l = [...(local.disciplineRules||[])]; l[i] = { ...l[i], label: e.target.value }; set("disciplineRules", l); }}
+              placeholder={`Rule ${i+1}`}
+              style={{ ...inputStyle, flex: 1 }}
+            />
+            <button onClick={() => { const l = [...(local.disciplineRules||[])]; l.splice(i,1); set("disciplineRules", l); }}
+              style={{ background: "transparent", border: `1px solid ${C.loss}44`, color: C.loss, borderRadius: 6, padding: "6px 10px", cursor: "pointer", fontSize: 12, fontFamily: "inherit" }}>✕</button>
+          </div>
+        ))}
+        <button onClick={() => set("disciplineRules", [...(local.disciplineRules||[]), { id: Date.now().toString(), label: "" }])}
+          style={{ background: C.accentDim, border: `1px solid ${C.accent}44`, color: C.accent, borderRadius: 6, padding: "8px 14px", cursor: "pointer", fontSize: 12, fontFamily: "inherit", fontWeight: 600, marginTop: 4 }}>
+          + Add Rule
+        </button>
+      </CollapsibleSection>
+
+      {/* Setup Grade Descriptions */}
+      <CollapsibleSection title="🏆 Setup Grade Descriptions" defaultOpen={false}>
+        <div style={{ fontSize: 12, color: C.muted, marginBottom: 16, lineHeight: 1.6 }}>
+          Describe what each grade means to you. Shown as a tooltip on the grade selector.
+        </div>
+        {[
+          { key: "gradeAPlus", label: "A+ Grade", placeholder: "e.g. 3 confluences, clean entry, HTF aligned" },
+          { key: "gradeBPlus", label: "B+ Grade", placeholder: "e.g. 2 confluences, decent setup" },
+          { key: "gradeCPlus", label: "C+ Grade", placeholder: "e.g. 1 confluence, marginal setup" },
+          { key: "gradeF",    label: "F Grade",  placeholder: "e.g. No confluences, should not have taken" },
+        ].map(({ key, label, placeholder }) => (
+          <div key={key} style={{ marginBottom: 10 }}>
+            <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 5, fontWeight: 600 }}>{label}</div>
+            <input
+              type="text" value={local[key] || ""}
+              onChange={e => set(key, e.target.value)}
+              placeholder={placeholder}
+              style={inputStyle}
+            />
+          </div>
+        ))}
+      </CollapsibleSection>
+
+      {/* Chart URLs for Replay */}
+      <CollapsibleSection title="🔗 Chart URLs for Replay" defaultOpen={false}>
+        <div style={{ fontSize: 12, color: C.muted, marginBottom: 6, lineHeight: 1.6 }}>
+          Paste your saved TradingView chart link for each instrument. The app auto-appends the timeframe and trade date when you hit Replay.
+        </div>
+        <div style={{ fontSize: 11, color: C.accent, marginBottom: 16, lineHeight: 1.6 }}>
+          How to get your URL: Open TradingView → set up your chart → save the layout → copy the URL from your browser address bar.
+        </div>
+        {[
+          { key: "US30",   label: "🇺🇸 US30",   placeholder: "https://www.tradingview.com/chart/xxxxxxxx/" },
+          { key: "XAUUSD", label: "🥇 XAUUSD",  placeholder: "https://www.tradingview.com/chart/xxxxxxxx/" },
+          { key: "EURUSD", label: "EURUSD",     placeholder: "https://www.tradingview.com/chart/xxxxxxxx/" },
+          { key: "GBPUSD", label: "GBPUSD",     placeholder: "https://www.tradingview.com/chart/xxxxxxxx/" },
+          { key: "USDJPY", label: "USDJPY",     placeholder: "https://www.tradingview.com/chart/xxxxxxxx/" },
+          { key: "US500",  label: "US500",      placeholder: "https://www.tradingview.com/chart/xxxxxxxx/" },
+          { key: "US100",  label: "US100",      placeholder: "https://www.tradingview.com/chart/xxxxxxxx/" },
+          { key: "BTCUSD", label: "BTCUSD",     placeholder: "https://www.tradingview.com/chart/xxxxxxxx/" },
+        ].map(({ key, label, placeholder }) => {
+          const val = (local.chartUrls || {})[key] || "";
+          return (
+            <div key={key} style={{ marginBottom: 10, display: "flex", alignItems: "center", gap: 10 }}>
+              <div style={{ fontSize: 12, color: C.muted, width: 70, flexShrink: 0, fontFamily: "'DM Mono', monospace", fontWeight: 600 }}>{label}</div>
+              <div style={{ flex: 1, position: "relative" }}>
+                <input
+                  type="text"
+                  value={val}
+                  onChange={e => set("chartUrls", { ...(local.chartUrls || {}), [key]: e.target.value })}
+                  placeholder={placeholder}
+                  style={{ ...inputStyle, fontSize: 11, paddingRight: val ? 28 : 12 }}
+                />
+                {val && (
+                  <button onClick={() => set("chartUrls", { ...(local.chartUrls || {}), [key]: "" })}
+                    style={{ position: "absolute", right: 8, top: "50%", transform: "translateY(-50%)",
+                      background: "transparent", border: "none", color: C.muted, cursor: "pointer", fontSize: 13, lineHeight: 1 }}>
+                    ✕
+                  </button>
+                )}
+              </div>
+              {val && <span style={{ fontSize: 11, color: C.accent, flexShrink: 0 }}>✓</span>}
+            </div>
+          );
+        })}
+        <div style={{ marginTop: 8, fontSize: 11, color: C.muted, lineHeight: 1.6 }}>
+          Leave blank to use the default TradingView symbol for that instrument.
+        </div>
+      </CollapsibleSection>
+
+      {/* Cloud Sync */}
+      {IS_ELECTRON && (
+        <CollapsibleSection title="☁️ Cloud Sync (Supabase)" defaultOpen={false}>
+          <div style={{ fontSize: 12, color: C.muted, marginBottom: 14, lineHeight: 1.6 }}>
+            Sync your trades to the cloud. Create a free project at <span style={{ color: C.accent }}>supabase.com</span> and paste your credentials below.
+          </div>
+          {(local.supabaseUrl && local.supabaseKey) ? (
+            <div style={{ display:"flex", alignItems:"center", gap:8, marginBottom:12, color:"#22c55e", fontSize:13, fontWeight:600 }}>
+              <span>✓</span> Cloud sync active
+            </div>
+          ) : (
+            <div style={{ display:"flex", alignItems:"center", gap:8, marginBottom:12, color:"#f59e0b", fontSize:13, fontWeight:600 }}>
+              <span>⚠</span> No credentials set — trades saved locally only
+            </div>
+          )}
+          <div style={{ marginBottom:10 }}>
+            <div style={{ fontSize:10, color:C.muted, textTransform:"uppercase", letterSpacing:2, marginBottom:5, fontWeight:600 }}>Project URL</div>
+            <input type="text" value={local.supabaseUrl||""} onChange={e=>set("supabaseUrl",e.target.value)}
+              placeholder="https://xxxx.supabase.co" style={inputStyle} />
+          </div>
+          <div style={{ marginBottom: 14 }}>
+            <div style={{ fontSize:10, color:C.muted, textTransform:"uppercase", letterSpacing:2, marginBottom:5, fontWeight:600 }}>Anon Key</div>
+            <input type="password" value={local.supabaseKey||""} onChange={e=>set("supabaseKey",e.target.value)}
+              placeholder="eyJ..." style={inputStyle} />
+          </div>
+          {(local.supabaseUrl && local.supabaseKey) && (
+            <PushAllButton entries={entries} supabaseUrl={local.supabaseUrl} supabaseKey={local.supabaseKey} />
+          )}
+        </CollapsibleSection>
+      )}
+
+      {/* Trade Replay */}
+      {IS_ELECTRON && (
+        <CollapsibleSection title="📈 Trade Replay (Oanda)" defaultOpen={false}>
+          <div style={{ fontSize: 12, color: C.muted, marginBottom: 14, lineHeight: 1.6 }}>
+            Candle data is powered by Oanda's free practice API — true 24h coverage for US30 and XAUUSD with no gaps.
+            Create a free practice account at <span style={{ color: C.accent }}>oanda.com</span> and paste your API token below.
+          </div>
+          <div style={{ marginBottom: 14 }}>
+            <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 5, fontWeight: 600 }}>Oanda Practice API Token</div>
+            <input
+              type="password"
+              value={local.oandaApiKey || ""}
+              onChange={e => set("oandaApiKey", e.target.value)}
+              placeholder="your-oanda-practice-api-token"
+              style={inputStyle}
+            />
+          </div>
+          <div style={{ fontSize: 12, color: C.muted, marginBottom: 14, lineHeight: 1.6 }}>
+            Candles are automatically cached when you save a trade. Use the button below to cache candles for existing trades.
+          </div>
+          <CacheAllCandlesButton entries={entries} apiKey={local.oandaApiKey} />
+        </CollapsibleSection>
+      )}
+
+      <button id="settings-save-btn" onClick={() => onSave(local)} style={{ ...btnBase, background: C.accent, color: C.bg, marginTop: 8 }}>
+        Save Settings
+      </button>
+    </div>
+  );
+}
+
+// ── CALENDAR VIEW ─────────────────────────────────────────────────────────────
+function CalendarView({ entries, settings, onSelectDay, onSelectWeek }) {
+  const now = new Date();
+  const [year, setYear] = useState(now.getFullYear());
+  const [month, setMonth] = useState(now.getMonth()); // 0-indexed
+
+  // Group entries by date string YYYY-MM-DD
+  const byDay = {};
+  entries.forEach(e => {
+    const day = (e.dateTime || "").slice(0, 10);
+    if (!day) return;
+    if (!byDay[day]) byDay[day] = [];
+    byDay[day].push(e);
+  });
+
+  // Dollar P&L per day
+  function dayPnL(dayEntries) {
+    return dayEntries.reduce((sum, e) => {
+      const pts = parseFloat(e.tradePipCount) || 0;
+      return sum + pointsToDollars(pts, e.instrument, e.lotSize);
+    }, 0);
+  }
+
+  // Calendar grid
+  const firstDay = new Date(year, month, 1).getDay(); // 0=Sun
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const monthName = new Date(year, month).toLocaleString("default", { month: "long" });
+
+  // Weekly totals
+  const weeks = [];
+  let week = new Array(firstDay).fill(null);
+  for (let d = 1; d <= daysInMonth; d++) {
+    week.push(d);
+    if (week.length === 7) { weeks.push(week); week = []; }
+  }
+  if (week.length) { while (week.length < 7) week.push(null); weeks.push(week); }
+
+  // Month summary
+  const monthEntries = entries.filter(e => {
+    const d = e.dateTime || "";
+    return d.startsWith(`${year}-${String(month+1).padStart(2,"0")}`);
+  });
+  const monthPnL = monthEntries.reduce((sum, e) => {
+    const pts = parseFloat(e.tradePipCount) || 0;
+    return sum + pointsToDollars(pts, e.instrument, e.lotSize);
+  }, 0);
+  const monthWins = monthEntries.filter(e => e.result === "WIN").length;
+  const monthLosses = monthEntries.filter(e => e.result === "LOSS").length;
+
+  // Max abs PnL for colour intensity
+  const allPnLs = Object.values(byDay).map(dayPnL);
+  const maxAbs = Math.max(...allPnLs.map(Math.abs), 1);
+
+  function tileColor(pnl) {
+    if (pnl === 0) return "transparent";
+    const intensity = Math.min(Math.abs(pnl) / maxAbs, 1);
+    if (pnl > 0) return `rgba(0,229,160,${0.15 + intensity * 0.55})`;
+    return `rgba(255,77,109,${0.15 + intensity * 0.55})`;
+  }
+
+  const todayStr = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}-${String(now.getDate()).padStart(2,"0")}`;
+
+  return (
+    <div>
+      {/* Month summary bar */}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 12, marginBottom: 24 }}>
+        {[
+          { label: "Month P&L", val: fmtDollar(monthPnL), color: monthPnL >= 0 ? C.accent : C.loss },
+          { label: "Trades", val: monthEntries.length, color: C.text },
+          { label: "Wins", val: monthWins, color: C.accent },
+          { label: "Losses", val: monthLosses, color: C.loss },
+        ].map(({ label, val, color }) => (
+          <div key={label} style={{ background: C.panel, border: `1px solid ${C.border}`, borderRadius: 8, padding: "14px 18px" }}>
+            <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 6 }}>{label}</div>
+            <div style={{ fontSize: 22, fontWeight: 700, color, fontFamily: "'DM Mono', monospace" }}>{val}</div>
+          </div>
+        ))}
+      </div>
+
+      {/* Nav */}
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
+        <button onClick={() => { if (month === 0) { setMonth(11); setYear(y=>y-1); } else setMonth(m=>m-1); }}
+          style={{ background: "transparent", color: C.muted, border: `1px solid ${C.border}`, borderRadius: 6, padding: "6px 16px", cursor: "pointer", fontSize: 16 }}>←</button>
+        <div style={{ fontWeight: 700, fontSize: 18 }}>{monthName} {year}</div>
+        <button onClick={() => { if (month === 11) { setMonth(0); setYear(y=>y+1); } else setMonth(m=>m+1); }}
+          style={{ background: "transparent", color: C.muted, border: `1px solid ${C.border}`, borderRadius: 6, padding: "6px 16px", cursor: "pointer", fontSize: 16 }}>→</button>
+      </div>
+
+      {/* Day headers */}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(7,1fr) 80px", gap: 4, marginBottom: 4 }}>
+        {["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].map(d => (
+          <div key={d} style={{ textAlign: "center", fontSize: 11, color: C.muted, textTransform: "uppercase", letterSpacing: 1, padding: "4px 0" }}>{d}</div>
+        ))}
+        <div style={{ textAlign: "center", fontSize: 11, color: C.muted, textTransform: "uppercase", letterSpacing: 1, padding: "4px 0" }}>Week</div>
+      </div>
+
+      {/* Weeks */}
+      {weeks.map((week, wi) => {
+        const weekPnL = week.reduce((sum, d) => {
+          if (!d) return sum;
+          const key = `${year}-${String(month+1).padStart(2,"0")}-${String(d).padStart(2,"0")}`;
+          return sum + (byDay[key] ? dayPnL(byDay[key]) : 0);
+        }, 0);
+        const hasWeekTrades = week.some(d => {
+          if (!d) return false;
+          const key = `${year}-${String(month+1).padStart(2,"0")}-${String(d).padStart(2,"0")}`;
+          return !!byDay[key];
+        });
+
+        return (
+          <div key={wi} style={{ display: "grid", gridTemplateColumns: "repeat(7,1fr) 80px", gap: 4, marginBottom: 4 }}>
+            {week.map((d, di) => {
+              if (!d) return <div key={di} />;
+              const key = `${year}-${String(month+1).padStart(2,"0")}-${String(d).padStart(2,"0")}`;
+              const dayEntries = byDay[key] || [];
+              const pnl = dayEntries.length ? dayPnL(dayEntries) : 0;
+              const netPts = dayEntries.reduce((sum, e) => {
+                const pts = parseFloat(e.tradePipCount) || 0;
+                return sum + pts;
+              }, 0);
+              const isToday = key === todayStr;
+
+              return (
+                <div key={di}
+                  onClick={() => onSelectDay(key, dayEntries)}
+                  style={{
+                    background: dayEntries.length ? tileColor(pnl) : C.panel,
+                    border: `1px solid ${isToday ? C.accent : C.border}`,
+                    borderRadius: 8, padding: "10px 8px", minHeight: 80,
+                    cursor: "pointer",
+                    display: "flex", flexDirection: "column", justifyContent: "space-between",
+                    transition: "opacity 0.15s",
+                    position: "relative",
+                  }}
+                  onMouseEnter={e => { if (dayEntries.length) e.currentTarget.style.opacity = "0.8"; }}
+                  onMouseLeave={e => { e.currentTarget.style.opacity = "1"; }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+                    <span style={{ fontSize: 13, fontWeight: isToday ? 700 : 400, color: isToday ? C.accent : C.text }}>{d}</span>
+                    {dayEntries.length > 0 && (
+                      <span style={{
+                        background: "rgba(0,0,0,0.3)", borderRadius: 10, padding: "1px 6px",
+                        fontSize: 10, color: "#fff", fontWeight: 700,
+                      }}>{dayEntries.length}</span>
+                    )}
+                  </div>
+                  {dayEntries.length > 0 && (
+                    <div style={{ marginTop: 6 }}>
+                      <div style={{ fontSize: 13, fontWeight: 700, fontFamily: "'DM Mono', monospace", color: "#fff" }}>
+                        {fmtDollar(pnl)}
+                      </div>
+                      <div style={{ fontSize: 10, fontFamily: "'DM Mono', monospace", color: "rgba(255,255,255,0.7)", marginTop: 2 }}>
+                        {netPts >= 0 ? "+" : ""}{round2(netPts)} pts
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+            {/* Weekly total — clickable */}
+            {(() => {
+              const weekDays = week.filter(Boolean);
+              const weekStart = weekDays[0] ? `${year}-${String(month+1).padStart(2,"0")}-${String(weekDays[0]).padStart(2,"0")}` : null;
+              const weekEnd   = weekDays[weekDays.length-1] ? `${year}-${String(month+1).padStart(2,"0")}-${String(weekDays[weekDays.length-1]).padStart(2,"0")}` : null;
+              const wEntries  = Object.entries(byDay).filter(([k]) => k >= weekStart && k <= weekEnd).flatMap(([,v]) => v);
+              return (
+                <div
+                  onClick={() => hasWeekTrades && onSelectWeek && onSelectWeek(weekStart, weekEnd, wEntries)}
+                  style={{
+                    background: C.panel, border: `1px solid ${hasWeekTrades ? C.accent+"33" : C.border}`,
+                    borderRadius: 8, padding: "10px 8px", minHeight: 72,
+                    display: "flex", flexDirection: "column", justifyContent: "center", alignItems: "center",
+                    cursor: hasWeekTrades ? "pointer" : "default",
+                    transition: "opacity 0.15s",
+                  }}
+                  onMouseEnter={e => { if(hasWeekTrades) e.currentTarget.style.opacity="0.75"; }}
+                  onMouseLeave={e => { e.currentTarget.style.opacity="1"; }}
+                >
+                  <div style={{ fontSize: 9, color: C.muted, textTransform: "uppercase", letterSpacing: 1, marginBottom: 4 }}>Week</div>
+                  {hasWeekTrades ? (
+                    <>
+                      <div style={{ fontSize: 12, fontWeight: 700, fontFamily: "'DM Mono', monospace", color: weekPnL >= 0 ? C.accent : C.loss, textAlign: "center" }}>
+                        {fmtDollar(weekPnL)}
+                      </div>
+                      <div style={{ fontSize: 9, color: C.muted, marginTop: 3 }}>tap to review</div>
+                    </>
+                  ) : (
+                    <div style={{ fontSize: 11, color: C.border }}>—</div>
+                  )}
+                </div>
+              );
+            })()}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// ── DAY DETAIL MODAL ──────────────────────────────────────────────────────────
+function DayModal({ dayKey, dayEntries, settings, onClose, onDelete }) {
+  const [dayReplay, setDayReplay] = useState(null);
+  const [lightbox, setLightbox] = useState(null);
+  const date = new Date(dayKey + "T12:00:00").toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+
+  const pnl = dayEntries.reduce((sum, e) => {
+    const pts = parseFloat(e.tradePipCount) || 0;
+    return sum + pointsToDollars(pts, e.instrument, e.lotSize);
+  }, 0);
+  const wins = dayEntries.filter(e => e.result === "WIN").length;
+  const losses = dayEntries.filter(e => e.result === "LOSS").length;
+  const totalPts = dayEntries.reduce((sum, e) => {
+    const pts = parseFloat(e.tradePipCount) || 0;
+    return sum + pts;
+  }, 0);
+
+  return (
+    <div onClick={onClose} style={{
+      position: "fixed", inset: 0, background: "rgba(0,0,0,0.7)", zIndex: 200,
+      display: "flex", alignItems: "center", justifyContent: "center", padding: 24,
+    }}>
+      <div onClick={e => e.stopPropagation()} style={{
+        background: C.panel, border: `1px solid ${C.border}`, borderRadius: 14,
+        width: "100%", maxWidth: 780, maxHeight: "88vh", overflow: "auto",
+        padding: 28,
+      }}>
+        {lightbox && <Lightbox screenshots={lightbox} onClose={() => setLightbox(null)} />}
+
+        {/* Header */}
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 20 }}>
+          <div>
+            <div style={{ fontSize: 20, fontWeight: 700 }}>{date}</div>
+            <div style={{ fontSize: 13, color: C.muted, marginTop: 2 }}>{dayEntries.length} trade{dayEntries.length !== 1 ? "s" : ""}</div>
+          </div>
+          <button onClick={onClose} style={{ background: "transparent", color: C.muted, border: `1px solid ${C.border}`, borderRadius: 6, padding: "6px 14px", cursor: "pointer", fontSize: 14 }}>✕ Close</button>
+        </div>
+
+        {/* Day stats */}
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 10, marginBottom: 24 }}>
+          {[
+            { label: "Day P&L", val: fmtDollar(pnl), color: pnl >= 0 ? C.accent : C.loss },
+            { label: "Net Pts", val: (totalPts >= 0 ? "+" : "") + fmt(totalPts), color: totalPts >= 0 ? C.accent : C.loss },
+            { label: "Wins", val: wins, color: C.accent },
+            { label: "Losses", val: losses, color: C.loss },
+          ].map(({ label, val, color }) => (
+            <div key={label} style={{ background: C.bg, border: `1px solid ${C.border}`, borderRadius: 8, padding: "12px 14px" }}>
+              <div style={{ fontSize: 9, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 4 }}>{label}</div>
+              <div style={{ fontSize: 20, fontWeight: 700, color, fontFamily: "'DM Mono', monospace" }}>{val}</div>
+            </div>
+          ))}
+        </div>
+
+        {/* Trade list */}
+        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          {dayEntries.map(e => {
+            const pts = parseFloat(e.tradePipCount) || 0;
+            const dollar = pointsToDollars(pts, e.instrument, e.lotSize);
+            const chartCount = (e.screenshots || []).filter(s => s.data).length;
+
+            return (
+              <div key={e.id} style={{
+                background: C.bg, border: `1px solid ${e.result === "WIN" ? C.accent + "44" : C.loss + "44"}`,
+                borderRadius: 10, padding: "16px 18px",
+              }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 10 }}>
+                  <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
+                    {/* Result badge */}
+                    <div style={{
+                      background: e.result === "WIN" ? C.accentDim : C.lossDim,
+                      color: e.result === "WIN" ? C.accent : C.loss,
+                      border: `1px solid ${e.result === "WIN" ? C.accent : C.loss}`,
+                      borderRadius: 4, padding: "2px 10px", fontSize: 11, fontWeight: 700,
+                      fontFamily: "'DM Mono', monospace",
+                    }}>{e.result || "—"}</div>
+
+                    <div>
+                      <div style={{ fontWeight: 600, fontSize: 14 }}>{e.instrument} {e.direction && <span style={{ color: e.direction === "BUY" ? C.accent : C.loss, fontSize: 12 }}>{e.direction === "BUY" ? "▲" : "▼"} {e.direction}</span>}</div>
+                      <div style={{ fontSize: 11, color: C.muted, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+              <span>{e.session || "—"}{e.entryType ? " · " + e.entryType : ""} · {e.dateTime?.slice(11, 16) || ""}</span>
+              {(() => {
+                const grade = getEntryGrade(e);
+                if (!grade || grade === "F") return null;
+                const gc = gradeColor(grade);
+                return <span style={{ background: gc+"22", border: `1px solid ${gc}55`, borderRadius: 4, padding: "1px 7px", fontSize: 11, fontWeight: 700, color: gc }}>{grade}</span>;
+              })()}
+            </div>
+                    </div>
+
+                    <div style={{ fontFamily: "'DM Mono', monospace", fontSize: 13 }}>
+                      <span style={{ color: C.muted }}>In </span>{e.entryPrice || "—"}
+                      {e.tpPrice && <><span style={{ color: C.muted }}> TP </span>{e.tpPrice}</>}
+                      {e.slPrice && <><span style={{ color: C.muted }}> SL </span>{e.slPrice}</>}
+                      <span style={{ color: C.muted }}> → </span>{e.exitPrice || "—"}
+                    </div>
+                  </div>
+
+                  <div style={{ textAlign: "right" }}>
+                    <div style={{ fontSize: 20, fontWeight: 700, fontFamily: "'DM Mono', monospace", color: dollar >= 0 ? C.accent : C.loss }}>{fmtDollar(dollar)}</div>
+                    <div style={{ fontSize: 12, color: C.muted, fontFamily: "'DM Mono', monospace" }}>{pts > 0 ? "+" : ""}{pts} pts {e.rrRatio ? `· RR 1:${e.rrRatio}` : ""}</div>
+                  </div>
+                </div>
+
+                {/* Notes */}
+                {(e.whatWentWrong || e.whatWentRight || e.htfNotes || e.ltfNotes) && (
+                  <div style={{ marginTop: 12, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                    {e.whatWentWrong && (
+                      <div style={{ background: C.lossDim, border: `1px solid ${C.loss}22`, borderRadius: 6, padding: "8px 12px" }}>
+                        <div style={{ fontSize: 9, color: C.loss, textTransform: "uppercase", letterSpacing: 1, marginBottom: 4 }}>Went Wrong</div>
+                        <div style={{ fontSize: 12, color: C.text, lineHeight: 1.5 }}>{e.whatWentWrong}</div>
+                      </div>
+                    )}
+                    {e.whatWentRight && (
+                      <div style={{ background: C.accentDim, border: `1px solid ${C.accent}22`, borderRadius: 6, padding: "8px 12px" }}>
+                        <div style={{ fontSize: 9, color: C.accent, textTransform: "uppercase", letterSpacing: 1, marginBottom: 4 }}>Went Right</div>
+                        <div style={{ fontSize: 12, color: C.text, lineHeight: 1.5 }}>{e.whatWentRight}</div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Chart thumbnails */}
+                {chartCount > 0 && (
+                  <div style={{ display: "flex", gap: 6, marginTop: 10, cursor: "pointer" }} onClick={() => setLightbox(e.screenshots)}>
+                    {e.screenshots.filter(s => s.data).map((s, i) => (
+                      <div key={i} style={{ position: "relative" }}>
+                        <img src={s.data} alt={s.label} style={{ width: 60, height: 40, objectFit: "cover", borderRadius: 5, border: `1px solid ${C.border}` }} />
+                        <div style={{ position: "absolute", bottom: 0, left: 0, right: 0, background: "#000000bb", fontSize: 8, color: C.accent, textAlign: "center", borderRadius: "0 0 4px 4px", fontFamily: "'DM Mono', monospace" }}>{s.label.split("—")[0].trim()}</div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* AI analysis */}
+                {e.aiChartAnalysis && (
+                  <div style={{ marginTop: 10, background: C.accentDim, border: `1px solid ${C.accent}22`, borderRadius: 6, padding: "10px 12px", fontSize: 12, color: C.text, lineHeight: 1.6 }}>
+                    <div style={{ fontSize: 9, color: C.accent, textTransform: "uppercase", letterSpacing: 1, marginBottom: 4 }}>AI Analysis</div>
+                    {e.aiChartAnalysis}
+                  </div>
+                )}
+
+                <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+                  <button onClick={() => setDayReplay(e)} style={{ background: "transparent", color: "#3b82f6", border: "1px solid #3b82f644", borderRadius: 6, padding: "5px 12px", cursor: "pointer", fontSize: 11 }}>📈 Replay</button>
+                  <button onClick={() => exportTradePDF(e)} style={{ background: "transparent", color: C.muted, border: `1px solid ${C.border}`, borderRadius: 6, padding: "5px 12px", cursor: "pointer", fontSize: 11 }}>PDF</button>
+                  <button onClick={() => { if (window.confirm("Delete this trade?")) { onDelete(e.id); } }} style={{ background: "transparent", color: C.loss, border: `1px solid ${C.loss}44`, borderRadius: 6, padding: "5px 12px", cursor: "pointer", fontSize: 11 }}>✕ Delete</button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      {dayReplay && <TradeReplayModal entry={dayReplay} onClose={() => setDayReplay(null)} settings={settings} />}
+    </div>
+  );
+}
+
+// ── PASTE IMPORT MODAL ───────────────────────────────────────────────────────
+function PasteImportModal({ onImport, onClose }) {
+  const [text, setText] = useState("");
+  const [error, setError] = useState("");
+
+  async function handleAutoPaste() {
+    try {
+      const t = await navigator.clipboard.readText();
+      setText(t); setError("");
+    } catch { setError("Clipboard permission denied — paste manually below."); }
+  }
+
+  function handleSubmit() {
+    if (!text.trim()) { setError("Paste your JSON text first."); return; }
+    onImport(text);
+  }
+
+  return (
+    <div onClick={onClose} style={{
+      position: "fixed", inset: 0, background: "rgba(0,0,0,0.75)", zIndex: 300,
+      display: "flex", alignItems: "center", justifyContent: "center", padding: 20,
+    }}>
+      <div onClick={e => e.stopPropagation()} style={{
+        background: C.panel, border: `1px solid ${C.border}`, borderRadius: 14,
+        padding: 24, width: "100%", maxWidth: 480,
+      }}>
+        <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 6 }}>📋 Paste JSON Trade</div>
+        <div style={{ fontSize: 12, color: C.muted, marginBottom: 18, lineHeight: 1.6 }}>
+          Copy the JSON from your Notes app then paste it below, or use Auto-Paste.
+        </div>
+        <button onClick={handleAutoPaste} style={{
+          width: "100%", background: C.accentDim, color: C.accent,
+          border: `1px solid ${C.accent}55`, borderRadius: 8, padding: "10px 16px",
+          fontWeight: 700, fontSize: 13, cursor: "pointer", fontFamily: "inherit", marginBottom: 12,
+        }}>⚡ Auto-Paste from Clipboard</button>
+        <textarea value={text} onChange={e => { setText(e.target.value); setError(""); }}
+          placeholder="Paste your JSON here..."
+          style={{ background: C.bg, border: `1px solid ${C.border}`, borderRadius: 8,
+            padding: "10px 12px", color: C.text, resize: "vertical", outline: "none",
+            minHeight: 140, width: "100%", fontSize: 11, fontFamily: "'DM Mono', monospace",
+            marginBottom: 12, boxSizing: "border-box" }} />
+        {error && <div style={{ color: C.loss, fontSize: 12, marginBottom: 10 }}>{error}</div>}
+        <div style={{ display: "flex", gap: 10 }}>
+          <button onClick={handleSubmit} style={{
+            flex: 1, background: C.accent, color: C.bg, border: "none",
+            borderRadius: 8, padding: "12px 0", fontWeight: 700, fontSize: 14,
+            cursor: "pointer", fontFamily: "inherit",
+          }}>Import Trade</button>
+          <button onClick={onClose} style={{
+            background: "transparent", color: C.muted, border: `1px solid ${C.border}`,
+            borderRadius: 8, padding: "12px 20px", cursor: "pointer", fontFamily: "inherit", fontSize: 13,
+          }}>Cancel</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── TRADINGVIEW REPLAY MODAL ─────────────────────────────────────────────────
+// Maps instrument names to TradingView symbols
+function toCapitalEpic(instrument) {
+  const map = {
+    "US30":  "US30",
+    "XAUUSD":"GOLD",
+    "US500": "US500",
+    "US100": "USTECH",
+    "UK100": "UK100",
+    "GER40": "DE30",
+    "JP225": "JP225",
+    "SILVER":"SILVER",
+    "USOIL": "OIL_CRUDE",
+    "UKOIL": "OIL",
+    "EURUSD":"EURUSD",
+    "GBPUSD":"GBPUSD",
+    "USDJPY":"USDJPY",
+    "USDCHF":"USDCHF",
+    "AUDUSD":"AUDUSD",
+    "USDCAD":"USDCAD",
+    "NZDUSD":"NZDUSD",
+    "BTCUSD":"BITCOIN",
+    "ETHUSD":"ETHEREUM",
+  };
+  return map[instrument] || instrument;
+}
+
+// Resolution label → Yahoo Finance interval
+const TF_OPTIONS = [
+  { label: "1m",  cap: "MINUTE",    seconds: 60 },
+  { label: "5m",  cap: "MINUTE_5",  seconds: 300 },
+  { label: "15m", cap: "MINUTE_15", seconds: 900 },
+  { label: "1H",  cap: "HOUR",      seconds: 3600 },
+  { label: "4H",  cap: "HOUR_4",    seconds: 14400 },
+];
+
+function toTVSymbol(instrument) {
+  // Capital.com CFD symbols on TradingView
+  const map = {
+    "US30":  "CAPITALCOM:US30",
+    "XAUUSD":"CAPITALCOM:XAUUSD",
+    "US500": "CAPITALCOM:US500",
+    "US100": "CAPITALCOM:US100",
+    "UK100": "CAPITALCOM:UK100",
+    "GER40": "CAPITALCOM:DE40",
+    "JP225": "CAPITALCOM:JP225",
+    "SILVER":"CAPITALCOM:SILVER",
+    "USOIL": "CAPITALCOM:OIL_CRUDE",
+    "UKOIL": "CAPITALCOM:OIL",
+    "EURUSD":"FX:EURUSD",
+    "GBPUSD":"FX:GBPUSD",
+    "USDJPY":"FX:USDJPY",
+    "USDCHF":"FX:USDCHF",
+    "AUDUSD":"FX:AUDUSD",
+    "USDCAD":"FX:USDCAD",
+    "NZDUSD":"FX:NZDUSD",
+    "BTCUSD":"BINANCE:BTCUSDT",
+    "ETHUSD":"BINANCE:ETHUSDT",
+  };
+  return map[instrument] || instrument;
+}
+
+// ── V2 TRADE REPLAY PANEL ─────────────────────────────────────────────────────
+function TradeReplayModal({ entry: initialEntry, onClose, settings }) {
+  if (!initialEntry) return null;
+
+  const [prices, setPrices] = useState({
+    entryPrice: initialEntry.entryPrice || "",
+    tpPrice:    initialEntry.tpPrice    || "",
+    slPrice:    initialEntry.slPrice    || "",
+    exitPrice:  initialEntry.exitPrice  || "",
+  });
+  const e = { ...initialEntry, ...prices };
+
+  const [tf, setTf] = useState("5m");
+  const tfRef = useRef("5m"); // always up to date, avoids stale closure in fetchCandles
+  const [status, setStatus] = useState("idle");
+  const [errMsg, setErrMsg] = useState("");
+  const [allCandles, setAllCandles] = useState([]);
+  const [visibleCount, setVisibleCount] = useState(0);
+  const [exitIdx, setExitIdx] = useState(0); // index of candle that hits TP or SL — replay natural end
+  const entryIdxRef = useRef(0); // store entry candle index for progress display
+  const entryTsRef = useRef(0);  // store entry unix timestamp for time-based comparison
+  const [playing, setPlaying] = useState(false);
+  const [speed, setSpeed] = useState(1);
+  const chartRef = useRef(null);
+  const chartInstanceRef = useRef(null);
+  const seriesRef = useRef(null);
+  const playIntervalRef = useRef(null);
+  const sessionRef = useRef(null);
+  const drawPriceLinesRef = useRef(null);
+  const allCandlesRef = useRef([]);
+  const visibleCountRef = useRef(0);
+  const pricesRef = useRef(prices);
+  const chartReadyRef = useRef(false); // true once LWC chart + series are initialized
+  pricesRef.current = prices;
+
+  const hasCapitalCreds = !!(settings?.oandaApiKey);
+  const tfConfig = TF_OPTIONS.find(t => t.label === tf) || TF_OPTIONS[1];
+  tfRef.current = tf; // keep ref in sync every render
+
+  useEffect(() => {
+    if (!chartRef.current) return;
+    let cleanupFn = null;
+
+    function initChart() {
+      if (!chartRef.current) return;
+      try {
+        const LWC = window.LightweightCharts;
+        if (!LWC || typeof LWC.createChart !== 'function') {
+          setErrMsg("Chart library failed to load.");
+          setStatus("error");
+          return;
+        }
+        const w = chartRef.current.clientWidth  || window.innerWidth;
+        const h = chartRef.current.clientHeight || (window.innerHeight - 130);
+        const chart = LWC.createChart(chartRef.current, {
+          width: w > 0 ? w : window.innerWidth,
+          height: h > 0 ? h : (window.innerHeight - 130),
+          layout: { background: { color: C.bg }, textColor: C.text },
+          grid: { vertLines: { color: C.border }, horzLines: { color: C.border } },
+          crosshair: { mode: 1 },
+          rightPriceScale: { borderColor: C.border },
+          timeScale: { borderColor: C.border, timeVisible: true, secondsVisible: false },
+          localization: {
+            timeFormatter: (ts) => {
+              // Auto-detect EST (UTC-5) vs EDT (UTC-4) based on US DST rules
+              // DST starts: 2nd Sunday of March at 2am
+              // DST ends:   1st Sunday of November at 2am
+              function isEDT(utcMs) {
+                const d = new Date(utcMs);
+                const year = d.getUTCFullYear();
+                // 2nd Sunday of March
+                const mar = new Date(Date.UTC(year, 2, 1));
+                const dstStart = new Date(Date.UTC(year, 2, 1 + (7 - mar.getUTCDay()) % 7 + 7, 7)); // 2am UTC = 7am UTC-5
+                // 1st Sunday of November
+                const nov = new Date(Date.UTC(year, 10, 1));
+                const dstEnd = new Date(Date.UTC(year, 10, 1 + (7 - nov.getUTCDay()) % 7, 6)); // 2am UTC-4 = 6am UTC
+                return utcMs >= dstStart.getTime() && utcMs < dstEnd.getTime();
+              }
+              const utcMs = ts * 1000;
+              const offsetHrs = isEDT(utcMs) ? -4 : -5;
+              const d = new Date(utcMs + offsetHrs * 3600 * 1000);
+              const hh = String(d.getUTCHours()).padStart(2, "0");
+              const mm = String(d.getUTCMinutes()).padStart(2, "0");
+              const label = offsetHrs === -4 ? "EDT" : "EST";
+              return `${hh}:${mm} ${label}`;
+            },
+          },
+        });
+        const series = chart.addCandlestickSeries({
+          upColor: C.accent, downColor: C.loss,
+          borderUpColor: C.accent, borderDownColor: C.loss,
+          wickUpColor: C.accent, wickDownColor: C.loss,
+        });
+        chartInstanceRef.current = chart;
+        seriesRef.current = series;
+        chartReadyRef.current = true; // signal that chart is ready for data
+        const ro = new ResizeObserver(entries => {
+          const cr = entries[0]?.contentRect;
+          if (cr && cr.width > 0 && cr.height > 0) chart.resize(cr.width, cr.height);
+        });
+        ro.observe(chartRef.current);
+        cleanupFn = () => { ro.disconnect(); chart.remove(); chartReadyRef.current = false; };
+      } catch (err) {
+        setErrMsg("Chart init error: " + (err.message || String(err)));
+        setStatus("error");
+      }
+    }
+
+    // Load LightweightCharts via CDN
+    if (window.LightweightCharts) {
+      initChart();
+    } else {
+      const existing = document.getElementById('lwc-script');
+      if (existing) {
+        // Script already loading — poll until ready
+        const poll = setInterval(() => {
+          if (window.LightweightCharts) { clearInterval(poll); initChart(); }
+        }, 50);
+        cleanupFn = () => clearInterval(poll);
+      } else {
+        const script = document.createElement('script');
+        script.id = 'lwc-script';
+        script.src = 'https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js';
+        script.onload = initChart;
+        script.onerror = () => {
+          setErrMsg("Failed to load chart library. Check internet connection.");
+          setStatus("error");
+        };
+        document.head.appendChild(script);
+      }
+    }
+
+    return () => { if (cleanupFn) cleanupFn(); };
+  }, []);
+
+  const priceLineHandles = useRef([]);
+
+  // Show a fixed window of candles — less zoomed in than fitContent()
+  // visibleCandles controls how many candles wide the view is
+  function fitView(centerIdx, visibleCandles = 150) {
+    const chart = chartInstanceRef.current;
+    if (!chart) return;
+    const from = Math.max(0, centerIdx - Math.floor(visibleCandles * 0.7));
+    const to   = centerIdx + Math.floor(visibleCandles * 0.3);
+    try {
+      chart.timeScale().setVisibleLogicalRange({ from, to });
+    } catch { chart.timeScale().fitContent(); }
+  }
+
+  function drawPriceLines() {
+    const series = seriesRef.current;
+    if (!series) return;
+    priceLineHandles.current.forEach(h => { try { series.removePriceLine(h); } catch {} });
+    priceLineHandles.current = [];
+    const p = pricesRef.current;
+    const lines = [
+      { price: parseFloat(p.entryPrice), color: "#ffffff", title: "Entry", style: 2 },
+      { price: parseFloat(p.tpPrice),    color: C.accent,  title: "TP",    style: 1 },
+      { price: parseFloat(p.slPrice),    color: C.loss,    title: "SL",    style: 1 },
+      { price: parseFloat(p.exitPrice),  color: e.result === "WIN" ? C.accent : C.loss, title: "Exit", style: 0 },
+    ];
+    lines.forEach(({ price, color, title, style }) => {
+      if (!isNaN(price) && price > 0) {
+        const handle = series.createPriceLine({ price, color, lineWidth: 1, lineStyle: style, axisLabelVisible: true, title });
+        priceLineHandles.current.push(handle);
+      }
+    });
+  }
+  drawPriceLinesRef.current = drawPriceLines;
+
+  async function fetchCandles(tfOverride) {
+    const activeTf = tfOverride || tfRef.current;
+    setStatus("loading");
+    setErrMsg("");
+    setPlaying(false);
+    clearInterval(playIntervalRef.current);
+
+    try {
+      const date = (e.dateTime || "").slice(0, 10);
+      const cacheKey = `${e.instrument}_${date}`;
+
+      // Map TF label to cache key
+      const tfCacheKey = { "1m": "m1", "5m": "m5", "15m": "m15", "1H": "h1", "4H": "h4" }[activeTf] || "m5";
+      const activeTfConfig = TF_OPTIONS.find(t => t.label === activeTf) || TF_OPTIONS[1];
+
+      // Check cache first
+      const cached = _candleCache[cacheKey];
+      const cachedTF = cached?.[tfCacheKey];
+
+      let rawCandles = null;
+
+      if (cachedTF?.length) {
+        // Use cached candles — convert compact format { t, o, h, l, c } to LWC format
+        rawCandles = cachedTF.map(c => ({
+          time: c.t,
+          open: c.o, high: c.h, low: c.l, close: c.c,
+        }));
+      } else {
+        // Live fetch from Oanda
+        const apiKey = settings?.oandaApiKey;
+        if (!apiKey) {
+          setStatus("idle"); // go back to idle to show the "key needed" message
+          return;
+        }
+
+        await window.electronAPI.capitalSession({});
+
+        const tradeTime = e.dateTime ? new Date(e.dateTime) : new Date();
+        const fromDate = new Date(tradeTime.getTime() - 5 * 24 * 3600 * 1000);
+        const toDate   = new Date(Math.min(tradeTime.getTime() + 2 * 24 * 3600 * 1000, Date.now() - 60000)); // cap at now-1min
+        const fmt = d => d.toISOString().replace(/\.\d{3}Z$/, "");
+
+        const data = await window.electronAPI.capitalCandles({
+          epic:       e.instrument,
+          resolution: activeTfConfig.cap,
+          from:       fmt(fromDate),
+          to:         fmt(toDate),
+          apiKey,
+        });
+
+        const candleData = data?.prices || [];
+        if (!candleData.length) throw new Error("No candle data returned. Check instrument or date range.");
+
+        rawCandles = candleData.map(cd => ({
+          time: typeof cd.snapshotTimeUTC === "number" ? cd.snapshotTimeUTC : Math.floor(new Date(cd.snapshotTimeUTC).getTime() / 1000),
+          open:  cd.openPrice?.bid  ?? cd.openPrice?.ask,
+          high:  cd.highPrice?.bid  ?? cd.highPrice?.ask,
+          low:   cd.lowPrice?.bid   ?? cd.lowPrice?.ask,
+          close: cd.closePrice?.bid ?? cd.closePrice?.ask,
+        }));
+      }
+
+      const candles = rawCandles
+        .filter(c => c.open != null)
+        .sort((a, b) => a.time - b.time);
+
+      if (!candles.length) throw new Error("No candle data available for this trade.");
+
+      setAllCandles(candles);
+      allCandlesRef.current = candles;
+
+      // e.dateTime is stored as local time (datetime-local input, no TZ suffix)
+      // e.tzOffset = UTC offset in minutes when trade was logged (EST=-300, EDT=-240, MT=-360, MTD=-300)
+      // Formula: UTC = midnight_UTC_of_date + local_time_ms - tzOffset_ms
+      // This works correctly regardless of what timezone the replay is opened on
+      let entryTs;
+      const dtStr = e.dateTime || "";
+      if (e.tzOffset !== undefined && e.tzOffset !== null && dtStr.length >= 16) {
+        const dateOnly = new Date(dtStr.slice(0, 10) + "T00:00:00Z").getTime();
+        const [h, m] = dtStr.slice(11, 16).split(":").map(Number);
+        const localTimeMs = (h * 60 + m) * 60000;
+        entryTs = Math.floor((dateOnly + localTimeMs - e.tzOffset * 60000) / 1000);
+      } else {
+        // Legacy entries — parse as local time on current machine
+        entryTs = Math.floor(new Date(dtStr).getTime() / 1000);
+      }
+      // console.log('[Replay] entryTs:', entryTs, new Date(entryTs*1000).toISOString(), 'dateTime:', e.dateTime, 'tzOffset:', e.tzOffset);
+      // console.log('[Replay] first candle:', candles[0]?.time, new Date((candles[0]?.time||0)*1000).toISOString());
+      // console.log('[Replay] last candle:', candles[candles.length-1]?.time, new Date((candles[candles.length-1]?.time||0)*1000).toISOString());
+
+      // Find closest candle to entry time within a 2-hour window (handles TZ offsets)
+      let entryIdx = -1;
+      let minDiff = Infinity;
+      const twoHours = 2 * 3600;
+      candles.forEach((c, i) => {
+        const diff = Math.abs(c.time - entryTs);
+        if (diff < minDiff && diff < twoHours) { minDiff = diff; entryIdx = i; }
+      });
+      // If still not found, try 6-hour window (for large TZ offsets)
+      if (entryIdx === -1) {
+        const sixHours = 6 * 3600;
+        candles.forEach((c, i) => {
+          const diff = Math.abs(c.time - entryTs);
+          if (diff < minDiff && diff < sixHours) { minDiff = diff; entryIdx = i; }
+        });
+      }
+      const safeEntryIdx = entryIdx >= 0 ? entryIdx : Math.floor(candles.length * 0.3);
+      // console.log('[Replay] entryIdx:', safeEntryIdx, 'candle time:', new Date((candles[safeEntryIdx]?.time||0)*1000).toISOString());
+
+      // Show pre-entry context — start from beginning of cache if less than contextCandles available
+      const contextCandles = 20;
+
+      // Find first candle AFTER entry that hits TP, SL, or Exit
+      const tp   = parseFloat(pricesRef.current.tpPrice);
+      const sl   = parseFloat(pricesRef.current.slPrice);
+      const exit = parseFloat(pricesRef.current.exitPrice);
+      const isBuy = e.direction === "BUY";
+      let naturalEnd = candles.length;
+
+      for (let i = safeEntryIdx + 1; i < candles.length; i++) {
+        const c = candles[i];
+        const tpHit   = !isNaN(tp)   && tp > 0   && (isBuy ? c.high >= tp  : c.low  <= tp);
+        const slHit   = !isNaN(sl)   && sl > 0   && (isBuy ? c.low  <= sl  : c.high >= sl);
+        const exitHit = !isNaN(exit) && exit > 0 && c.low <= exit && c.high >= exit;
+        if (tpHit || slHit || exitHit) { naturalEnd = i + 1; break; }
+      }
+
+      setExitIdx(naturalEnd);
+      entryIdxRef.current = safeEntryIdx;
+      entryTsRef.current = entryTs;
+
+      // Always start 20 candles before entry so user plays forward to reach it
+      // Never skip ahead even if trade exits on first candle after entry
+      const startCount = safeEntryIdx > contextCandles ? safeEntryIdx - contextCandles : 0;
+      setVisibleCount(startCount);
+      visibleCountRef.current = startCount;
+
+      // Wait for chart to be ready (CDN script may still be loading)
+      let waited = 0;
+      while (!chartReadyRef.current && waited < 5000) {
+        await new Promise(r => setTimeout(r, 100));
+        waited += 100;
+      }
+      if (!chartReadyRef.current || !seriesRef.current) {
+        throw new Error("Chart failed to initialise. Check your internet connection and try again.");
+      }
+
+      seriesRef.current?.setData(candles.slice(0, startCount));
+      // Don't draw price lines yet — they appear when playback reaches the entry candle
+
+      // Resize chart in case container was 0x0 at init time
+      if (chartInstanceRef.current && chartRef.current) {
+        const w = chartRef.current.clientWidth;
+        const h = chartRef.current.clientHeight;
+        if (w > 0 && h > 0) chartInstanceRef.current.resize(w, h);
+      }
+      chartInstanceRef.current?.timeScale().fitContent();
+      // Zoom to show ~80 candles centered on entry for a better overview
+      fitView(safeEntryIdx);
+      setStatus("ready");
+    } catch (err) {
+      const msg = err?.message || String(err) || "Unknown error";
+      console.error("TradeReplay fetchCandles error:", err);
+      setErrMsg(msg || "Failed to load — check your Oanda API key in Settings");
+      setStatus("error");
+    }
+  }
+
+  useEffect(() => {
+    if (status !== "ready" || !allCandles.length) return;
+    seriesRef.current?.setData(allCandles.slice(0, visibleCount));
+    // Draw price lines only when the latest visible candle is at or after entry time
+    const latestCandleTime = allCandles[visibleCount - 1]?.time || 0;
+    if (latestCandleTime >= entryTsRef.current && entryTsRef.current > 0) {
+      drawPriceLinesRef.current?.();
+    } else {
+      // Before entry — clear all price lines
+      const series = seriesRef.current;
+      if (series) {
+        priceLineHandles.current.forEach(h => { try { series.removePriceLine(h); } catch {} });
+        priceLineHandles.current = [];
+      }
+    }
+  }, [visibleCount, status]);
+
+  useEffect(() => {
+    clearInterval(playIntervalRef.current);
+    if (!playing) return;
+    playIntervalRef.current = setInterval(() => {
+      setVisibleCount(prev => {
+        const end = exitIdx || allCandles.length;
+        const next = prev + speed;
+        if (next >= end) {
+          setPlaying(false);
+          visibleCountRef.current = end;
+          return end;
+        }
+        visibleCountRef.current = next;
+        return next;
+      });
+    }, 400);
+    return () => clearInterval(playIntervalRef.current);
+  }, [playing, speed, allCandles.length]);
+
+  useEffect(() => {
+    // Only auto-fetch if we have cached data for this trade OR an API key
+    const cacheKey = `${e.instrument}_${(e.dateTime || "").slice(0, 10)}`;
+    const hasCached = !!(_candleCache[cacheKey]);
+    const hasKey = !!(settings?.oandaApiKey);
+    if (!hasCached && !hasKey) return; // stay on idle — show Load button
+    // Delay to allow CDN script to load and chart to init before fetching
+    const t = setTimeout(() => fetchCandles(), 1500);
+    return () => clearTimeout(t);
+  }, []);
+
+  // TF changes are handled directly in the TF button onClick above
+
+  const postEntryCount = Math.max(0, visibleCount - entryIdxRef.current);
+  const postEntryTotal = Math.max(1, (exitIdx || allCandles.length) - entryIdxRef.current);
+  const progress = Math.round((postEntryCount / postEntryTotal) * 100);
+  const canStep = visibleCount < (exitIdx || allCandles.length);
+
+  function openInBrowser() {
+    const symbol = toTVSymbol(e.instrument);
+    const url = `https://www.tradingview.com/chart/?symbol=${encodeURIComponent(symbol)}&interval=15`;
+    if (IS_ELECTRON && window.electronAPI?.openExternal) window.electronAPI.openExternal(url);
+    else window.open(url, "_blank");
+  }
+
+  return (
+    <div style={{
+      position: "fixed", inset: 0, zIndex: 600,
+      background: C.bg, display: "flex", flexDirection: "column",
+      fontFamily: "'DM Sans', sans-serif",
+    }}>
+      {/* Top bar */}
+      <div style={{
+        height: 52, flexShrink: 0,
+        background: C.panel, borderBottom: `1px solid ${C.border}`,
+        display: "flex", alignItems: "center", gap: 12, padding: "0 16px",
+      }}>
+        <button onClick={onClose} style={{
+          background: "transparent", border: `1px solid ${C.border}`,
+          color: C.muted, borderRadius: 8, padding: "5px 12px",
+          cursor: "pointer", fontSize: 13, fontFamily: "inherit", fontWeight: 600,
+        }}>← Back</button>
+
+        <div style={{ flex: 1 }}>
+          <span style={{ fontWeight: 700, fontSize: 15 }}>📈 {e.instrument}</span>
+          <span style={{ color: e.direction === "BUY" ? C.accent : C.loss, fontWeight: 700, marginLeft: 8 }}>
+            {e.direction === "BUY" ? "▲" : "▼"} {e.direction}
+          </span>
+          <span style={{ color: C.muted, fontSize: 12, marginLeft: 10 }}>
+            {e.dateTime?.replace("T", " ")?.slice(0, 16)} · {e.session}
+          </span>
+        </div>
+
+        {[
+          { label: "ENTRY", key: "entryPrice", color: C.text },
+          { label: "TP",    key: "tpPrice",    color: C.accent },
+          { label: "SL",    key: "slPrice",    color: C.loss },
+          { label: "EXIT",  key: "exitPrice",  color: e.result === "WIN" ? C.accent : C.loss },
+        ].map(({ label, key, color }) => (
+          <div key={key} style={{
+            background: C.bg, border: `1px solid ${C.border}`, borderRadius: 6,
+            padding: "3px 8px", textAlign: "center", flexShrink: 0,
+          }}>
+            <div style={{ fontSize: 9, color: C.muted, textTransform: "uppercase", letterSpacing: 1, marginBottom: 1 }}>{label}</div>
+            <input
+              value={prices[key]}
+              onChange={ev => {
+                const val = ev.target.value;
+                setPrices(p => ({ ...p, [key]: val }));
+                // Only redraw if we've reached entry candle
+                const latestTime = allCandlesRef.current[visibleCountRef.current - 1]?.time || 0;
+                if (latestTime >= entryTsRef.current && entryTsRef.current > 0) {
+                  setTimeout(() => { drawPriceLinesRef.current?.(); }, 0);
+                }
+              }}
+              style={{
+                background: "transparent", border: "none", outline: "none",
+                color, fontFamily: "'DM Mono', monospace", fontSize: 13, fontWeight: 700,
+                width: 80, textAlign: "center", cursor: "text",
+              }}
+            />
+          </div>
+        ))}
+
+        <div style={{
+          background: e.result === "WIN" ? C.accentDim : C.lossDim,
+          border: `1px solid ${e.result === "WIN" ? C.accent : C.loss}44`,
+          borderRadius: 6, padding: "3px 12px", flexShrink: 0,
+        }}>
+          <span style={{ fontWeight: 700, fontSize: 13, color: e.result === "WIN" ? C.accent : C.loss }}>
+            {e.result} {e.tradePipCount ? `· ${parseFloat(e.tradePipCount) > 0 ? "+" : ""}${e.tradePipCount}pts` : ""}
+          </span>
+        </div>
+      </div>
+
+      {/* Chart area */}
+      <div style={{ flex: 1, position: "relative", overflow: "hidden" }}>
+        <div ref={chartRef} style={{ width: "100%", height: "100%" }} />
+
+        {status === "loading" && (
+          <div style={{
+            position: "absolute", inset: 0, display: "flex", flexDirection: "column",
+            alignItems: "center", justifyContent: "center", background: C.bg + "cc",
+          }}>
+            <div style={{ fontSize: 32, marginBottom: 12 }}>↻</div>
+            <div style={{ color: C.muted, fontSize: 14 }}>
+              {_candleCache[`${e.instrument}_${(e.dateTime||"").slice(0,10)}`] ? "Loading from cache…" : "Fetching candles from Oanda…"}
+            </div>
+          </div>
+        )}
+
+        {status === "idle" && (
+          <div style={{
+            position: "absolute", inset: 0, display: "flex", flexDirection: "column",
+            alignItems: "center", justifyContent: "center", gap: 16,
+          }}>
+            {hasCapitalCreds ? (
+              <>
+                <div style={{ fontSize: 48 }}>📈</div>
+                <div style={{ color: C.text, fontSize: 16, fontWeight: 700 }}>Ready to replay</div>
+                <div style={{ color: C.muted, fontSize: 13 }}>{e.instrument} · {tfConfig.label} candles</div>
+                {["US30","US500","US100","UK100","GER40","JP225"].includes(e.instrument) && (
+                  <div style={{ fontSize: 11, color: C.muted, textAlign: "center", maxWidth: 360, lineHeight: 1.5 }}>
+                    ℹ Data via Oanda practice API — real 24h CFD prices, no gaps.
+                  </div>
+                )}
+                <button onClick={fetchCandles} style={{
+                  background: C.accent, color: C.bg, border: "none", borderRadius: 10,
+                  padding: "12px 32px", fontWeight: 700, fontSize: 15, cursor: "pointer", fontFamily: "inherit",
+                }}>▶ Load Candles</button>
+              </>
+            ) : (
+              <>
+                <div style={{ fontSize: 40 }}>⚙️</div>
+                <div style={{ color: C.text, fontSize: 15, fontWeight: 700 }}>Oanda API token needed</div>
+                <div style={{ color: C.muted, fontSize: 13, textAlign: "center", maxWidth: 340, lineHeight: 1.6 }}>
+                  Add your free Oanda practice API token in Settings → Trade Replay to enable candle replay.
+                </div>
+                <button onClick={openInBrowser} style={{
+                  background: "transparent", color: "#3b82f6", border: "1px solid #3b82f644",
+                  borderRadius: 8, padding: "10px 24px", fontWeight: 700, fontSize: 13,
+                  cursor: "pointer", fontFamily: "inherit",
+                }}>↗ Open in TradingView (browser)</button>
+              </>
+            )}
+          </div>
+        )}
+
+        {status === "error" && (
+          <div style={{
+            position: "absolute", inset: 0, display: "flex", flexDirection: "column",
+            alignItems: "center", justifyContent: "center", gap: 12, padding: 32,
+          }}>
+            <div style={{ fontSize: 36 }}>⚠️</div>
+            <div style={{ color: C.loss, fontSize: 15, fontWeight: 700 }}>Failed to load candles</div>
+            <div style={{ color: C.muted, fontSize: 12, textAlign: "center", maxWidth: 440, lineHeight: 1.7, background: C.panel, borderRadius: 8, padding: 14 }}>
+              {errMsg || "An unknown error occurred. Check your Oanda API key in Settings → Trade Replay."}
+            </div>
+            <div style={{ display: "flex", gap: 10 }}>
+              <button onClick={fetchCandles} style={{
+                background: C.accent, color: C.bg, border: "none", borderRadius: 8,
+                padding: "10px 20px", fontWeight: 700, fontSize: 13, cursor: "pointer", fontFamily: "inherit",
+              }}>↺ Retry</button>
+              <button onClick={openInBrowser} style={{
+                background: "transparent", color: "#3b82f6", border: "1px solid #3b82f644",
+                borderRadius: 8, padding: "10px 20px", fontWeight: 700, fontSize: 13,
+                cursor: "pointer", fontFamily: "inherit",
+              }}>↗ TradingView (browser)</button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Bottom controls */}
+      <div style={{
+        height: 64, flexShrink: 0, background: C.panel,
+        borderTop: `1px solid ${C.border}`,
+        display: "flex", alignItems: "center", gap: 10, padding: "0 16px",
+      }}>
+        <div style={{ display: "flex", gap: 4 }}>
+          {TF_OPTIONS.map(t => (
+            <button key={t.label} onClick={() => { setTf(t.label); tfRef.current = t.label; fetchCandles(t.label).then(() => { setTimeout(() => fitView(entryIdxRef.current), 100); }); }} style={{
+              padding: "5px 10px", borderRadius: 6, fontWeight: 700, fontSize: 12,
+              cursor: "pointer", fontFamily: "inherit",
+              background: tf === t.label ? C.accent : "transparent",
+              color: tf === t.label ? C.bg : C.muted,
+              border: `1px solid ${tf === t.label ? C.accent : C.border}`,
+            }}>{t.label}</button>
+          ))}
+        </div>
+
+        <div style={{ width: 1, height: 28, background: C.border, margin: "0 4px" }} />
+
+        <button
+          onClick={() => setVisibleCount(v => Math.max(entryIdxRef.current + 1, v - 1))}
+          disabled={status !== "ready" || visibleCount <= entryIdxRef.current + 1}
+          style={{ background: "transparent", border: `1px solid ${C.border}`, color: C.muted,
+            borderRadius: 6, padding: "5px 10px", cursor: "pointer", fontSize: 14,
+            opacity: status !== "ready" ? 0.4 : 1 }}>⏮</button>
+
+        <button
+          onClick={() => setPlaying(p => !p)}
+          disabled={status !== "ready"}
+          style={{
+            background: playing ? C.loss : C.accent,
+            color: playing ? "#fff" : C.bg,
+            border: "none", borderRadius: 8, padding: "7px 20px",
+            fontWeight: 700, fontSize: 14, cursor: "pointer", fontFamily: "inherit",
+            opacity: status !== "ready" ? 0.4 : 1,
+          }}>
+          {playing ? "⏸ Pause" : "▶ Play"}
+        </button>
+
+        <button
+          onClick={() => setVisibleCount(v => Math.min(exitIdx || allCandles.length, v + 1))}
+          disabled={status !== "ready" || !canStep}
+          style={{ background: "transparent", border: `1px solid ${C.border}`, color: C.muted,
+            borderRadius: 6, padding: "5px 10px", cursor: "pointer", fontSize: 14,
+            opacity: (status !== "ready" || !canStep) ? 0.4 : 1 }}>⏭</button>
+
+        <div style={{ display: "flex", alignItems: "center", gap: 6, marginLeft: 4 }}>
+          <span style={{ fontSize: 11, color: C.muted, fontWeight: 600 }}>Speed</span>
+          {[1, 2, 5].map(s => (
+            <button key={s} onClick={() => setSpeed(s)} style={{
+              padding: "4px 8px", borderRadius: 5, fontWeight: 700, fontSize: 11,
+              cursor: "pointer", fontFamily: "inherit",
+              background: speed === s ? C.blue : "transparent",
+              color: speed === s ? "#fff" : C.muted,
+              border: `1px solid ${speed === s ? C.blue : C.border}`,
+            }}>{s}×</button>
+          ))}
+        </div>
+
+        <div style={{ flex: 1 }} />
+
+        {status === "ready" && allCandles.length > 0 && (
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <div style={{ width: 120, height: 4, background: C.border, borderRadius: 2, overflow: "hidden" }}>
+              <div style={{ width: `${progress}%`, height: "100%", background: C.accent, borderRadius: 2, transition: "width 0.3s" }} />
+            </div>
+            <span style={{ fontSize: 11, color: C.muted, fontFamily: "'DM Mono', monospace", whiteSpace: "nowrap" }}>
+              {Math.max(0, visibleCount - entryIdxRef.current)} / {Math.max(0, (exitIdx || allCandles.length) - entryIdxRef.current)} candles after entry
+              {exitIdx < allCandles.length && visibleCount >= exitIdx && (
+                <span style={{ color: C.accent, marginLeft: 6 }}>✓ exit</span>
+              )}
+            </span>
+          </div>
+        )}
+
+        {(status === "ready" || status === "error" || status === "idle") && (
+          <button onClick={fetchCandles} disabled={status === "loading"} style={{
+            background: "transparent", border: `1px solid ${C.border}`, color: C.muted,
+            borderRadius: 6, padding: "5px 10px", cursor: status === "loading" ? "default" : "pointer", fontSize: 12,
+            fontFamily: "inherit", opacity: status === "loading" ? 0.4 : 1,
+          }}>↺ {status === "idle" ? "Load" : "Reload"}</button>
+        )}
+        {status === "ready" && (
+          <button onClick={() => fitView(entryIdxRef.current)} style={{
+            background: "transparent", border: `1px solid ${C.border}`, color: C.muted,
+            borderRadius: 6, padding: "5px 10px", cursor: "pointer", fontSize: 12,
+            fontFamily: "inherit",
+          }}>⊡ Fit</button>
+        )}
+        {status === "ready" && visibleCount >= (exitIdx || allCandles.length) && exitIdx < allCandles.length && (
+          <button onClick={() => setExitIdx(allCandles.length)} style={{
+            background: "transparent", border: `1px solid ${C.accent}44`, color: C.accent,
+            borderRadius: 6, padding: "5px 12px", cursor: "pointer", fontSize: 12,
+            fontFamily: "inherit", fontWeight: 600,
+          }}>Continue →</button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ── TRADE DETAIL MODAL ───────────────────────────────────────────────────────
+function TradeDetailModal({ entry: e, settings, onClose, onSuggest, onViewPlan, onDelete }) {
+  if (!e) return null;
+  const [showReplay, setShowReplay] = useState(false);
+  const pnl = pointsToDollars(parseFloat(e.tradePipCount)||0, e.instrument, e.lotSize, settings);
+  const grade = (() => {
+    return getEntryGrade(e);
+  })();
+  const gradeColorVal = gradeColor(grade);
+
+  const Row = ({label, val, color}) => val ? (
+    <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center",
+      padding:"8px 0", borderBottom:`1px solid ${C.border}` }}>
+      <span style={{ fontSize:12, color:C.muted }}>{label}</span>
+      <span style={{ fontSize:13, fontWeight:600, color:color||C.text, fontFamily:"'DM Mono',monospace" }}>{val}</span>
+    </div>
+  ) : null;
+
+  return (
+    <div onClick={onClose} style={{ position:"fixed", inset:0, background:"rgba(0,0,0,0.75)",
+      zIndex:500, display:"flex", alignItems:"center", justifyContent:"center", padding:16 }}>
+      <div onClick={e2=>e2.stopPropagation()} style={{
+        background:C.panel, border:`1px solid ${C.border}`, borderRadius:14,
+        width:"100%", maxWidth:560, maxHeight:"88vh", overflowY:"auto",
+        boxShadow:"0 24px 60px #000a",
+      }}>
+        {/* Header */}
+        <div style={{ padding:"18px 20px 14px", borderBottom:`1px solid ${C.border}`,
+          display:"flex", alignItems:"center", justifyContent:"space-between", gap:12 }}>
+          <div style={{ display:"flex", alignItems:"center", gap:10 }}>
+            <div style={{ background:e.result==="WIN"?C.accentDim:C.lossDim,
+              color:e.result==="WIN"?C.accent:C.loss,
+              border:`1px solid ${e.result==="WIN"?C.accent:C.loss}`,
+              borderRadius:4, padding:"2px 10px", fontSize:11, fontWeight:700,
+              fontFamily:"'DM Mono',monospace" }}>{e.result||"—"}</div>
+            <div>
+              <div style={{ fontSize:16, fontWeight:700 }}>{e.instrument} {e.direction && 
+                <span style={{ color:e.direction==="BUY"?C.accent:C.loss }}>
+                  {e.direction==="BUY"?"▲":"▼"} {e.direction}
+                </span>}
+              </div>
+              <div style={{ fontSize:11, color:C.muted }}>{e.dateTime?.replace("T"," ")} · {e.session||"—"}
+                {e.entryType && <span style={{ marginLeft:6, color:C.accent }}>{e.entryType}</span>}
+                {grade && <span style={{ marginLeft:6, color:gradeColorVal, fontWeight:700 }}>{grade}</span>}
+              </div>
+            </div>
+          </div>
+          <div style={{ textAlign:"right" }}>
+            <div style={{ fontSize:22, fontWeight:700, color:pnl>=0?C.accent:C.loss,
+              fontFamily:"'DM Mono',monospace" }}>{fmtDollar(pnl)}</div>
+            <div style={{ fontSize:11, color:C.muted }}>{e.tradePipCount||"—"} pts · RR 1:{e.rrRatio||"—"}</div>
+          </div>
+        </div>
+
+        <div style={{ padding:"16px 20px" }}>
+          {/* Prices */}
+          <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr 1fr 1fr", gap:10, marginBottom:16 }}>
+            {[["Entry",e.entryPrice],["TP",e.tpPrice],["SL",e.slPrice],["Exit",e.exitPrice]].map(([l,v])=>(
+              <div key={l} style={{ background:C.bg, borderRadius:8, padding:"10px 12px" }}>
+                <div style={{ fontSize:10, color:C.muted, textTransform:"uppercase", letterSpacing:1, marginBottom:4 }}>{l}</div>
+                <div style={{ fontSize:14, fontWeight:700, fontFamily:"'DM Mono',monospace" }}>{v||"—"}</div>
+              </div>
+            ))}
+          </div>
+
+          {/* Stats */}
+          <Row label="Lot Size" val={e.lotSize ? `${e.lotSize} lots` : null} />
+          <Row label="Risk Points (SL)" val={e.riskPips ? `${e.riskPips} pts` : null} />
+          <Row label="HTF Trend" val={e.htfTrend} />
+          <Row label="LTF Trend" val={e.ltfTrend} />
+          <Row label="Structure" val={(e.structureSupport||e.structureResistance) ? 
+            [e.structureSupport&&"Support", e.structureResistance&&"Resistance"].filter(Boolean).join(", ") : null} />
+          <Row label="Candle Reason" val={e.candleReason} />
+          <Row label="Price Continued?" val={e.priceContinued} />
+
+          {/* Confluence checklist */}
+          {e.confluenceChecklist && Object.values(e.confluenceChecklist).some(Boolean) && (
+            <div style={{ marginTop:14, marginBottom:14 }}>
+              <div style={{ fontSize:10, color:C.muted, textTransform:"uppercase", letterSpacing:2, marginBottom:8 }}>Confluence Checklist</div>
+              {[
+                  {key:"c1",label:settings?.confluence1||"HTF bias aligned"},
+                  {key:"c2",label:settings?.confluence2||"Key level"},
+                  {key:"c3",label:settings?.confluence3||"Candlestick confirmation"},
+                  // Legacy keys for old trades
+                  {key:"htfBias",label:"HTF bias aligned (legacy)"},
+                  {key:"keyLevel",label:"Key level (legacy)"},
+                  {key:"candleConf",label:"Candlestick confirmation (legacy)"},
+                ].filter(c => (e.confluenceChecklist||{})[c.key]).map(c=>(
+                <div key={c.key} style={{ display:"flex", alignItems:"center", gap:8, marginBottom:6 }}>
+                  <span style={{ color:(e.confluenceChecklist||{})[c.key]?C.accent:C.border, fontSize:14 }}>
+                    {(e.confluenceChecklist||{})[c.key]?"✓":"○"}
+                  </span>
+                  <span style={{ fontSize:13, color:(e.confluenceChecklist||{})[c.key]?C.text:C.muted }}>{c.label}</span>
+                </div>
+              ))}
+              {grade && <div style={{ marginTop:8, fontWeight:700, color:gradeColorVal, fontSize:14 }}>Setup Grade: {grade}</div>}
+            </div>
+          )}
+
+          {/* Discipline score — legacy trades only */}
+          {e.disciplineScore && Object.values(e.disciplineScore).some(Boolean) && (
+            <div style={{ marginTop:14, marginBottom:14 }}>
+              <div style={{ fontSize:10, color:C.muted, textTransform:"uppercase", letterSpacing:2, marginBottom:8 }}>Discipline Score</div>
+              {SCORE_RULES.filter(r=>!r.hidden).map(r=>(
+                <div key={r.key} style={{ display:"flex", alignItems:"center", gap:8, marginBottom:6 }}>
+                  <span style={{ color:((e.disciplineScore||{})[r.key]||(r.key==="stoppedConsecLoss"&&(e.disciplineScore||{}).noConsecLosses))?C.accent:C.border, fontSize:14 }}>
+                    {((e.disciplineScore||{})[r.key]||(r.key==="stoppedConsecLoss"&&(e.disciplineScore||{}).noConsecLosses))?"✓":"○"}
+                  </span>
+                  <span style={{ fontSize:13, color:(e.disciplineScore||{})[r.key]?C.text:C.muted }}>{r.label}</span>
+                </div>
+              ))}
+              <div style={{ marginTop:8, fontWeight:700, color:scoreColor(calcScore(e.disciplineScore)/6*100), fontSize:14 }}>
+                Score: {calcScore(e.disciplineScore)}/6
+              </div>
+            </div>
+          )}
+
+          {/* Rule compliance — new trades (V3) */}
+          {!Object.values(e.disciplineScore || {}).some(Boolean) && (() => {
+            const rules = e.snapshotRules?.length ? e.snapshotRules : (settings?.disciplineRules || []);
+            if (!rules.length) return null;
+            const answered = rules.filter(r => (e.tradeRules||{})[r.id] !== undefined);
+            const unanswered = rules.filter(r => (e.tradeRules||{})[r.id] === undefined);
+            if (!answered.length && !unanswered.length) return null;
+            const yes = answered.filter(r => (e.tradeRules||{})[r.id] === true).length;
+            return (
+              <div style={{ marginTop:14, marginBottom:14 }}>
+                <div style={{ fontSize:10, color:C.muted, textTransform:"uppercase", letterSpacing:2, marginBottom:8 }}>Discipline Rules</div>
+                {answered.map(r => {
+                  const val = (e.tradeRules||{})[r.id];
+                  return (
+                    <div key={r.id} style={{ display:"flex", alignItems:"center", gap:8, marginBottom:6 }}>
+                      <span style={{ color: val ? C.accent : C.loss, fontSize:14 }}>{val ? "✓" : "✗"}</span>
+                      <span style={{ fontSize:13, color: val ? C.text : C.muted }}>{r.label}</span>
+                    </div>
+                  );
+                })}
+                {unanswered.length > 0 && (
+                  <details style={{ marginTop:6 }}>
+                    <summary style={{ fontSize:11, color:C.muted, cursor:"pointer", userSelect:"none" }}>
+                      {unanswered.length} rule{unanswered.length>1?"s":""} not answered
+                    </summary>
+                    {unanswered.map(r => (
+                      <div key={r.id} style={{ display:"flex", alignItems:"center", gap:8, marginBottom:4, marginTop:4, opacity:0.5 }}>
+                        <span style={{ color:C.muted, fontSize:14 }}>—</span>
+                        <span style={{ fontSize:13, color:C.muted }}>{r.label}</span>
+                      </div>
+                    ))}
+                  </details>
+                )}
+                {answered.length > 0 && (
+                  <div style={{ marginTop:8, fontWeight:700, color:scoreColor(yes/answered.length*100), fontSize:14 }}>
+                    Score: {yes}/{answered.length}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {/* Notes */}
+          {e.whatWentWrong && (
+            <div style={{ marginTop:14 }}>
+              <div style={{ fontSize:10, color:C.muted, textTransform:"uppercase", letterSpacing:2, marginBottom:6 }}>What Went Wrong</div>
+              <div style={{ background:C.bg, borderRadius:8, padding:"10px 14px", fontSize:13, color:C.text, lineHeight:1.7 }}>{e.whatWentWrong}</div>
+            </div>
+          )}
+          {e.whatWentRight && (
+            <div style={{ marginTop:12 }}>
+              <div style={{ fontSize:10, color:C.muted, textTransform:"uppercase", letterSpacing:2, marginBottom:6 }}>What Went Right</div>
+              <div style={{ background:C.bg, borderRadius:8, padding:"10px 14px", fontSize:13, color:C.text, lineHeight:1.7 }}>{e.whatWentRight}</div>
+            </div>
+          )}
+          {e.aiChartAnalysis && (
+            <div style={{ marginTop:12 }}>
+              <div style={{ fontSize:10, color:C.muted, textTransform:"uppercase", letterSpacing:2, marginBottom:6 }}>AI Chart Analysis</div>
+              <div style={{ background:C.accentDim, border:`1px solid ${C.accent}33`, borderRadius:8, padding:"10px 14px", fontSize:13, color:C.text, lineHeight:1.7 }}>{e.aiChartAnalysis}</div>
+            </div>
+          )}
+
+          {/* Screenshots */}
+          {(e.screenshots||[]).some(s=>s.data) && (
+            <div style={{ marginTop:14 }}>
+              <div style={{ fontSize:10, color:C.muted, textTransform:"uppercase", letterSpacing:2, marginBottom:8 }}>Charts</div>
+              <div style={{ display:"grid", gridTemplateColumns:"repeat(3,1fr)", gap:8 }}>
+                {e.screenshots.filter(s=>s.data).map((s,i)=>(
+                  <div key={i} style={{ position:"relative", borderRadius:8, overflow:"hidden", aspectRatio:"16/9" }}>
+                    <img src={s.data} alt={s.label} style={{ width:"100%", height:"100%", objectFit:"cover" }}/>
+                    <div style={{ position:"absolute", bottom:0, left:0, right:0,
+                      background:"#000b", fontSize:9, color:C.accent, textAlign:"center",
+                      padding:"2px 0", fontFamily:"'DM Mono',monospace" }}>{s.label}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Actions */}
+          <div style={{ display:"flex", gap:8, marginTop:20, flexWrap:"wrap" }}>
+            <button onClick={() => setShowReplay(true)} style={{
+              flex:1, background:"transparent", color:"#3b82f6", border:`1px solid #3b82f644`,
+              borderRadius:8, padding:"10px 0", fontWeight:700, fontSize:13,
+              cursor:"pointer", fontFamily:"inherit" }}>📈 Replay</button>
+            <button onClick={()=>{onSuggest(e);onClose();}} style={{
+              flex:1, background:C.accentDim, color:C.accent, border:`1px solid ${C.accent}44`,
+              borderRadius:8, padding:"10px 0", fontWeight:700, fontSize:13,
+              cursor:"pointer", fontFamily:"inherit" }}>⚡ Suggest</button>
+            {settings.tradingPlanText && (
+              <button onClick={()=>{if(onViewPlan)onViewPlan();onClose();}} style={{
+                flex:1, background:"transparent", color:C.yellow, border:`1px solid ${C.yellow}44`,
+                borderRadius:8, padding:"10px 0", fontWeight:700, fontSize:13,
+                cursor:"pointer", fontFamily:"inherit" }}>📋 Plan</button>
+            )}
+            <button onClick={()=>{onDelete(e.id);onClose();}} style={{
+              background:"transparent", color:C.loss, border:`1px solid ${C.loss}44`,
+              borderRadius:8, padding:"10px 16px", fontWeight:700, fontSize:13,
+              cursor:"pointer", fontFamily:"inherit" }}>🗑 Delete</button>
+          </div>
+        </div>
+      </div>
+      {showReplay && <TradeReplayModal entry={e} onClose={() => setShowReplay(false)} settings={settings} />}
+    </div>
+  );
+}
+
+
+// ── WEEK MODAL ────────────────────────────────────────────────────────────────
+function WeekModal({ weekStart, weekEnd, weekEntries, settings, onClose, onDelete }) {
+  const [lightbox, setLightbox] = useState(null);
+  const [reviewText, setReviewText] = useState("");
+  const [reviewing, setReviewing] = useState(false);
+  const [suggestionModal, setSuggestionModal] = useState(null);
+
+  const wins   = weekEntries.filter(e => e.result === "WIN");
+  const losses = weekEntries.filter(e => e.result === "LOSS");
+  const pnl    = weekEntries.reduce((s, e) => {
+    return s + pointsToDollars(parseFloat(e.tradePipCount)||0, e.instrument, e.lotSize, settings);
+  }, 0);
+  const totalPts = weekEntries.reduce((s,e) => {
+    return s + (parseFloat(e.tradePipCount)||0);
+  }, 0);
+
+  const startLabel = new Date(weekStart+"T12:00:00").toLocaleDateString("en-GB",{day:"numeric",month:"short"});
+  const endLabel   = new Date(weekEnd  +"T12:00:00").toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"});
+
+  async function handleWeekReview() {
+    setReviewing(true); setReviewText("");
+    try {
+      const text = await getWeeklyReview(weekEntries, settings.tradingPlanText || null, settings.anthropicApiKey, settings.aiProvider, settings.geminiApiKey, settings);
+      setReviewText(text);
+    } catch(err) { setReviewText("Error: " + (err.message || String(err))); }
+    setReviewing(false);
+  }
+
+  async function handleTradeSuggest(entry) {
+    setSuggestionModal({ entry, text: "", loading: true });
+    try {
+      const text = await getPerTradeSuggestion(entry, settings.tradingPlanText || null, settings.anthropicApiKey, settings.aiProvider, settings.geminiApiKey, weekEntries);
+      setSuggestionModal({ entry, text, loading: false });
+    } catch(err) {
+      const pts = parseFloat(entry.tradePipCount) || 0;
+      const prompt = `Review this trade against my plan. Give specific feedback — rule violations, what was done well, one key improvement. Max 5 bullet points.
+
+TRADING PLAN:
+${settings.tradingPlanText || "No plan"}
+
+TRADE:
+- ${entry.instrument} ${entry.direction} | ${entry.session} | ${entry.result}
+- Entry: ${entry.entryPrice} | Exit: ${entry.exitPrice} | RR: ${entry.rrRatio ? "1:"+entry.rrRatio : "—"}
+- Points: ${pts} | HTF: ${entry.htfTrend || "—"} | Candle: ${entry.candleReason || "—"}
+- Wrong: ${entry.whatWentWrong || "—"} | Right: ${entry.whatWentRight || "—"}`;
+      setSuggestionModal({ entry, text: "__COPY_PROMPT__:" + prompt, loading: false });
+    }
+  }
+
+  return (
+    <div onClick={onClose} style={{
+      position: "fixed", inset: 0, background: "rgba(0,0,0,0.75)", zIndex: 200,
+      display: "flex", alignItems: "center", justifyContent: "center", padding: 16,
+    }}>
+      <div onClick={e => e.stopPropagation()} style={{
+        background: C.panel, border: `1px solid ${C.border}`, borderRadius: 14,
+        width: "100%", maxWidth: 800, maxHeight: "90vh", overflow: "auto", padding: 24,
+      }}>
+        {lightbox && <Lightbox screenshots={lightbox} onClose={() => setLightbox(null)} />}
+
+        {/* Trade suggestion sub-modal */}
+        {suggestionModal && (
+          <div onClick={() => setSuggestionModal(null)} style={{
+            position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", zIndex: 400,
+            display: "flex", alignItems: "center", justifyContent: "center", padding: 20,
+          }}>
+            <div onClick={e => e.stopPropagation()} style={{
+              background: C.panel, border: `1px solid ${C.border}`, borderRadius: 14,
+              padding: 24, width: "100%", maxWidth: 520, maxHeight: "80vh", overflow: "auto",
+            }}>
+              <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 6 }}>⚡ Trade Suggestion</div>
+              <div style={{ fontSize: 12, color: C.muted, marginBottom: 16 }}>
+                {suggestionModal.entry.instrument} {suggestionModal.entry.direction} · {suggestionModal.entry.dateTime?.slice(0,10)}
+                {settings.tradingPlanText ? " · Based on your trading plan" : ""}
+              </div>
+              {suggestionModal.loading ? (
+                <div style={{ textAlign: "center", padding: "30px 0", color: C.muted }}>Analysing…</div>
+              ) : (
+                <div style={{ background: C.accentDim, border: `1px solid ${C.accent}33`, borderRadius: 10, padding: 16, fontSize: 13, lineHeight: 1.8, whiteSpace: "pre-wrap" }}>
+                  {suggestionModal.text}
+                </div>
+              )}
+              <button onClick={() => setSuggestionModal(null)} style={{ marginTop: 16, background: "transparent", color: C.muted, border: `1px solid ${C.border}`, borderRadius: 8, padding: "8px 20px", cursor: "pointer", fontFamily: "inherit" }}>Close</button>
+            </div>
+          </div>
+        )}
+
+        {/* Header */}
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 20 }}>
+          <div>
+            <div style={{ fontSize: 20, fontWeight: 700 }}>Week of {startLabel} – {endLabel}</div>
+            <div style={{ fontSize: 13, color: C.muted, marginTop: 2 }}>{weekEntries.length} trade{weekEntries.length !== 1 ? "s" : ""}</div>
+          </div>
+          <button onClick={onClose} style={{ background: "transparent", color: C.muted, border: `1px solid ${C.border}`, borderRadius: 6, padding: "6px 14px", cursor: "pointer", fontSize: 14 }}>✕ Close</button>
+        </div>
+
+        {/* Discipline Score */}
+        {(() => {
+          const ws = calcWeekScore(weekEntries, settings?.disciplineRules);
+          if (!ws) return null;
+          return (
+            <div style={{ background: C.panel, border: `1px solid ${scoreColor(ws.pct)}44`,
+              borderRadius: 10, padding: "14px 18px", marginBottom: 14,
+              display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: 11, color: C.muted, textTransform: "uppercase", letterSpacing: 1, marginBottom: 8 }}>⭐ Week Discipline Score</div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "4px 16px" }}>
+                  {(() => {
+                    const legacyTrades = weekEntries.filter(e => Object.values(e.disciplineScore || {}).some(Boolean));
+                    const v3Trades = weekEntries.filter(e => !Object.values(e.disciplineScore || {}).some(Boolean));
+                    const rows = [];
+
+                    // Legacy rows
+                    if (legacyTrades.length) {
+                      SCORE_RULES.filter(r => !r.hidden && r.key !== "noConsecLosses").forEach(r => {
+                        const cnt = r.key === "stoppedConsecLoss"
+                          ? legacyTrades.filter(e => (e.disciplineScore||{}).stoppedConsecLoss || (e.disciplineScore||{}).noConsecLosses).length
+                          : legacyTrades.filter(e => (e.disciplineScore||{})[r.key]).length;
+                        const label = r.key === "stoppedConsecLoss" ? "B2B losses rule" : r.label;
+                        rows.push(
+                          <span key={"leg_"+r.key} style={{ fontSize: 11, color: C.muted }}>
+                            {label}: <span style={{ fontWeight: 700, color: cnt===legacyTrades.length ? C.accent : cnt>0 ? "#f59e0b" : C.loss }}>{cnt}/{legacyTrades.length}</span>
+                          </span>
+                        );
+                      });
+                    }
+
+                    // V3 rows — per-trade snapshotRules
+                    if (v3Trades.length) {
+                      const ruleMap = new Map();
+                      v3Trades.forEach(e => {
+                        const tradeRules = e.snapshotRules?.length ? e.snapshotRules : (settings?.disciplineRules || []);
+                        tradeRules.forEach(r => {
+                          if (!ruleMap.has(r.id)) ruleMap.set(r.id, { label: r.label, yes: 0, total: 0 });
+                          const val = (e.tradeRules||{})[r.id];
+                          if (val !== undefined) {
+                            ruleMap.get(r.id).total++;
+                            if (val === true) ruleMap.get(r.id).yes++;
+                          }
+                        });
+                      });
+                      ruleMap.forEach((data, id) => {
+                        if (!data.total) return;
+                        rows.push(
+                          <span key={"v3_"+id} style={{ fontSize: 11, color: C.muted }}>
+                            {data.label}: <span style={{ fontWeight: 700, color: data.yes===data.total ? C.accent : data.yes>0 ? "#f59e0b" : C.loss }}>{data.yes}/{data.total}</span>
+                          </span>
+                        );
+                      });
+                    }
+
+                    return rows;
+                  })()}
+                </div>
+              </div>
+              <div style={{ textAlign: "right", flexShrink: 0 }}>
+                <div style={{ fontSize: 28, fontWeight: 700, color: scoreColor(ws.pct), fontFamily: "'DM Mono', monospace" }}>{ws.total}/{ws.max}</div>
+                <div style={{ fontSize: 12, color: scoreColor(ws.pct) }}>{ws.pct}% compliance</div>
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* Week stats */}
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 10, marginBottom: 20 }}>
+          {[
+            { label: "Week P&L",  val: fmtDollar(pnl),    color: pnl >= 0 ? C.accent : C.loss },
+            { label: "Net Pts",   val: (totalPts>=0?"+":"")+round2(totalPts), color: totalPts>=0?C.accent:C.loss },
+            { label: "Wins",      val: wins.length,        color: C.accent },
+            { label: "Losses",    val: losses.length,      color: C.loss },
+          ].map(({ label, val, color }) => (
+            <div key={label} style={{ background: C.bg, border: `1px solid ${C.border}`, borderRadius: 8, padding: "12px 14px" }}>
+              <div style={{ fontSize: 9, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 4 }}>{label}</div>
+              <div style={{ fontSize: 20, fontWeight: 700, color, fontFamily: "'DM Mono', monospace" }}>{val}</div>
+            </div>
+          ))}
+        </div>
+
+        {/* AI Weekly Review button */}
+        <div style={{ marginBottom: 20 }}>
+          <button onClick={handleWeekReview} disabled={reviewing} style={{
+            background: reviewing ? C.muted : C.accent, color: C.bg, border: "none",
+            borderRadius: 8, padding: "11px 24px", fontWeight: 700, fontSize: 13,
+            cursor: reviewing ? "not-allowed" : "pointer", fontFamily: "inherit",
+            boxShadow: reviewing ? "none" : "0 2px 12px rgba(0,229,160,0.3)",
+          }}>
+            {reviewing ? "Reviewing week…" : `⚡ AI Weekly Review${settings.tradingPlanText ? " (vs Your Plan)" : ""}`}
+          </button>
+          {!settings.tradingPlanText && (
+            <span style={{ fontSize: 11, color: C.muted, marginLeft: 12, fontStyle: "italic" }}>Upload your plan in Settings for plan-specific feedback</span>
+          )}
+        </div>
+
+        {/* Review result */}
+        {reviewText && (
+          <div style={{ background: C.accentDim, border: `1px solid ${C.accent}33`, borderRadius: 10, padding: 18, fontSize: 13, color: C.text, lineHeight: 1.8, whiteSpace: "pre-wrap", marginBottom: 20 }}>
+            <div style={{ fontSize: 10, color: C.accent, textTransform: "uppercase", letterSpacing: 2, marginBottom: 10, fontWeight: 600 }}>AI Weekly Review</div>
+            {reviewText}
+          </div>
+        )}
+
+        {/* Trade list */}
+        <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 12, fontWeight: 600 }}>Trade Log</div>
+        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          {weekEntries.map(e => {
+            const pts = parseFloat(e.tradePipCount)||0;
+            const dollar = pointsToDollars(pts, e.instrument, e.lotSize);
+            const chartCount = (e.screenshots||[]).filter(s=>s.data).length;
+            return (
+              <div key={e.id} style={{
+                background: C.bg, border: `1px solid ${e.result==="WIN"?C.accent+"44":C.loss+"44"}`,
+                borderRadius: 10, padding: "14px 16px",
+              }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 10 }}>
+                  <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+                    <div style={{ background: e.result==="WIN"?C.accentDim:C.lossDim, color: e.result==="WIN"?C.accent:C.loss, border: `1px solid ${e.result==="WIN"?C.accent:C.loss}`, borderRadius: 4, padding: "2px 8px", fontSize: 11, fontWeight: 700, fontFamily: "'DM Mono', monospace" }}>{e.result||"—"}</div>
+                    <div>
+                      <div style={{ fontWeight: 600, fontSize: 14 }}>{e.instrument} {e.direction && <span style={{ color: e.direction==="BUY"?C.accent:C.loss, fontSize: 12 }}>{e.direction==="BUY"?"▲":"▼"} {e.direction}</span>}</div>
+                      <div style={{ fontSize: 11, color: C.muted }}>{e.session||"—"}{e.entryType ? " · " + e.entryType : ""} · {e.dateTime?.slice(0,10)} {e.dateTime?.slice(11,16)}</div>
+                    </div>
+                    <div style={{ fontFamily: "'DM Mono', monospace", fontSize: 12 }}>
+                      <span style={{ color: C.muted }}>In </span>{e.entryPrice||"—"}
+                      {e.tpPrice && <><span style={{ color: C.muted }}> TP </span>{e.tpPrice}</>}
+                      {e.slPrice && <><span style={{ color: C.muted }}> SL </span>{e.slPrice}</>}
+                      <span style={{ color: C.muted }}> → </span>{e.exitPrice||"—"}
+                    </div>
+                  </div>
+                  <div style={{ textAlign: "right" }}>
+                    <div style={{ fontSize: 18, fontWeight: 700, fontFamily: "'DM Mono', monospace", color: dollar>=0?C.accent:C.loss }}>{fmtDollar(dollar)}</div>
+                    <div style={{ fontSize: 11, color: C.muted, fontFamily: "'DM Mono', monospace" }}>{pts>0?"+":""}{pts} pts{e.rrRatio?` · RR 1:${e.rrRatio}`:""}</div>
+                  </div>
+                </div>
+
+                {/* Notes */}
+                {(e.whatWentWrong||e.whatWentRight) && (
+                  <div style={{ marginTop: 10, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                    {e.whatWentWrong && <div style={{ background: C.lossDim, border: `1px solid ${C.loss}22`, borderRadius: 6, padding: "8px 10px" }}><div style={{ fontSize: 9, color: C.loss, textTransform: "uppercase", letterSpacing: 1, marginBottom: 4 }}>Went Wrong</div><div style={{ fontSize: 12, lineHeight: 1.5 }}>{e.whatWentWrong}</div></div>}
+                    {e.whatWentRight && <div style={{ background: C.accentDim, border: `1px solid ${C.accent}22`, borderRadius: 6, padding: "8px 10px" }}><div style={{ fontSize: 9, color: C.accent, textTransform: "uppercase", letterSpacing: 1, marginBottom: 4 }}>Went Right</div><div style={{ fontSize: 12, lineHeight: 1.5 }}>{e.whatWentRight}</div></div>}
+                  </div>
+                )}
+
+                {/* Chart thumbnails */}
+                {chartCount > 0 && (
+                  <div style={{ display: "flex", gap: 6, marginTop: 10, cursor: "pointer" }} onClick={() => setLightbox(e.screenshots)}>
+                    {e.screenshots.filter(s=>s.data).map((s,i) => (
+                      <div key={i} style={{ position: "relative" }}>
+                        <img src={s.data} alt={s.label} style={{ width: 52, height: 36, objectFit: "cover", borderRadius: 4, border: `1px solid ${C.border}` }} />
+                        <div style={{ position: "absolute", bottom: 0, left: 0, right: 0, background: "#000000bb", fontSize: 8, color: C.accent, textAlign: "center", fontFamily: "'DM Mono', monospace" }}>{s.label.split("—")[0].trim()}</div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+                  <button onClick={() => handleTradeSuggest(e)} style={{ background: "transparent", color: C.accent, border: `1px solid ${C.accent}44`, borderRadius: 6, padding: "5px 12px", cursor: "pointer", fontSize: 11, fontFamily: "inherit" }}>⚡ Suggest</button>
+                  <button onClick={() => exportTradePDF(e)} style={{ background: "transparent", color: C.muted, border: `1px solid ${C.border}`, borderRadius: 6, padding: "5px 12px", cursor: "pointer", fontSize: 11 }}>PDF</button>
+                  <button onClick={() => { if(window.confirm("Delete this trade?")) { onDelete(e.id); } }} style={{ background: "transparent", color: C.loss, border: `1px solid ${C.loss}44`, borderRadius: 6, padding: "5px 12px", cursor: "pointer", fontSize: 11 }}>✕</button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── INSTRUCTIONS VIEW ────────────────────────────────────────────────────────
+function InstructionsView() {
+  const [tab, setTab] = useState("files");
+
+  const TABS = [
+    ["files",           "📦 Files"],
+    ["desktop-windows", "🖥️ Windows Setup"],
+    ["desktop-mac",     "🍎 Mac Setup"],
+    ["mobile",          "📱 Mobile Form"],
+    ["cloud",           "☁️ Cloud Sync"],
+  ];
+
+  const Step = ({ n, children }) => (
+    <div style={{ display: "flex", gap: 14, marginBottom: 18, alignItems: "flex-start" }}>
+      <div style={{
+        minWidth: 28, height: 28, borderRadius: "50%", background: C.accentDim,
+        border: `1px solid ${C.accent}55`, display: "flex", alignItems: "center",
+        justifyContent: "center", fontSize: 13, fontWeight: 700, color: C.accent,
+        fontFamily: "'DM Mono', monospace", flexShrink: 0, marginTop: 2,
+      }}>{n}</div>
+      <div style={{ fontSize: 14, color: C.text, lineHeight: 1.7 }}>{children}</div>
+    </div>
+  );
+
+  const Code = ({ children }) => (
+    <code style={{
+      background: "#0d1117", border: `1px solid ${C.border}`, borderRadius: 4,
+      padding: "2px 8px", fontSize: 12, color: C.accent,
+      fontFamily: "'DM Mono', monospace", display: "inline-block", margin: "2px 0",
+    }}>{children}</code>
+  );
+
+  const Section = ({ title, children }) => (
+    <div style={{ marginBottom: 28 }}>
+      <div style={{ fontSize: 11, color: C.muted, textTransform: "uppercase", letterSpacing: 2, fontWeight: 600, marginBottom: 14, borderBottom: `1px solid ${C.border}`, paddingBottom: 8 }}>{title}</div>
+      {children}
+    </div>
+  );
+
+  const Note = ({ children }) => (
+    <div style={{ background: C.accentDim, border: `1px solid ${C.accent}33`, borderRadius: 8, padding: "10px 14px", fontSize: 12, color: C.text, lineHeight: 1.6, marginBottom: 14 }}>
+      💡 {children}
+    </div>
+  );
+
+  const Warn = ({ children }) => (
+    <div style={{ background: C.lossDim, border: `1px solid ${C.loss}33`, borderRadius: 8, padding: "10px 14px", fontSize: 12, color: C.text, lineHeight: 1.6, marginBottom: 14 }}>
+      ⚠️ {children}
+    </div>
+  );
+
+  const FILES = [
+    {
+      name: "trading-journal.jsx",
+      icon: "📓",
+      label: "Journal Artifact",
+      desc: "The full journal — calendar, analytics, log, settings. Use this in Claude on mobile or browser until the desktop app is built.",
+      badge: "Artifact",
+      badgeColor: C.blue,
+      download: null, // artifact only, no download
+    },
+    {
+      name: "trade-capture-artifact.jsx",
+      icon: "📱",
+      label: "Mobile Capture Form",
+      desc: "Log trades on your phone. Exports each trade as a JSON file to import into the desktop app.",
+      badge: "Artifact",
+      badgeColor: C.blue,
+      download: null,
+    },
+    {
+      name: "trade-capture-mobile.html",
+      icon: "🌐",
+      label: "Mobile Form (Standalone HTML)",
+      desc: "Same mobile form as above but works offline in any browser — no Claude needed. Save to your phone's home screen.",
+      badge: "Download",
+      badgeColor: C.accent,
+      download: "trade-capture-mobile",
+    },
+    {
+      name: "trading-journal-desktop.zip",
+      icon: "💻",
+      label: "Desktop App (Windows & Mac)",
+      desc: "The full Electron desktop app. Extract, run the build script, install the .exe or .dmg. Your permanent local journal.",
+      badge: "Download",
+      badgeColor: C.accent,
+      download: "trading-journal-desktop",
+    },
+  ];
+
+  const views = {
+
+    "files": (
+      <div>
+        <div style={{ fontSize: 13, color: C.muted, marginBottom: 24, lineHeight: 1.7 }}>
+          All files for the trading journal system. Artifact files are accessed via the Claude artifacts panel (tap the artifact icon in this conversation). Download files can be saved directly to your device.
+        </div>
+
+        {FILES.map(f => (
+          <div key={f.name} style={{
+            background: C.panel, border: `1px solid ${C.border}`, borderRadius: 12,
+            padding: "18px 20px", marginBottom: 12,
+            display: "flex", gap: 16, alignItems: "flex-start",
+          }}>
+            <div style={{ fontSize: 32, flexShrink: 0 }}>{f.icon}</div>
+            <div style={{ flex: 1 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 4, flexWrap: "wrap" }}>
+                <div style={{ fontWeight: 700, fontSize: 15 }}>{f.label}</div>
+                <div style={{
+                  background: f.badgeColor + "22", color: f.badgeColor,
+                  border: `1px solid ${f.badgeColor}44`, borderRadius: 4,
+                  padding: "2px 8px", fontSize: 10, fontWeight: 700, letterSpacing: 1,
+                  fontFamily: "'DM Mono', monospace",
+                }}>{f.badge}</div>
+              </div>
+              <div style={{ fontSize: 12, color: C.muted, fontFamily: "'DM Mono', monospace", marginBottom: 8 }}>{f.name}</div>
+              <div style={{ fontSize: 13, color: C.text, lineHeight: 1.6, marginBottom: f.download ? 12 : 0 }}>{f.desc}</div>
+              {f.download && (
+                <div style={{ fontSize: 12, color: C.muted, lineHeight: 1.6, padding: "10px 12px", background: C.accentDim, border: `1px solid ${C.accent}33`, borderRadius: 6 }}>
+                  📥 To download: go to the <strong style={{ color: C.text }}>Artifacts panel</strong> in this Claude conversation (tap the artifact icon at the top) → find <strong style={{ color: C.text }}>{f.name}</strong> → download from there.
+                </div>
+              )}
+              {!f.download && (
+                <div style={{ fontSize: 12, color: C.muted, lineHeight: 1.6, padding: "10px 12px", background: "#3b82f622", border: "1px solid #3b82f633", borderRadius: 6 }}>
+                  📋 To use: go to the <strong style={{ color: C.text }}>Artifacts panel</strong> in this Claude conversation → open <strong style={{ color: C.text }}>{f.name}</strong> as an artifact.
+                </div>
+              )}
+            </div>
+          </div>
+        ))}
+
+        <div style={{ marginTop: 20, background: C.panel, border: `1px solid ${C.border}`, borderRadius: 10, padding: 16 }}>
+          <div style={{ fontSize: 11, color: C.muted, textTransform: "uppercase", letterSpacing: 2, fontWeight: 600, marginBottom: 10 }}>Quick Start</div>
+          <div style={{ fontSize: 13, color: C.text, lineHeight: 1.9 }}>
+            <span style={{ color: C.accent, fontWeight: 700 }}>On PC now:</span> Download <code style={{ background: C.bg, padding: "1px 6px", borderRadius: 3, fontSize: 12, color: C.accent }}>trading-journal-desktop.zip</code> → follow Windows or Mac setup guide.<br/>
+            <span style={{ color: C.accent, fontWeight: 700 }}>On phone:</span> Use the <code style={{ background: C.bg, padding: "1px 6px", borderRadius: 3, fontSize: 12, color: C.accent }}>trade-capture-artifact</code> to log trades → copy/export JSON → import on desktop.<br/>
+            <span style={{ color: C.accent, fontWeight: 700 }}>For now:</span> Use this journal artifact for everything until the desktop app is set up.
+          </div>
+        </div>
+      </div>
+    ),
+
+    "desktop-windows": (
+      <div>
+        <Section title="What You Need">
+          <Step n="→">Download <Code>trading-journal-desktop.zip</Code> from this conversation's artifacts.</Step>
+          <Step n="→">Install Node.js from <Code>nodejs.org</Code> — download the LTS version. Run the installer with default settings.</Step>
+        </Section>
+
+        <Section title="Build the App">
+          <Step n="1">Right-click the zip file → <Code>Extract All</Code> → choose a folder e.g. <Code>C:\TradingJournal</Code></Step>
+          <Step n="2">Open the extracted folder. Double-click <Code>BUILD_WINDOWS.bat</Code></Step>
+          <Step n="3">A command window opens and runs automatically. It installs dependencies and builds the app. Takes 2–5 minutes.</Step>
+          <Step n="4">When it says <Code>SUCCESS!</Code> open the <Code>release</Code> folder inside your trading journal folder.</Step>
+          <Step n="5">Run <Code>Trading Journal Setup.exe</Code> to install, then launch from your desktop shortcut.</Step>
+        </Section>
+
+        <Section title="Data Location">
+          <Note>Your trades are saved at: <Code>C:\Users\YourName\AppData\Roaming\trading-journal\journal_entries.json</Code> — back this up regularly using Settings → Export Desktop.</Note>
+        </Section>
+
+        <Section title="Rebuilding After Updates">
+          <Step n="1">Get the new <Code>trading-journal-desktop.zip</Code> from Claude.</Step>
+          <Step n="2">Extract it into the same folder, overwriting existing files.</Step>
+          <Step n="3">Run <Code>BUILD_WINDOWS.bat</Code> again — your data is not affected.</Step>
+        </Section>
+      </div>
+    ),
+
+    "desktop-mac": (
+      <div>
+        <Section title="What You Need">
+          <Step n="→">Download <Code>trading-journal-desktop.zip</Code> from this conversation's artifacts.</Step>
+          <Step n="→">Install Node.js from <Code>nodejs.org</Code> — download the LTS version for macOS.</Step>
+        </Section>
+
+        <Section title="Build the App">
+          <Step n="1">Double-click the zip to extract it. Move the folder to somewhere permanent e.g. <Code>~/Documents/TradingJournal</Code></Step>
+          <Step n="2">Open <strong>Terminal</strong> (search Spotlight for "Terminal").</Step>
+          <Step n="3">Type <Code>cd </Code> then drag the extracted folder into Terminal — it fills in the path automatically. Press Enter.</Step>
+          <Step n="4">Run: <Code>chmod +x BUILD_MAC.sh && ./BUILD_MAC.sh</Code></Step>
+          <Step n="5">Wait for <Code>SUCCESS!</Code> then look in the <Code>release</Code> folder for <Code>Trading Journal.dmg</Code>. Open it and drag the app to Applications.</Step>
+        </Section>
+
+        <Warn>On first launch macOS may say the app can't be opened. Go to System Settings → Privacy & Security → scroll down → click <Code>Open Anyway</Code>.</Warn>
+
+        <Section title="Data Location">
+          <Note>Your trades are saved at: <Code>~/Library/Application Support/trading-journal/journal_entries.json</Code> — back this up using Settings → Export Desktop.</Note>
+        </Section>
+
+        <Section title="Rebuilding After Updates">
+          <Step n="1">Get the new <Code>trading-journal-desktop.zip</Code> from Claude.</Step>
+          <Step n="2">Extract and overwrite the existing folder.</Step>
+          <Step n="3">Run <Code>./BUILD_MAC.sh</Code> again — your data is not affected.</Step>
+        </Section>
+      </div>
+    ),
+
+    "mobile": (
+      <div>
+        <Section title="Overview">
+          <Note>The mobile form is for logging trades on your phone. When done, you export the trade as JSON and import it into this journal or the desktop app.</Note>
+        </Section>
+
+        <Section title="Logging a Trade">
+          <Step n="1">Open the <Code>trade-capture-artifact</Code> in Claude, or open <Code>trade-capture-mobile.html</Code> in your phone's browser.</Step>
+          <Step n="2">Fill in the trade details — instrument, direction, session, prices. RR and P&L calculate automatically.</Step>
+          <Step n="3">Optionally add chart screenshots, HTF/LTF trend, candle reason, and notes.</Step>
+        </Section>
+
+        <Section title="Exporting on Android">
+          <Step n="1">Tap <Code>↓ Download JSON</Code> at the bottom.</Step>
+          <Step n="2">The file saves to your Downloads folder.</Step>
+          <Step n="3">Transfer to PC via USB, email, or Google Drive.</Step>
+          <Step n="4">On the desktop app: click <Code>↑ Import ▾</Code> → <Code>Import JSON File</Code> → select the file.</Step>
+        </Section>
+
+        <Section title="Exporting on iPhone">
+          <Step n="1">Tap <Code>📋 Copy to Clipboard</Code> at the bottom.</Step>
+          <Step n="2">Open <strong>Notes</strong> and paste. This saves your trade data as text.</Step>
+          <Step n="3">When you're at your PC, copy the text from Notes, then in the journal click <Code>↑ Import ▾</Code> → <Code>Paste JSON Text</Code> → paste → <Code>Import Trade</Code>.</Step>
+          <Note>Or use <Code>↗ Share</Code> to AirDrop the JSON file directly to your Mac, then import the file.</Note>
+        </Section>
+
+        <Section title="Importing Multiple Trades">
+          <Step n="→">The import accepts multiple files at once. On PC, select all your JSON files together in one go — they all import simultaneously and duplicates are skipped automatically.</Step>
+        </Section>
+      </div>
+    ),
+
+    "cloud": (
+      <div>
+        <Section title="Coming Soon">
+          <div style={{ textAlign: "center", padding: "40px 0" }}>
+            <div style={{ fontSize: 48, marginBottom: 16 }}>☁️</div>
+            <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 12 }}>Cloud Sync — Not Yet Set Up</div>
+            <div style={{ fontSize: 14, color: C.muted, lineHeight: 1.8, maxWidth: 420, margin: "0 auto" }}>
+              Cloud sync will let your mobile trades automatically appear on the desktop app, and allow multiple users to each have their own private journal synced across devices.
+            </div>
+          </div>
+        </Section>
+
+        <Section title="Planned Features">
+          <Step n="→"><strong>Auto-sync</strong> — log a trade on mobile, it appears on desktop instantly.</Step>
+          <Step n="→"><strong>Separate accounts</strong> — each user has their own private journal. Your trades are never mixed with someone else's.</Step>
+          <Step n="→"><strong>Up to 3 users</strong> — each with their own login and data.</Step>
+          <Step n="→"><strong>Free tier</strong> — built on Firebase or Supabase, both of which have free plans that cover personal use easily.</Step>
+        </Section>
+
+        <Section title="Setup Steps (When Ready)">
+          <Step n="1">Set up the desktop app and test everything locally first.</Step>
+          <Step n="2">Create a free account at <Code>firebase.google.com</Code> or <Code>supabase.com</Code>.</Step>
+          <Step n="3">Claude will build a separate cloud sync tool — it does not change the existing journal files.</Step>
+          <Step n="4">Sign in on your desktop app and mobile form — trades sync automatically from that point.</Step>
+          <Note>The cloud sync is built as a completely separate module. Your existing journal, desktop app, and mobile form are not modified.</Note>
+        </Section>
+      </div>
+    ),
+  };
+
+  return (
+    <div style={{ maxWidth: 680 }}>
+      <div style={{ fontSize: 22, fontWeight: 700, marginBottom: 6 }}>📖 Setup Guide</div>
+      <div style={{ fontSize: 13, color: C.muted, marginBottom: 24 }}>Everything you need to get the full trading journal system running.</div>
+
+      {/* Tab bar */}
+      <div style={{ display: "flex", gap: 6, marginBottom: 28, flexWrap: "wrap" }}>
+        {TABS.map(([key, label]) => (
+          <button key={key} onClick={() => setTab(key)} style={{
+            background: tab === key ? C.accent : C.panel,
+            color: tab === key ? C.bg : C.muted,
+            border: `1px solid ${tab === key ? C.accent : C.border}`,
+            borderRadius: 20, padding: "7px 16px", cursor: "pointer",
+            fontFamily: "inherit", fontWeight: 700, fontSize: 12,
+            transition: "all 0.15s",
+          }}>{label}</button>
+        ))}
+      </div>
+
+      {views[tab]}
+    </div>
+  );
+}
+
+// ── AI SUGGESTION HELPERS ────────────────────────────────────────────────────
+async function callGemini(prompt, apiKey, parts) {
+  // Try models in order until one works for this account
+  const MODELS = [
+    "gemini-2.0-flash-001",
+    "gemini-2.0-flash",
+    "gemini-2.0-flash-lite-001",
+    "gemini-2.0-flash-lite",
+    "gemini-2.5-flash",
+  ];
+  const body = parts
+    ? JSON.stringify({ contents: [{ parts }] })
+    : JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] });
+
+  let lastError = "";
+  for (const model of MODELS) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+    try {
+      const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body });
+      const rawText = await res.text();
+      let d;
+      try { d = JSON.parse(rawText); } catch(e) { continue; }
+      if (d.error) {
+        lastError = d.error.message || JSON.stringify(d.error);
+        const skipErrors = ["no longer available", "not found for API version", "not supported for generateContent", "deprecated", "invalid model"];
+        if (skipErrors.some(s => lastError.toLowerCase().includes(s.toLowerCase()))) continue;
+        throw new Error(lastError);
+      }
+      const text = d.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (text) return text;
+    } catch(e) {
+      const skipErrors = ["no longer available", "not found for API version", "not supported for generateContent", "deprecated", "invalid model"];
+      if (skipErrors.some(s => e.message?.toLowerCase().includes(s.toLowerCase()))) { lastError = e.message; continue; }
+      throw e;
+    }
+  }
+  throw new Error("No Gemini model worked. Tried: " + MODELS.join(", ") + ". Last error: " + lastError);
+}
+
+async function callClaude(prompt, apiKey) {
+  if (IS_ELECTRON && window.electronAPI?.aiCall) {
+    const d = await window.electronAPI.aiCall({
+      model: "claude-sonnet-4-20250514", max_tokens: 900,
+      messages: [{ role: "user", content: prompt }],
+      apiKey: apiKey || "",
+    });
+    if (d.error) throw new Error(d.error.message || JSON.stringify(d.error));
+    return d.content.map(i => i.text || "").join("");
+  }
+  // Browser/artifact fallback
+  const res = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" },
+    body: JSON.stringify({ model: "claude-sonnet-4-20250514", max_tokens: 900, messages: [{ role: "user", content: prompt }] }),
+  });
+  const rawText = await res.text();
+  let d;
+  try { d = JSON.parse(rawText); } catch(e) { throw new Error("HTTP " + res.status + ": " + rawText.slice(0, 200)); }
+  if (d.error) throw new Error(d.error.message || JSON.stringify(d.error));
+  return d.content.map(i => i.text || "").join("");
+}
+
+async function callAI(model, max_tokens, messages, apiKey, provider, geminiKey) {
+  const prompt = messages.map(m => m.content).join("\n");
+  if (provider === "claude" && apiKey) return callClaude(prompt, apiKey);
+  if (geminiKey) return callGemini(prompt, geminiKey);
+  if (apiKey) return callClaude(prompt, apiKey);
+  throw new Error("No API key set. Add your Gemini or Claude key in Settings.");
+}
+
+async function getPerTradeSuggestion(entry, planText, apiKey, provider, geminiKey, allEntries) {
+  const discScore = calcScore(entry.disciplineScore);
+  const rulesMissed = SCORE_RULES.filter(r => !(entry.disciplineScore||{})[r.key]).map(r => r.label);
+
+  const tradeContext = `${entry.instrument} ${entry.direction} | ${entry.session} | ${entry.result}
+Entry ${entry.entryPrice} → Exit ${entry.exitPrice} | ${entry.tradePipCount||"—"} pts | RR ${entry.rrRatio ? "1:"+entry.rrRatio : "—"}
+HTF: ${entry.htfTrend||"—"} | LTF: ${entry.ltfTrend||"—"} | Type: ${entry.entryType||"—"} | Candle: ${entry.candleReason||"—"}
+Discipline: ${discScore}/6 | Missed: ${rulesMissed.length ? rulesMissed.join(", ") : "none"}
+Wrong: ${entry.whatWentWrong||"—"} | Right: ${entry.whatWentRight||"—"}`;
+
+  // Build pattern context from recent history (exclude this trade)
+  let historyContext = "";
+  if (allEntries && allEntries.length > 1) {
+    const history = allEntries.filter(e => e.id !== entry.id).slice(-20); // last 20 trades
+    const wins = history.filter(e => e.result === "WIN");
+    const losses = history.filter(e => e.result === "LOSS");
+    const winRate = history.length ? Math.round(wins.length / history.length * 100) : 0;
+
+    // Pattern: recurring missed rules
+    const missedRuleCounts = {};
+    history.forEach(e => {
+      SCORE_RULES.filter(r => !(e.disciplineScore||{})[r.key]).forEach(r => {
+        missedRuleCounts[r.label] = (missedRuleCounts[r.label] || 0) + 1;
+      });
+    });
+    const topMissed = Object.entries(missedRuleCounts).sort((a,b) => b[1]-a[1]).slice(0,3).map(([r,c]) => `${r} (${c}x)`);
+
+    // Pattern: win rate by entry type
+    const entryTypeStats = {};
+    history.forEach(e => {
+      if (!e.entryType) return;
+      if (!entryTypeStats[e.entryType]) entryTypeStats[e.entryType] = { w:0, t:0 };
+      entryTypeStats[e.entryType].t++;
+      if (e.result === "WIN") entryTypeStats[e.entryType].w++;
+    });
+    const entryTypeStr = Object.entries(entryTypeStats).map(([t,s]) => `${t}: ${Math.round(s.w/s.t*100)}% WR (${s.t} trades)`).join(", ");
+
+    // Recurring mistakes from loss notes
+    const lossNotes = losses.map(e => e.whatWentWrong).filter(Boolean).slice(-5).join(" | ");
+
+    // Same mistake pattern on this trade
+    const sameWrong = entry.whatWentWrong && losses.filter(e =>
+      e.id !== entry.id && e.whatWentWrong &&
+      e.whatWentWrong.toLowerCase().split(" ").filter(w => w.length > 4)
+        .some(w => entry.whatWentWrong.toLowerCase().includes(w))
+    ).length;
+
+    historyContext = `
+TRADER HISTORY (last ${history.length} trades):
+Win rate: ${winRate}% | ${wins.length}W ${losses.length}L
+Top missed rules: ${topMissed.length ? topMissed.join(", ") : "none recurring"}
+Entry type performance: ${entryTypeStr || "not enough data"}
+Recent loss notes: ${lossNotes || "none"}
+${sameWrong > 0 ? `⚠️ This mistake appears in ${sameWrong} previous loss(es)` : ""}`.trim();
+  }
+
+  const prompt = planText
+    ? `Coach me on this trade vs my plan. 3 bullets, 1 sentence each.
+
+PLAN:
+${planText.slice(0,600)}
+
+${historyContext ? historyContext + "\n\n" : ""}TRADE: ${tradeContext}
+
+✓ what I did well | ✗ what to improve | → one key takeaway`
+    : `Coach me on this trade. 3 bullets, 1 sentence each.
+
+${historyContext ? historyContext + "\n\n" : ""}TRADE: ${tradeContext}
+
+✓ what went well | ✗ what to improve | → one key takeaway`;
+
+  return callAI("claude-sonnet-4-20250514", 300, [{ role: "user", content: prompt }], apiKey, provider, geminiKey);
+}
+
+async function getWeeklyReview(weekEntries, planPDF, apiKey, provider, geminiKey, settings) {
+  const wins = weekEntries.filter(e => e.result === "WIN");
+  const losses = weekEntries.filter(e => e.result === "LOSS");
+  const winRate = weekEntries.length ? Math.round(wins.length/weekEntries.length*100) : 0;
+  const totalPnL = weekEntries.reduce((s, e) => s + pointsToDollars(parseFloat(e.tradePipCount)||0, e.instrument, e.lotSize, settings), 0);
+  const avgDisc = weekEntries.length
+    ? Math.round(weekEntries.reduce((s,e) => s + calcScore(e.disciplineScore || {}), 0) / weekEntries.length * 10) / 10
+    : 0;
+
+  const tradeSummary = weekEntries.map((e, i) => {
+    const missed = SCORE_RULES.filter(r=>!(e.disciplineScore||{})[r.key]).map(r=>r.label);
+    return `${e.instrument} ${e.direction} | ${e.session} | ${e.result} | ${e.tradePipCount||"—"}pts | RR ${e.rrRatio?"1:"+e.rrRatio:"—"} | Wrong: ${e.whatWentWrong||"—"} | Missed rules: ${missed.length?missed.join(", "):"none"}`;
+  }).join("\n");
+
+  const prompt = planPDF
+    ? `Trading coach. Weekly review vs plan. Max 200 words, be direct.
+
+PLAN: ${planPDF}
+
+WEEK: ${weekEntries.length} trades | ${wins.length}W ${losses.length}L | ${winRate}% WR | ${fmtDollar(totalPnL)} | Avg discipline ${avgDisc}/6
+${tradeSummary}
+
+Format:
+📊 [1 sentence summary]
+✓ [what worked]
+✗ [main problem]
+🎯 [one focus for next week]`
+    : `Trading coach. Weekly review, max 150 words.
+
+WEEK: ${weekEntries.length} trades | ${wins.length}W ${losses.length}L | ${winRate}% WR | ${fmtDollar(totalPnL)}
+${tradeSummary}
+
+📊 Summary ✓ Worked ✗ Didn't work 🎯 Next week focus`;
+
+  return callAI("claude-sonnet-4-20250514", 400, [{ role: "user", content: prompt }], apiKey, provider, geminiKey);
+}
+
+// ── DISCIPLINE SCORE ─────────────────────────────────────────────────────────
+const SCORE_RULES = [
+  { key: "followedEntry",    label: "Followed entry rules"                    },
+  { key: "followedRisk",     label: "Followed risk rules"                     },
+  { key: "predefinedTP",     label: "Predefined all TPs"                      },
+  { key: "noSizeEscalation", label: "No size escalation"                      },
+  { key: "stoppedMaxLosses", label: "Appropriate SL (50–80 pts)"              },
+  { key: "stoppedConsecLoss",label: "Stopped after B2B losses"                },
+  { key: "noConsecLosses",   label: "No B2B losses today", hidden: true       },
+];
+
+// For scoring, either stoppedConsecLoss OR noConsecLosses counts as the 6th point
+function calcScore(disciplineScore) {
+  if (!disciplineScore) return 0;
+  const base = SCORE_RULES.filter(r => !r.hidden && r.key !== "stoppedConsecLoss" && disciplineScore[r.key]).length;
+  const b2b = (disciplineScore.stoppedConsecLoss || disciplineScore.noConsecLosses) ? 1 : 0;
+  return base + b2b;
+}
+
+// Unified score for any entry — uses V3 rules if new trade, legacy calcScore if old
+// Uses snapshotRules (rules at time of logging) if available, falls back to current settings rules
+function calcEntryScore(entry, disciplineRules) {
+  const isLegacy = Object.values(entry.disciplineScore || {}).some(Boolean);
+  if (isLegacy) {
+    const pts = calcScore(entry.disciplineScore);
+    return { pts, max: 6 };
+  }
+  const rules = entry.snapshotRules || disciplineRules || [];
+  if (!rules.length) return { pts: 0, max: 0 };
+  // Only count rules that were actually answered (yes or no) — unanswered don't count
+  const answered = rules.filter(r => (entry.tradeRules || {})[r.id] !== undefined);
+  if (!answered.length) return { pts: 0, max: 0 };
+  const yes = answered.filter(r => (entry.tradeRules || {})[r.id] === true).length;
+  return { pts: yes, max: answered.length };
+}
+
+function calcWeekScore(weekEntries, disciplineRules) {
+  if (!weekEntries.length) return null;
+  const totals = weekEntries.reduce((s, e) => {
+    const { pts, max } = calcEntryScore(e, disciplineRules);
+    return { pts: s.pts + pts, max: s.max + max };
+  }, { pts: 0, max: 0 });
+  if (!totals.max) return null;
+  return { total: totals.pts, max: totals.max, pct: Math.round(totals.pts / totals.max * 100) };
+}
+
+function scoreColor(pct) {
+  if (pct >= 80) return "#22c55e";
+  if (pct >= 60) return "#f59e0b";
+  return "#ef4444";
+}
+
+// ── DAILY DEBRIEF MODAL ───────────────────────────────────────────────────────
+function DailyDebriefModal({ date, entries, settings, onClose }) {
+  const rules = settings.disciplineRules || [];
+  const confluences = settings.confluenceList && settings.confluenceList.length > 0
+    ? settings.confluenceList
+    : [
+        { id: "c1", label: settings.confluence1 || "HTF bias aligned" },
+        { id: "c2", label: settings.confluence2 || "Key level" },
+        { id: "c3", label: settings.confluence3 || "Candlestick confirmation" },
+      ].filter(c => c.label);
+
+  // Load saved debrief or init fresh
+  const STORAGE_KEY_DEBRIEF = `debrief_${date}`;
+  const [debrief, setDebrief] = useState(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY_DEBRIEF);
+      if (saved) return JSON.parse(saved);
+    } catch {}
+    return {
+      marketBias: "", sessionFeel: "", newsEvents: "",
+      psychScores: {}, // weakPointId -> 1-5
+      coachingQ: { q1: "", q2: "", q3: "", q4: "", q5: "" },
+      sessionGrade: "", tomorrowFocus: "",
+      tradeNotes: {}, // tradeId -> { confluenceReasons, entryRationale, learned }
+    };
+  });
+
+  function setD(k, v) {
+    setDebrief(p => {
+      const updated = { ...p, [k]: v };
+      try { localStorage.setItem(STORAGE_KEY_DEBRIEF, JSON.stringify(updated)); } catch {}
+      return updated;
+    });
+  }
+  function setNested(k, sub, v) {
+    setDebrief(p => {
+      const updated = { ...p, [k]: { ...p[k], [sub]: v } };
+      try { localStorage.setItem(STORAGE_KEY_DEBRIEF, JSON.stringify(updated)); } catch {}
+      return updated;
+    });
+  }
+
+  // Rule compliance per rule across all trades
+  function ruleCompliance(ruleId) {
+    const tradeCount = entries.length;
+    if (!tradeCount) return null;
+    const yesCount = entries.filter(e => (e.tradeRules || {})[ruleId] === true).length;
+    const noCount  = entries.filter(e => (e.tradeRules || {})[ruleId] === false).length;
+    const answered = yesCount + noCount;
+    if (!answered) return null;
+    return { yes: yesCount, no: noCount, total: answered, tradeCount };
+  }
+
+  // Confluence compliance per confluence across all trades
+  function confluenceCompliance(confId) {
+    return entries.map(e => !!(e.confluenceChecklist || {})[confId]);
+  }
+
+  const dayPnL = entries.reduce((s, e) => s + pointsToDollars(parseFloat(e.tradePipCount) || 0, e.instrument, e.lotSize), 0);
+  const dayPts = entries.reduce((s, e) => s + (parseFloat(e.tradePipCount) || 0), 0);
+
+  const WEAK_POINTS = [
+    { id: "wp1", label: "Cutting Winners Early" },
+    { id: "wp2", label: "Overtrading / Boredom Trades" },
+    { id: "wp3", label: "Hesitating on Valid Setups" },
+    { id: "wp4", label: "Revenge Trading After Losses" },
+  ];
+
+  const COACHING_QUESTIONS = [
+    { id: "q1", label: "Was there a moment today where you felt the urge to deviate from your plan? What happened?" },
+    { id: "q2", label: "If you cut a winner early — what was the fear? Write it out." },
+    { id: "q3", label: "Did you hesitate on a valid setup? What would you do differently next time?" },
+    { id: "q4", label: "Did you take any trade you cannot fully justify with your confluences?" },
+    { id: "q5", label: "What is the ONE thing you will do differently in tomorrow's session?" },
+  ];
+
+  const psychTotal = Object.values(debrief.psychScores).reduce((s, v) => s + (v || 0), 0);
+  const psychMax = WEAK_POINTS.length * 5;
+
+  const sectionStyle = { marginBottom: 28, paddingBottom: 28, borderBottom: `1px solid ${C.border}` };
+  const labelStyle = { fontSize: 10, color: "#a78bfa", textTransform: "uppercase", letterSpacing: 2, fontWeight: 700, marginBottom: 12 };
+  const inputSt = { background: C.bg, border: `1px solid ${C.border}`, borderRadius: 6, color: C.text, padding: "8px 12px", fontSize: 13, fontFamily: "inherit", outline: "none", width: "100%", boxSizing: "border-box", colorScheme: "dark" };
+
+  async function exportPDF() {
+    const dateStr = new Date(date + "T12:00:00").toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+    const instruments = [...new Set(entries.map(e => e.instrument).filter(Boolean))].join(", ") || "—";
+    const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+      body { font-family: 'Segoe UI', sans-serif; color: #1a1a1a; max-width: 800px; margin: 0 auto; padding: 32px; font-size: 13px; }
+      h1 { font-size: 22px; font-weight: 800; margin-bottom: 4px; }
+      h2 { font-size: 13px; color: #555; font-weight: 400; margin-bottom: 32px; }
+      h3 { font-size: 11px; text-transform: uppercase; letter-spacing: 2px; color: #7c3aed; font-weight: 700; margin: 24px 0 12px; }
+      table { width: 100%; border-collapse: collapse; margin-bottom: 16px; }
+      th, td { border: 1px solid #ddd; padding: 8px 12px; text-align: left; font-size: 12px; }
+      th { background: #f5f5f5; font-weight: 700; }
+      .win { color: #16a34a; font-weight: 700; }
+      .loss { color: #dc2626; font-weight: 700; }
+      .pnl { font-size: 20px; font-weight: 800; }
+      .grade-box { display: inline-block; padding: 4px 16px; border-radius: 6px; font-weight: 700; background: #7c3aed22; color: #7c3aed; font-size: 16px; }
+      textarea-val { white-space: pre-wrap; background: #f9f9f9; border: 1px solid #ddd; border-radius: 6px; padding: 10px 14px; min-height: 40px; }
+      .qa { background: #f9f9f9; border-left: 3px solid #7c3aed; padding: 10px 14px; margin-bottom: 10px; border-radius: 0 6px 6px 0; }
+    </style></head><body>
+      <h1>📋 Daily Trading Debrief</h1>
+      <h2>${dateStr} · ${instruments} · ${entries.length} trade${entries.length !== 1 ? "s" : ""}</h2>
+
+      <h3>1. Session Overview</h3>
+      <table><tr><th>Market Bias (HTF)</th><td>${debrief.marketBias || "—"}</td><th>Session Feel</th><td>${debrief.sessionFeel || "—"}</td></tr>
+      <tr><th>News Events</th><td>${debrief.newsEvents || "—"}</td><th>Total Trades</th><td>${entries.length}</td></tr></table>
+
+      <h3>2. Trade Log</h3>
+      <table><tr><th>Time</th><th>Instrument</th><th>Direction</th><th>Entry</th><th>TP</th><th>SL (pts)</th><th>Result</th><th>P&L</th></tr>
+      ${entries.map(e => `<tr>
+        <td>${fmtTime12(e.dateTime)}</td>
+        <td>${e.instrument||"—"}</td>
+        <td>${e.direction||"—"}</td>
+        <td>${e.entryPrice||"—"}</td>
+        <td>${e.tpPrice||"—"}</td>
+        <td>${e.riskPips||"—"}</td>
+        <td class="${e.result==="WIN"?"win":"loss"}">${e.result||"—"}</td>
+        <td class="${pointsToDollars(parseFloat(e.tradePipCount)||0,e.instrument,e.lotSize)>=0?"win":"loss"}">${fmtDollar(pointsToDollars(parseFloat(e.tradePipCount)||0,e.instrument,e.lotSize))}</td>
+      </tr>`).join("")}</table>
+
+      <h3>3. Confluence Check</h3>
+      <table><tr><th>Confluence</th>${entries.map((_,i)=>`<th>Trade ${i+1}</th>`).join("")}</tr>
+      ${confluences.map(c=>`<tr><td><strong>${c.label}</strong></td>${entries.map(e=>`<td style="text-align:center">${(e.confluenceChecklist||{})[c.id]?"✓":"✗"}</td>`).join("")}</tr>`).join("")}</table>
+
+      <h3>4. Psychological Check-In</h3>
+      <table><tr><th>Weak Point</th><th>Score (1–5)</th></tr>
+      ${WEAK_POINTS.map(w=>`<tr><td>${w.label}</td><td>${debrief.psychScores[w.id]||"—"}/5</td></tr>`).join("")}
+      <tr><td><strong>Total Discipline Score</strong></td><td><strong>${psychTotal}/${psychMax}</strong></td></tr></table>
+
+      <h3>5. Rule Compliance</h3>
+      <table><tr><th>Rule</th><th>Compliance</th></tr>
+      ${rules.map(r=>{ const c=ruleCompliance(r.id); return `<tr><td>${r.label}</td><td>${c?`${c.yes}/${c.total} trades`:"—"}</td></tr>`; }).join("")}</table>
+
+      <h3>6. Coaching Questions</h3>
+      ${COACHING_QUESTIONS.map(q=>`<div style="margin-bottom:12px"><strong style="font-size:11px;color:#555">Q: ${q.label}</strong><div class="qa">${debrief.coachingQ[q.id]||"—"}</div></div>`).join("")}
+
+      <h3>7. Daily Summary</h3>
+      <table>
+        <tr><th>Net P&L</th><td class="${dayPnL>=0?"win":"loss"} pnl">${fmtDollar(dayPnL)}</td></tr>
+        <tr><th>Discipline Score</th><td>${psychTotal}/${psychMax}</td></tr>
+        <tr><th>Session Grade</th><td>${debrief.sessionGrade?"<span class='grade-box'>"+debrief.sessionGrade+"</span>":"—"}</td></tr>
+        <tr><th>Tomorrow's Focus</th><td>${debrief.tomorrowFocus||"—"}</td></tr>
+      </table>
+      ${entries.length > 0 ? `
+      <h3>8. Trade Deep Dive</h3>
+      ${[...entries].sort((a,b)=>(a.dateTime||"").localeCompare(b.dateTime||"")).map((e, i) => {
+        const pnl = pointsToDollars(parseFloat(e.tradePipCount)||0, e.instrument, e.lotSize, settings);
+        const tn = (debrief.tradeNotes||{})[e.id] || {};
+        const tradeConfs = confluences.filter(c => !!(e.confluenceChecklist||{})[c.id]);
+        const tradeScreenshots = (e.screenshots||[]).filter(s => s.data);
+        return `
+          <div style="border:1px solid ${pnl>=0?"#00e5a0":"#ff4d6d"}33;border-radius:10px;margin-bottom:20px;overflow:hidden;">
+            <div style="background:${pnl>=0?"#00e5a011":"#ff4d6d11"};padding:12px 16px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+                <strong>Trade ${i+1}: ${e.instrument} ${e.direction} · ${fmtTime12(e.dateTime)}</strong>
+                <span style="font-weight:800;color:${pnl>=0?"#16a34a":"#dc2626"}">${fmtDollar(pnl)} · RR ${e.rrRatio?"1:"+e.rrRatio:"—"}</span>
+              </div>
+              <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px">
+                <div style="background:#fff;border-radius:6px;padding:6px 10px;text-align:center"><div style="font-size:9px;color:#888;text-transform:uppercase;letter-spacing:1px">Entry</div><div style="font-weight:700;font-size:13px">${e.entryPrice||"—"}</div></div>
+                <div style="background:#fff;border-radius:6px;padding:6px 10px;text-align:center"><div style="font-size:9px;color:#888;text-transform:uppercase;letter-spacing:1px">TP</div><div style="font-weight:700;font-size:13px;color:#16a34a">${e.tpPrice||"—"}</div></div>
+                <div style="background:#fff;border-radius:6px;padding:6px 10px;text-align:center"><div style="font-size:9px;color:#888;text-transform:uppercase;letter-spacing:1px">SL</div><div style="font-weight:700;font-size:13px;color:#dc2626">${e.slPrice||"—"}</div></div>
+                <div style="background:#fff;border-radius:6px;padding:6px 10px;text-align:center"><div style="font-size:9px;color:#888;text-transform:uppercase;letter-spacing:1px">Exit</div><div style="font-weight:700;font-size:13px;color:${pnl>=0?"#16a34a":"#dc2626"}">${e.exitPrice||"—"}</div></div>
+              </div>
+            </div>
+            <div style="padding:14px 16px;">
+              ${tradeScreenshots.length ? `
+                <div style="margin-bottom:16px">
+                  <strong style="font-size:11px;color:#7c3aed;text-transform:uppercase;letter-spacing:2px">Chart Screenshots</strong>
+                  <div style="display:grid;grid-template-columns:repeat(${Math.min(tradeScreenshots.length, 2)}, 1fr);gap:8px;margin-top:8px">
+                    ${tradeScreenshots.map(s => `
+                      <div style="position:relative;border-radius:6px;overflow:hidden;border:1px solid #e5e7eb">
+                        <img src="${s.data}" style="width:100%;display:block;max-height:200px;object-fit:contain;background:#000" />
+                        <div style="background:rgba(0,0,0,0.6);color:#fff;font-size:10px;padding:3px 8px;text-align:center">${s.label}</div>
+                      </div>
+                    `).join("")}
+                  </div>
+                </div>
+              ` : ""}
+              ${tradeConfs.length ? `
+                <div style="margin-bottom:12px">
+                  <strong style="font-size:11px;color:#7c3aed;text-transform:uppercase;letter-spacing:2px">Confluence Reasoning</strong>
+                  ${tradeConfs.map(c => `
+                    <div style="margin-top:8px">
+                      <div style="font-size:12px;font-weight:700;color:#16a34a">✓ ${c.label}</div>
+                      <div style="background:#f9f9f9;border-radius:6px;padding:8px 12px;margin-top:4px;font-size:12px;min-height:30px">${((tn.confluenceReasons||{})[c.id])||"—"}</div>
+                    </div>
+                  `).join("")}
+                </div>
+              ` : ""}
+              ${tn.entryRationale ? `<div style="margin-bottom:10px"><strong style="font-size:11px;color:#7c3aed;text-transform:uppercase;letter-spacing:2px">Entry Rationale</strong><div style="background:#f9f9f9;border-radius:6px;padding:8px 12px;margin-top:4px;font-size:12px">${tn.entryRationale}</div></div>` : ""}
+              ${tn.learned ? `<div><strong style="font-size:11px;color:#7c3aed;text-transform:uppercase;letter-spacing:2px">What I Learned</strong><div style="background:#f9f9f9;border-radius:6px;padding:8px 12px;margin-top:4px;font-size:12px">${tn.learned}</div></div>` : ""}
+            </div>
+          </div>
+        `;
+      }).join("")}
+      ` : ""}
+
+      <p style="font-size:11px;color:#888;text-align:center;margin-top:32px">Generated by Trading Journal · ${dateStr}</p>
+    </body></html>`;
+
+    if (IS_ELECTRON && window.electronAPI?.printPDF) {
+      window.electronAPI.printPDF(html);
+    } else {
+      const blob = new Blob([html], { type: "text/html" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `debrief_${date}.html`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  function exportHTML() {
+    const dateStr = new Date(date + "T12:00:00").toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+    const sortedEntries = [...entries].sort((a, b) => (a.dateTime || "").localeCompare(b.dateTime || ""));
+    const rules = settings?.disciplineRules || [];
+
+    // Section 1 — Session Overview
+    const sec1 = `
+      <div class="section">
+        <div class="sec-title">1. Session Overview</div>
+        <table class="info-table">
+          <tr><th>Date</th><td>${dateStr}</td><th>Market Bias</th><td>${debrief.marketBias||"—"}</td></tr>
+          <tr><th>Session Feel</th><td>${debrief.sessionFeel||"—"}</td><th>News Events</th><td>${debrief.newsEvents||"—"}</td></tr>
+        </table>
+      </div>`;
+
+    // Section 2 — Trade Log
+    const sec2 = `
+      <div class="section">
+        <div class="sec-title">2. Trade Log</div>
+        <table class="data-table">
+          <tr><th>#</th><th>Time</th><th>Instrument</th><th>Direction</th><th>Result</th><th>Pts</th><th>P&L</th><th>RR</th></tr>
+          ${sortedEntries.map((e,i) => {
+            const pnl = pointsToDollars(parseFloat(e.tradePipCount)||0, e.instrument, e.lotSize, settings);
+            return `<tr>
+              <td>${i+1}</td><td>${fmtTime12(e.dateTime)}</td><td>${e.instrument}</td>
+              <td style="color:${e.direction==='BUY'?'#22c55e':'#ef4444'};font-weight:700">${e.direction}</td>
+              <td style="color:${e.result==='WIN'?'#22c55e':'#ef4444'};font-weight:700">${e.result||"—"}</td>
+              <td style="font-family:monospace">${e.tradePipCount?(parseFloat(e.tradePipCount)>0?"+":"")+e.tradePipCount:"—"}</td>
+              <td style="font-family:monospace;color:${pnl>=0?'#22c55e':'#ef4444'};font-weight:700">${fmtDollar(pnl)}</td>
+              <td>${e.rrRatio?"1:"+e.rrRatio:"—"}</td>
+            </tr>`;
+          }).join("")}
+          <tr style="font-weight:800;border-top:2px solid #333">
+            <td colspan="5">Total</td>
+            <td style="font-family:monospace">${dayPts>=0?"+":""}${round2(dayPts)}</td>
+            <td style="font-family:monospace;color:${dayPnL>=0?'#22c55e':'#ef4444'}">${fmtDollar(dayPnL)}</td>
+            <td>—</td>
+          </tr>
+        </table>
+      </div>`;
+
+    // Section 3 — Confluence Check
+    const sec3 = confluences.length ? `
+      <div class="section">
+        <div class="sec-title">3. Confluence Check</div>
+        <table class="data-table">
+          <tr><th>Confluence</th>${sortedEntries.map((_,i)=>`<th>T${i+1}</th>`).join("")}</tr>
+          ${confluences.map(c=>`<tr><td>${c.label}</td>${sortedEntries.map(e=>{
+            const v = !!(e.confluenceChecklist||{})[c.id];
+            return `<td style="text-align:center;color:${v?'#22c55e':'#555'}">${v?"✓":"✗"}</td>`;
+          }).join("")}</tr>`).join("")}
+        </table>
+      </div>` : "";
+
+    // Section 4 — Psychological Check-In
+    const sec4 = `
+      <div class="section">
+        <div class="sec-title">4. Psychological Check-In</div>
+        <table class="data-table">
+          ${WEAK_POINTS.map(wp => {
+            const score = debrief.psychScores[wp.id] || 0;
+            return `<tr><td>${wp.label}</td><td><span class="score-pill" style="background:${score>=4?'#16a34a33':score>=2?'#92400033':'#7c1d1d33'};color:${score>=4?'#22c55e':score>=2?'#f59e0b':'#ef4444'}">${score}/5</span></td></tr>`;
+          }).join("")}
+          <tr style="font-weight:700"><td>Total</td><td>${psychTotal}/${psychMax}</td></tr>
+        </table>
+      </div>`;
+
+    // Section 5 — Rule Compliance
+    const sec5 = rules.length ? `
+      <div class="section">
+        <div class="sec-title">5. Rule Compliance</div>
+        <table class="data-table">
+          ${rules.map(r => {
+            const c = ruleCompliance(r.id);
+            const pct = c ? Math.round(c.yes/c.total*100) : null;
+            return `<tr><td>${r.label}</td><td>${c ? `<span class="score-pill" style="background:${pct>=80?'#16a34a33':pct>=50?'#92400033':'#7c1d1d33'};color:${pct>=80?'#22c55e':pct>=50?'#f59e0b':'#ef4444'}">${c.yes}/${c.total} trades</span>` : "—"}</td></tr>`;
+          }).join("")}
+        </table>
+      </div>` : "";
+
+    // Section 6 — Coaching Questions
+    const sec6 = `
+      <div class="section">
+        <div class="sec-title">6. Coaching Questions</div>
+        ${COACHING_QUESTIONS.map(q => `
+          <div class="q-block">
+            <div class="q-label">${q.label}</div>
+            <div class="q-answer">${(debrief.coachingQ||{})[q.id] || "<em style='color:#555'>No answer entered</em>"}</div>
+          </div>
+        `).join("")}
+      </div>`;
+
+    // Section 7 — Daily Summary
+    const sec7 = `
+      <div class="section">
+        <div class="sec-title">7. Daily Summary</div>
+        <div class="summary-grid">
+          <div class="summary-box"><div class="summary-label">Net P&L</div><div class="summary-val" style="color:${dayPnL>=0?'#22c55e':'#ef4444'}">${fmtDollar(dayPnL)}</div></div>
+          <div class="summary-box"><div class="summary-label">Net Pts</div><div class="summary-val" style="color:${dayPts>=0?'#22c55e':'#ef4444'}">${dayPts>=0?"+":""}${round2(dayPts)}</div></div>
+          <div class="summary-box"><div class="summary-label">Psych Score</div><div class="summary-val" style="color:#a78bfa">${psychTotal}/${psychMax}</div></div>
+          <div class="summary-box"><div class="summary-label">Session Grade</div><div class="summary-val" style="color:#a78bfa">${debrief.sessionGrade||"—"}</div></div>
+        </div>
+        ${debrief.tomorrowFocus ? `<div class="q-block" style="margin-top:12px"><div class="q-label">Tomorrow's Focus</div><div class="q-answer">${debrief.tomorrowFocus}</div></div>` : ""}
+      </div>`;
+
+    // Section 8 — Trade Deep Dive
+    const sec8 = `
+      <div class="section">
+        <div class="sec-title">8. Trade Deep Dive</div>
+        ${sortedEntries.map((e, i) => {
+          const pnl = pointsToDollars(parseFloat(e.tradePipCount)||0, e.instrument, e.lotSize, settings);
+          const tn = (debrief.tradeNotes||{})[e.id] || {};
+          const tradeConfs = confluences.filter(c => !!(e.confluenceChecklist||{})[c.id]);
+          const screenshots = (e.screenshots||[]).filter(s => s.data);
+          const pnlColor = pnl >= 0 ? "#22c55e" : "#ef4444";
+          return `
+            <div class="trade-block">
+              <div class="trade-header">
+                <div class="trade-header-top">
+                  <div style="display:flex;align-items:center;gap:12px">
+                    <div class="trade-num" style="background:${pnl>=0?"#dcfce720":"#fee2e220"};color:${pnlColor}">${i+1}</div>
+                    <div>
+                      <div class="trade-title">${e.instrument} <span style="color:${e.direction==="BUY"?"#22c55e":"#ef4444"}">${e.direction}</span></div>
+                      <div class="trade-meta">${fmtTime12(e.dateTime)} · ${e.session||"—"} · <span style="color:${e.result==="WIN"?"#22c55e":"#ef4444"};font-weight:700">${e.result||"—"}</span></div>
+                    </div>
+                  </div>
+                  <div style="text-align:right">
+                    <div class="trade-pnl" style="color:${pnlColor}">${fmtDollar(pnl)}</div>
+                    <div class="trade-meta">RR ${e.rrRatio?"1:"+e.rrRatio:"—"} · ${e.tradePipCount?(parseFloat(e.tradePipCount)>0?"+":"")+e.tradePipCount+" pts":"—"}</div>
+                  </div>
+                </div>
+                <div class="price-grid">
+                  <div class="price-box"><div class="price-label">Entry</div><div class="price-val">${e.entryPrice||"—"}</div></div>
+                  <div class="price-box"><div class="price-label">TP</div><div class="price-val" style="color:#22c55e">${e.tpPrice||"—"}</div></div>
+                  <div class="price-box"><div class="price-label">SL</div><div class="price-val" style="color:#ef4444">${e.slPrice||"—"}</div></div>
+                  <div class="price-box"><div class="price-label">Exit</div><div class="price-val" style="color:${pnlColor}">${e.exitPrice||"—"}</div></div>
+                </div>
+              </div>
+              <div class="trade-body">
+                ${screenshots.length ? `
+                  <div class="dl-label">Chart Screenshots</div>
+                  <div class="screenshot-grid">
+                    ${screenshots.map((s,si) => `
+                      <div class="screenshot-wrap" onclick="openLightbox('lb_${i}_${si}')">
+                        <img src="${s.data}" class="screenshot-thumb" />
+                        <div class="screenshot-label">${s.label} <span class="zoom-hint">🔍 click to enlarge</span></div>
+                      </div>
+                      <div id="lb_${i}_${si}" class="lightbox" onclick="this.style.display='none'">
+                        <div class="lightbox-inner" onclick="event.stopPropagation()">
+                          <button class="lb-close" onclick="document.getElementById('lb_${i}_${si}').style.display='none'">✕</button>
+                          <div class="lb-label">${s.label}</div>
+                          <img src="${s.data}" class="lightbox-img" />
+                        </div>
+                      </div>
+                    `).join("")}
+                  </div>
+                ` : ""}
+                ${tradeConfs.length ? `
+                  <div class="dl-label">Confluence Reasoning</div>
+                  ${tradeConfs.map(c => `
+                    <div class="conf-block">
+                      <div class="conf-label">✓ ${c.label}</div>
+                      <div class="conf-text">${((tn.confluenceReasons||{})[c.id])||"<em style='color:#555'>No notes entered</em>"}</div>
+                    </div>`).join("")}
+                ` : ""}
+                ${tn.entryRationale ? `<div class="dl-label">Entry Rationale</div><div class="note-box">${tn.entryRationale}</div>` : ""}
+                ${tn.learned ? `<div class="dl-label">What I Learned</div><div class="note-box">${tn.learned}</div>` : ""}
+              </div>
+            </div>`;
+        }).join("")}
+      </div>`;
+
+    const html = `<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Trading Debrief — ${dateStr}</title>
+<style>
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:'Segoe UI',sans-serif; background:#0a0c10; color:#e2e8f0; padding:32px; max-width:960px; margin:0 auto; font-size:13px; }
+  h1 { font-size:24px; font-weight:800; margin-bottom:4px; }
+  .date-sub { font-size:13px; color:#888; margin-bottom:32px; margin-top:4px; }
+  .section { background:#13151c; border:1px solid #1e2130; border-radius:12px; padding:20px 24px; margin-bottom:20px; }
+  .sec-title { font-size:10px; color:#a78bfa; text-transform:uppercase; letter-spacing:2px; font-weight:700; margin-bottom:14px; }
+  .info-table, .data-table { width:100%; border-collapse:collapse; }
+  .info-table th, .info-table td { padding:8px 12px; border:1px solid #1e2130; font-size:12px; }
+  .info-table th { background:#1a1d27; color:#888; width:100px; }
+  .data-table th { background:#1a1d27; color:#888; font-size:11px; padding:8px 12px; border:1px solid #1e2130; text-align:left; }
+  .data-table td { padding:8px 12px; border:1px solid #1e2130; font-size:12px; }
+  .score-pill { display:inline-block; padding:2px 10px; border-radius:20px; font-weight:700; font-size:11px; }
+  .summary-grid { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; }
+  .summary-box { background:#1a1d27; border-radius:8px; padding:12px; text-align:center; }
+  .summary-label { font-size:10px; color:#888; text-transform:uppercase; letter-spacing:1px; margin-bottom:4px; }
+  .summary-val { font-size:22px; font-weight:800; font-family:monospace; }
+  .q-block { margin-bottom:14px; }
+  .q-label { font-size:11px; color:#888; margin-bottom:5px; line-height:1.5; }
+  .q-answer { background:#1a1d27; border-radius:8px; padding:10px 14px; font-size:13px; color:#ccc; line-height:1.6; }
+  .trade-block { background:#1a1d27; border:1px solid #2a2d3a; border-radius:12px; margin-bottom:16px; overflow:hidden; }
+  .trade-header { background:#13151c; padding:16px 20px; border-bottom:1px solid #2a2d3a; }
+  .trade-header-top { display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:14px; }
+  .trade-num { width:34px; height:34px; border-radius:8px; display:flex; align-items:center; justify-content:center; font-weight:800; font-size:15px; flex-shrink:0; }
+  .trade-title { font-weight:700; font-size:15px; }
+  .trade-meta { font-size:11px; color:#888; margin-top:2px; }
+  .trade-pnl { font-size:20px; font-weight:800; font-family:monospace; }
+  .price-grid { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; }
+  .price-box { background:#0a0c10; border-radius:8px; padding:8px 12px; text-align:center; }
+  .price-label { font-size:9px; color:#888; text-transform:uppercase; letter-spacing:1px; margin-bottom:3px; }
+  .price-val { font-weight:700; font-size:13px; font-family:monospace; color:#e2e8f0; }
+  .trade-body { padding:16px 20px; }
+  .dl-label { font-size:10px; color:#7c3aed; text-transform:uppercase; letter-spacing:2px; font-weight:700; margin:14px 0 8px; }
+  .dl-label:first-child { margin-top:0; }
+  .screenshot-grid { display:grid; grid-template-columns:repeat(2,1fr); gap:10px; margin-bottom:4px; }
+  .screenshot-wrap { border-radius:8px; overflow:hidden; border:1px solid #2a2d3a; cursor:pointer; transition:border-color 0.2s; }
+  .screenshot-wrap:hover { border-color:#7c3aed; }
+  .screenshot-thumb { width:100%; height:220px; object-fit:contain; background:#000; display:block; }
+  .screenshot-label { background:rgba(0,0,0,0.8); color:#ccc; font-size:11px; padding:5px 10px; display:flex; justify-content:space-between; align-items:center; }
+  .zoom-hint { color:#7c3aed; font-size:10px; }
+  .lightbox { display:none; position:fixed; inset:0; background:rgba(0,0,0,0.95); z-index:9999; align-items:center; justify-content:center; }
+  .lightbox-inner { position:relative; max-width:95vw; max-height:95vh; }
+  .lb-close { position:absolute; top:-38px; right:0; background:#333; color:#fff; border:none; border-radius:6px; padding:5px 14px; cursor:pointer; font-size:16px; }
+  .lb-label { color:#aaa; font-size:12px; margin-bottom:8px; text-align:center; }
+  .lightbox-img { max-width:95vw; max-height:88vh; object-fit:contain; border-radius:8px; display:block; }
+  .conf-block { margin-bottom:10px; }
+  .conf-label { font-size:12px; font-weight:700; color:#22c55e; margin-bottom:4px; }
+  .conf-text, .note-box { background:#0a0c10; border-radius:8px; padding:10px 14px; font-size:13px; color:#ccc; line-height:1.6; }
+  .note-box { margin-bottom:4px; }
+</style>
+</head>
+<body>
+  <h1>Trading Day Review</h1>
+  <div class="date-sub">${dateStr} · ${entries.length} trade${entries.length!==1?"s":""} · <span style="color:${dayPnL>=0?"#22c55e":"#ef4444"};font-weight:700">${fmtDollar(dayPnL)}</span></div>
+  ${sec1}${sec2}${sec3}${sec4}${sec5}${sec6}${sec7}${sec8}
+  <p style="text-align:center;color:#333;font-size:11px;margin-top:24px">Generated by Trading Journal · ${dateStr}</p>
+  <script>
+    function openLightbox(id) { document.getElementById(id).style.display='flex'; }
+    document.addEventListener('keydown', e => { if(e.key==='Escape') document.querySelectorAll('.lightbox').forEach(lb=>lb.style.display='none'); });
+  </script>
+</body></html>`;
+
+    const blob = new Blob([html], { type: "text/html" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `debrief_${date}.html`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 3000);
+  }
+
+  return (
+    <div style={{ position: "fixed", inset: 0, background: "#000c", zIndex: 2000, display: "flex", alignItems: "flex-start", justifyContent: "center", overflowY: "auto", padding: "24px 16px" }}>
+      <div style={{ background: C.bg, border: `1px solid #7c3aed55`, borderRadius: 16, width: "100%", maxWidth: 760, padding: 32, position: "relative" }}>
+
+        {/* Header */}
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 28 }}>
+          <div>
+            <div style={{ fontSize: 11, color: "#a78bfa", textTransform: "uppercase", letterSpacing: 2, fontWeight: 700, marginBottom: 4 }}>📋 Daily Trading Debrief</div>
+            <div style={{ fontSize: 20, fontWeight: 800 }}>{new Date(date + "T12:00:00").toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</div>
+            <div style={{ fontSize: 13, color: C.muted, marginTop: 4 }}>{entries.length} trade{entries.length !== 1 ? "s" : ""} · <span style={{ color: dayPnL >= 0 ? C.accent : C.loss, fontWeight: 700 }}>{fmtDollar(dayPnL)}</span></div>
+          </div>
+          <div style={{ display: "flex", gap: 10 }}>
+            <button onClick={exportPDF} style={{ background: "#7c3aed22", border: "1px solid #7c3aed55", color: "#a78bfa", borderRadius: 8, padding: "8px 16px", cursor: "pointer", fontSize: 12, fontFamily: "inherit", fontWeight: 700 }}>⬇ Export PDF</button>
+            <button onClick={exportHTML} style={{ background: C.accentDim, border: `1px solid ${C.accent}55`, color: C.accent, borderRadius: 8, padding: "8px 16px", cursor: "pointer", fontSize: 12, fontFamily: "inherit", fontWeight: 700 }}>⬇ Export HTML</button>
+            <button onClick={onClose} style={{ background: "transparent", border: `1px solid ${C.border}`, color: C.muted, borderRadius: 8, padding: "8px 14px", cursor: "pointer", fontSize: 13, fontFamily: "inherit" }}>✕ Close</button>
+          </div>
+        </div>
+
+        {/* 1. Session Overview */}
+        <div style={sectionStyle}>
+          <div style={labelStyle}>1. Session Overview</div>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+            <div><div style={{ fontSize: 11, color: C.muted, marginBottom: 5 }}>Market Bias (HTF)</div>
+              <input value={debrief.marketBias} onChange={e => setD("marketBias", e.target.value)} placeholder="Bullish / Bearish / Ranging" style={inputSt} /></div>
+            <div><div style={{ fontSize: 11, color: C.muted, marginBottom: 5 }}>Session Feel</div>
+              <select value={debrief.sessionFeel} onChange={e => setD("sessionFeel", e.target.value)} style={{ ...inputSt, cursor: "pointer" }}>
+                <option value="">Select...</option>
+                {["Trending", "Choppy", "Slow", "Volatile", "Clean"].map(v => <option key={v}>{v}</option>)}
+              </select></div>
+            <div style={{ gridColumn: "1 / -1" }}><div style={{ fontSize: 11, color: C.muted, marginBottom: 5 }}>News Events</div>
+              <input value={debrief.newsEvents} onChange={e => setD("newsEvents", e.target.value)} placeholder="CPI, FOMC, NFP..." style={inputSt} /></div>
+          </div>
+        </div>
+
+        {/* 2. Trade Log */}
+        <div style={sectionStyle}>
+          <div style={labelStyle}>2. Trade Log</div>
+          <div style={{ overflowX: "auto" }}>
+            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+              <thead><tr style={{ borderBottom: `1px solid ${C.border}` }}>
+                {["Time", "Instrument", "Direction", "Entry", "TP", "SL (pts)", "Result", "P&L"].map(h => (
+                  <th key={h} style={{ padding: "8px 10px", textAlign: "left", color: C.muted, fontWeight: 600, fontSize: 11 }}>{h}</th>
+                ))}
+              </tr></thead>
+              <tbody>
+                {entries.map((e, i) => {
+                  const pnl = pointsToDollars(parseFloat(e.tradePipCount) || 0, e.instrument, e.lotSize);
+                  return (
+                    <tr key={i} style={{ borderBottom: `1px solid ${C.border}22` }}>
+                      <td style={{ padding: "8px 10px" }}>{fmtTime12(e.dateTime)}</td>
+                      <td style={{ padding: "8px 10px" }}>{e.instrument}</td>
+                      <td style={{ padding: "8px 10px", color: e.direction === "BUY" ? C.accent : C.loss }}>{e.direction}</td>
+                      <td style={{ padding: "8px 10px", fontFamily: "'DM Mono',monospace" }}>{e.entryPrice}</td>
+                      <td style={{ padding: "8px 10px", fontFamily: "'DM Mono',monospace" }}>{e.tpPrice}</td>
+                      <td style={{ padding: "8px 10px", fontFamily: "'DM Mono',monospace" }}>{e.riskPips}</td>
+                      <td style={{ padding: "8px 10px", color: e.result === "WIN" ? C.accent : C.loss, fontWeight: 700 }}>{e.result}</td>
+                      <td style={{ padding: "8px 10px", color: pnl >= 0 ? C.accent : C.loss, fontWeight: 700, fontFamily: "'DM Mono',monospace" }}>{fmtDollar(pnl)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {/* 3. Confluence Check */}
+        {confluences.length > 0 && entries.length > 0 && (
+          <div style={sectionStyle}>
+            <div style={labelStyle}>3. Confluence Check</div>
+            <div style={{ overflowX: "auto" }}>
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+                <thead><tr style={{ borderBottom: `1px solid ${C.border}` }}>
+                  <th style={{ padding: "8px 10px", textAlign: "left", color: C.muted, fontWeight: 600, fontSize: 11, minWidth: 160 }}>Confluence</th>
+                  {entries.map((_, i) => <th key={i} style={{ padding: "8px 10px", textAlign: "center", color: C.muted, fontWeight: 600, fontSize: 11 }}>Trade {i + 1}</th>)}
+                </tr></thead>
+                <tbody>
+                  {confluences.map(c => (
+                    <tr key={c.id} style={{ borderBottom: `1px solid ${C.border}22` }}>
+                      <td style={{ padding: "8px 10px", fontWeight: 600 }}>{c.label}</td>
+                      {entries.map((e, i) => {
+                        const checked = !!(e.confluenceChecklist || {})[c.id];
+                        return <td key={i} style={{ padding: "8px 10px", textAlign: "center", color: checked ? C.accent : C.loss, fontWeight: 700, fontSize: 15 }}>{checked ? "✓" : "✗"}</td>;
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* 4. Psychological Check-In */}
+        <div style={sectionStyle}>
+          <div style={labelStyle}>4. Psychological Check-In</div>
+          <div style={{ fontSize: 12, color: C.muted, marginBottom: 16 }}>Rate each weak point 1–5. 1 = failed completely, 5 = fully disciplined.</div>
+          {WEAK_POINTS.map(wp => {
+            const score = debrief.psychScores[wp.id] || 0;
+            return (
+              <div key={wp.id} style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 12, background: C.panel, borderRadius: 8, padding: "12px 16px" }}>
+                <div style={{ flex: 1, fontSize: 13, fontWeight: 600 }}>{wp.label}</div>
+                <div style={{ display: "flex", gap: 6 }}>
+                  {[1, 2, 3, 4, 5].map(n => (
+                    <button key={n} onClick={() => setNested("psychScores", wp.id, score === n ? 0 : n)}
+                      style={{ width: 32, height: 32, borderRadius: 6, border: `1px solid ${score >= n ? "#7c3aed" : C.border}`, background: score >= n ? "#7c3aed33" : "transparent", color: score >= n ? "#a78bfa" : C.muted, cursor: "pointer", fontWeight: 700, fontSize: 13 }}>
+                      {n}
+                    </button>
+                  ))}
+                </div>
+                <div style={{ fontSize: 12, color: C.muted, width: 36, textAlign: "right" }}>{score}/5</div>
+              </div>
+            );
+          })}
+          <div style={{ textAlign: "right", fontSize: 14, fontWeight: 700, color: "#a78bfa", marginTop: 8 }}>
+            Total: {psychTotal}/{psychMax}
+          </div>
+        </div>
+
+        {/* 5. Rule Compliance */}
+        {rules.length > 0 && (
+          <div style={sectionStyle}>
+            <div style={labelStyle}>5. Rule Compliance</div>
+            <div style={{ fontSize: 12, color: C.muted, marginBottom: 16 }}>Auto-filled from your trade entries. Shows how many trades each rule was followed on.</div>
+            {rules.map(r => {
+              const c = ruleCompliance(r.id);
+              const allGood = c && c.yes === c.total;
+              return (
+                <div key={r.id} style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 8, background: C.panel, borderRadius: 8, padding: "10px 16px" }}>
+                  <div style={{ flex: 1, fontSize: 13 }}>{r.label}</div>
+                  {c ? (
+                    <div style={{ fontSize: 13, fontWeight: 700, color: allGood ? C.accent : c.yes > 0 ? "#f59e0b" : C.loss, fontFamily: "'DM Mono',monospace" }}>
+                      {allGood ? "✓" : "✗"} {c.yes}/{c.total} trades
+                    </div>
+                  ) : (
+                    <div style={{ fontSize: 12, color: C.muted }}>Not logged</div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* 6. Coaching Questions */}
+        <div style={sectionStyle}>
+          <div style={labelStyle}>6. Coaching Questions</div>
+          {COACHING_QUESTIONS.map(q => (
+            <div key={q.id} style={{ marginBottom: 16 }}>
+              <div style={{ fontSize: 12, color: C.muted, marginBottom: 8, lineHeight: 1.6 }}><strong style={{ color: C.text }}>Q:</strong> {q.label}</div>
+              <textarea value={debrief.coachingQ[q.id] || ""} onChange={e => setNested("coachingQ", q.id, e.target.value)}
+                placeholder="Write honestly..." rows={3}
+                spellCheck={true} style={{ ...inputSt, resize: "vertical", lineHeight: 1.6 }} />
+            </div>
+          ))}
+        </div>
+
+        {/* 7. Daily Summary */}
+        <div>
+          <div style={labelStyle}>7. Daily Summary</div>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+            <div style={{ background: C.panel, borderRadius: 10, padding: 16, gridColumn: "1 / -1" }}>
+              <div style={{ display: "flex", justifyContent: "space-between" }}>
+                <div><div style={{ fontSize: 11, color: C.muted }}>Net P&L</div><div style={{ fontSize: 24, fontWeight: 800, fontFamily: "'DM Mono',monospace", color: dayPnL >= 0 ? C.accent : C.loss }}>{fmtDollar(dayPnL)}</div></div>
+                <div><div style={{ fontSize: 11, color: C.muted }}>Net Pts</div><div style={{ fontSize: 24, fontWeight: 800, fontFamily: "'DM Mono',monospace", color: dayPts >= 0 ? C.accent : C.loss }}>{dayPts >= 0 ? "+" : ""}{round2(dayPts)}</div></div>
+                <div><div style={{ fontSize: 11, color: C.muted }}>Psych Score</div><div style={{ fontSize: 24, fontWeight: 800, fontFamily: "'DM Mono',monospace", color: "#a78bfa" }}>{psychTotal}/{psychMax}</div></div>
+              </div>
+            </div>
+            <div>
+              <div style={{ fontSize: 11, color: C.muted, marginBottom: 6 }}>Session Grade</div>
+              <div style={{ display: "flex", gap: 8 }}>
+                {["A", "B", "C", "D"].map(g => (
+                  <button key={g} onClick={() => setD("sessionGrade", debrief.sessionGrade === g ? "" : g)}
+                    style={{ flex: 1, padding: "10px 0", borderRadius: 8, fontWeight: 700, fontSize: 16, cursor: "pointer", fontFamily: "inherit",
+                      background: debrief.sessionGrade === g ? "#7c3aed33" : "transparent",
+                      color: debrief.sessionGrade === g ? "#a78bfa" : C.muted,
+                      border: `1px solid ${debrief.sessionGrade === g ? "#7c3aed" : C.border}` }}>
+                    {g}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <div style={{ fontSize: 11, color: C.muted, marginBottom: 6 }}>Tomorrow's Focus</div>
+              <input value={debrief.tomorrowFocus} onChange={e => setD("tomorrowFocus", e.target.value)}
+                placeholder="One specific intention for tomorrow..." style={inputSt} />
+            </div>
+          </div>
+          <div style={{ marginTop: 20, background: "#7c3aed11", border: "1px solid #7c3aed33", borderRadius: 10, padding: "14px 18px", fontSize: 12, color: C.muted, lineHeight: 1.7, fontStyle: "italic", textAlign: "center" }}>
+            The goal of this debrief is not to judge yourself — it is to collect data. Patterns reveal themselves across sessions. Every honest entry makes you a better trader.
+          </div>
+        </div>
+
+        {/* 8. Trade Deep Dive */}
+        {entries.length > 0 && (
+          <div style={{ marginTop: 28 }}>
+            <div style={{ ...labelStyle, fontSize: 12, marginBottom: 20 }}>8. Trade Deep Dive</div>
+            <div style={{ fontSize: 12, color: C.muted, marginBottom: 20 }}>A detailed review of each trade — reasoning behind confluences, what you saw, and what you learned.</div>
+
+            {[...entries].sort((a, b) => (a.dateTime || "").localeCompare(b.dateTime || "")).map((e, tradeIdx) => {
+              const pnl = pointsToDollars(parseFloat(e.tradePipCount) || 0, e.instrument, e.lotSize);
+              const tradeNotes = (debrief.tradeNotes || {})[e.id] || {};
+              const confs = confluences.filter(c => !!(e.confluenceChecklist || {})[c.id]);
+              const screenshots = (e.screenshots || []).filter(s => s.data);
+
+              return (
+                <div key={e.id} style={{ background: C.panel, border: `1px solid ${pnl >= 0 ? C.accent+"33" : C.loss+"33"}`, borderRadius: 14, marginBottom: 20, overflow: "hidden" }}>
+                  {/* Trade header */}
+                  <div style={{ padding: "16px 20px", borderBottom: `1px solid ${C.border}` }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 12 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                        <div style={{ width: 32, height: 32, borderRadius: 8, background: pnl >= 0 ? C.accentDim : C.lossDim, display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 800, fontSize: 14, color: pnl >= 0 ? C.accent : C.loss, flexShrink: 0 }}>
+                          {tradeIdx + 1}
+                        </div>
+                        <div>
+                          <div style={{ fontWeight: 700, fontSize: 15 }}>{e.instrument} <span style={{ color: e.direction === "BUY" ? C.accent : C.loss }}>{e.direction}</span></div>
+                          <div style={{ fontSize: 12, color: C.muted }}>{fmtTime12(e.dateTime)} · {e.session}</div>
+                        </div>
+                      </div>
+                      <div style={{ textAlign: "right" }}>
+                        <div style={{ fontSize: 18, fontWeight: 800, fontFamily: "'DM Mono',monospace", color: pnl >= 0 ? C.accent : C.loss }}>{fmtDollar(pnl)}</div>
+                        <div style={{ fontSize: 12, color: C.muted }}>RR {e.rrRatio ? "1:"+e.rrRatio : "—"} · {e.tradePipCount ? (parseFloat(e.tradePipCount) > 0 ? "+" : "")+e.tradePipCount+" pts" : "—"}</div>
+                      </div>
+                    </div>
+                    {/* Price levels */}
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 8 }}>
+                      {[
+                        { label: "Entry", val: e.entryPrice, color: C.text },
+                        { label: "TP",    val: e.tpPrice,    color: C.accent },
+                        { label: "SL",    val: e.slPrice,    color: C.loss },
+                        { label: "Exit",  val: e.exitPrice,  color: e.result === "WIN" ? C.accent : C.loss },
+                      ].map(({ label, val, color }) => (
+                        <div key={label} style={{ background: C.bg, borderRadius: 8, padding: "8px 12px", textAlign: "center" }}>
+                          <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 1, marginBottom: 3 }}>{label}</div>
+                          <div style={{ fontSize: 14, fontWeight: 700, fontFamily: "'DM Mono',monospace", color }}>{val || "—"}</div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div style={{ padding: "16px 20px" }}>
+                    {/* Screenshots */}
+                    {screenshots.length > 0 && (
+                      <div style={{ marginBottom: 18 }}>
+                        <div style={{ fontSize: 10, color: "#a78bfa", textTransform: "uppercase", letterSpacing: 2, fontWeight: 700, marginBottom: 10 }}>Chart Screenshots</div>
+                        <div style={{ display: "grid", gridTemplateColumns: `repeat(${Math.min(screenshots.length, 4)}, 1fr)`, gap: 8 }}>
+                          {screenshots.map((s, si) => (
+                            <div key={si} style={{ position: "relative", borderRadius: 8, overflow: "hidden", aspectRatio: "16/9", background: "#000" }}>
+                              <img src={s.data} alt={s.label} style={{ width: "100%", height: "100%", objectFit: "contain" }} />
+                              <div style={{ position: "absolute", bottom: 0, left: 0, right: 0, background: "rgba(0,0,0,0.6)", padding: "3px 8px", fontSize: 10, color: "#fff" }}>{s.label}</div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Confluence reasoning */}
+                    {confs.length > 0 && (
+                      <div style={{ marginBottom: 18 }}>
+                        <div style={{ fontSize: 10, color: "#a78bfa", textTransform: "uppercase", letterSpacing: 2, fontWeight: 700, marginBottom: 12 }}>Confluence Reasoning</div>
+                        {confs.map(c => (
+                          <div key={c.id} style={{ marginBottom: 12 }}>
+                            <div style={{ fontSize: 12, fontWeight: 700, color: C.accent, marginBottom: 5, display: "flex", alignItems: "center", gap: 6 }}>
+                              <span style={{ color: C.accent }}>✓</span> {c.label}
+                            </div>
+                            <textarea
+                              value={(tradeNotes.confluenceReasons || {})[c.id] || ""}
+                              onChange={ev => setNested("tradeNotes", e.id, {
+                                ...tradeNotes,
+                                confluenceReasons: { ...(tradeNotes.confluenceReasons || {}), [c.id]: ev.target.value }
+                              })}
+                              spellCheck={true}
+                              placeholder={`Why was ${c.label} present? What did you see?`}
+                              rows={2}
+                              style={{ ...inputSt, resize: "vertical", lineHeight: 1.6, fontSize: 12 }}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Entry rationale */}
+                    <div style={{ marginBottom: 12 }}>
+                      <div style={{ fontSize: 10, color: "#a78bfa", textTransform: "uppercase", letterSpacing: 2, fontWeight: 700, marginBottom: 6 }}>Entry Rationale</div>
+                      <textarea
+                        value={tradeNotes.entryRationale || ""}
+                        onChange={ev => setNested("tradeNotes", e.id, { ...tradeNotes, entryRationale: ev.target.value })}
+                        spellCheck={true}
+                        placeholder="Why did you take this trade? What was the setup story?"
+                        rows={2}
+                        style={{ ...inputSt, resize: "vertical", lineHeight: 1.6, fontSize: 12 }}
+                      />
+                    </div>
+
+                    {/* What I learned */}
+                    <div>
+                      <div style={{ fontSize: 10, color: "#a78bfa", textTransform: "uppercase", letterSpacing: 2, fontWeight: 700, marginBottom: 6 }}>What I Learned</div>
+                      <textarea
+                        value={tradeNotes.learned || ""}
+                        onChange={ev => setNested("tradeNotes", e.id, { ...tradeNotes, learned: ev.target.value })}
+                        spellCheck={true}
+                        placeholder="What does this trade teach you? What would you do differently?"
+                        rows={2}
+                        style={{ ...inputSt, resize: "vertical", lineHeight: 1.6, fontSize: 12 }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ── PSYCHOLOGY VIEW ───────────────────────────────────────────────────────────
+const WEAK_POINT_QUESTIONS = [
+  { id: "q_cut", text: "Do you sometimes close winning trades before they hit your target, driven by fear of giving back profit?" },
+  { id: "q_over", text: "Do you find yourself taking trades out of boredom, or when there isn't a clear setup?" },
+  { id: "q_hes", text: "Do you hesitate on valid setups that meet all your criteria, then regret not taking them?" },
+  { id: "q_rev", text: "After a loss, do you feel the urge to immediately take another trade to 'get it back'?" },
+  { id: "q_fomo", text: "Do you chase price after missing an entry, entering at a worse level?" },
+  { id: "q_size", text: "Do you ever increase your position size after a loss, hoping to recover faster?" },
+];
+
+function PsychologyView({ entries, settings }) {
+  const PSYCH_KEY = "psychology_profile";
+  const INTRO_KEY = "psychology_redline_intro";
+  const DEFAULT_INTRO = "I trade with discipline and a defined edge. My edge only exists when I follow my rules. Everything outside my plan, or driven by emotion — is not my edge. This statement is a contract with myself. These are not guidelines. They are rules I have already agreed to.";
+
+  const [redLineIntro, setRedLineIntro] = useState(() => {
+    try { return localStorage.getItem(INTRO_KEY) || DEFAULT_INTRO; } catch { return DEFAULT_INTRO; }
+  });
+  function saveIntro(text) {
+    setRedLineIntro(text);
+    try { localStorage.setItem(INTRO_KEY, text); } catch {}
+  }
+
+  const [profile, setProfile] = useState(() => {
+    try { const s = localStorage.getItem(PSYCH_KEY); if (s) return JSON.parse(s); } catch {}
+    return null;
+  });
+  const [showQuestionnaire, setShowQuestionnaire] = useState(!profile);
+  const [showRedLine, setShowRedLine] = useState(false);
+  const [answers, setAnswers] = useState({});
+  const [generating, setGenerating] = useState(false);
+  const [activeWp, setActiveWp] = useState(null);
+  const [addingWp, setAddingWp] = useState(false);
+  const [customWpInput, setCustomWpInput] = useState("");
+  const [generatingWp, setGeneratingWp] = useState(false);
+
+  function saveProfile(p) {
+    setProfile(p);
+    try { localStorage.setItem(PSYCH_KEY, JSON.stringify(p)); } catch {}
+  }
+
+  async function generateWeakPoints() {
+    const yesAnswers = WEAK_POINT_QUESTIONS.filter(q => answers[q.id] === true);
+    if (!yesAnswers.length) { alert("Please answer Yes to at least one question to identify your weak points."); return; }
+    setGenerating(true);
+    try {
+      const prompt = `You are a professional trading coach. A trader has identified these psychological weak points through a questionnaire:
+
+${yesAnswers.map(q => `- ${q.text}`).join("\n")}
+
+For each weak point identified, generate a coaching profile in JSON format. Return ONLY a JSON array with no markdown or explanation.
+
+Format:
+[{
+  "id": "unique_id",
+  "label": "Short name (3-5 words)",
+  "rootCause": "2-3 sentences explaining the psychological root cause",
+  "warningSigns": ["sign 1", "sign 2", "sign 3", "sign 4"],
+  "coachingResponse": "3-4 paragraphs of specific, actionable coaching advice",
+  "mantra": "A short powerful phrase (under 15 words) the trader can repeat"
+}]`;
+
+      const result = await callAI(
+        "claude-sonnet-4-20250514", 2000,
+        [{ role: "user", content: prompt }],
+        settings.anthropicApiKey,
+        settings.aiProvider,
+        settings.geminiApiKey
+      );
+      const clean = result.replace(/```json|```/g, "").trim();
+      const weakPoints = JSON.parse(clean);
+      saveProfile({ weakPoints, createdAt: new Date().toISOString() });
+      setShowQuestionnaire(false);
+      setGenerating(false);
+    } catch (e) {
+      setGenerating(false);
+      alert("Could not generate coaching profile. Check your AI settings.");
+    }
+  }
+
+  async function addCustomWeakPoint() {
+    if (!customWpInput.trim()) return;
+    setGeneratingWp(true);
+    try {
+      const prompt = `You are a professional trading coach. A trader has described a psychological weak point:
+
+"${customWpInput.trim()}"
+
+Generate a coaching profile for this specific weak point in JSON format. Return ONLY a JSON object with no markdown or explanation.
+
+Format:
+{
+  "id": "custom_${Date.now()}",
+  "label": "Short name (3-5 words)",
+  "rootCause": "2-3 sentences explaining the psychological root cause",
+  "warningSigns": ["sign 1", "sign 2", "sign 3", "sign 4"],
+  "coachingResponse": "3-4 paragraphs of specific, actionable coaching advice tailored to this weak point",
+  "mantra": "A short powerful phrase (under 15 words) the trader can repeat"
+}`;
+
+      const result = await callAI(
+        "claude-sonnet-4-20250514", 1500,
+        [{ role: "user", content: prompt }],
+        settings.anthropicApiKey,
+        settings.aiProvider,
+        settings.geminiApiKey
+      );
+      const clean = result.replace(/```json|```/g, "").trim();
+      const newWp = JSON.parse(clean);
+      const updated = {
+        ...profile,
+        weakPoints: [...(profile?.weakPoints || []), newWp],
+      };
+      saveProfile(updated);
+      setCustomWpInput("");
+      setAddingWp(false);
+      setActiveWp((profile?.weakPoints || []).length); // open the new one
+      setGeneratingWp(false);
+    } catch (e) {
+      setGeneratingWp(false);
+      alert("Could not generate coaching for this weak point. Check your AI settings.");
+    }
+  }
+
+  function removeWeakPoint(i) {
+    if (!window.confirm("Remove this weak point from your profile?")) return;
+    const updated = {
+      ...profile,
+      weakPoints: (profile?.weakPoints || []).filter((_, idx) => idx !== i),
+    };
+    saveProfile(updated);
+    setActiveWp(null);
+  }
+
+  if (showQuestionnaire) {
+    return (
+      <div style={{ maxWidth: 640, margin: "0 auto", padding: "0 16px" }}>
+        <div style={{ marginBottom: 32 }}>
+          <div style={{ fontSize: 26, fontWeight: 800, marginBottom: 8 }}>🧠 Psychology Setup</div>
+          <div style={{ fontSize: 14, color: C.muted, lineHeight: 1.7 }}>
+            Answer honestly — this questionnaire identifies your psychological weak points and generates a personalised coaching profile. It only takes 2 minutes.
+          </div>
+        </div>
+        {WEAK_POINT_QUESTIONS.map(q => (
+          <div key={q.id} style={{ background: C.panel, border: `1px solid ${C.border}`, borderRadius: 12, padding: 20, marginBottom: 14 }}>
+            <div style={{ fontSize: 14, lineHeight: 1.6, marginBottom: 16 }}>{q.text}</div>
+            <div style={{ display: "flex", gap: 10 }}>
+              {[true, false].map(v => (
+                <button key={String(v)} onClick={() => setAnswers(p => ({ ...p, [q.id]: answers[q.id] === v ? undefined : v }))}
+                  style={{ flex: 1, padding: "10px 0", borderRadius: 8, fontWeight: 700, fontSize: 14, cursor: "pointer", fontFamily: "inherit",
+                    background: answers[q.id] === v ? (v ? C.accentDim : C.lossDim) : "transparent",
+                    color: answers[q.id] === v ? (v ? C.accent : C.loss) : C.muted,
+                    border: `1px solid ${answers[q.id] === v ? (v ? C.accent : C.loss) : C.border}` }}>
+                  {v ? "Yes" : "No"}
+                </button>
+              ))}
+            </div>
+          </div>
+        ))}
+        <button onClick={generateWeakPoints} disabled={generating || !Object.values(answers).some(v => v === true)}
+          style={{ width: "100%", padding: "14px 0", background: C.accent, color: C.bg, border: "none", borderRadius: 10, fontWeight: 700, fontSize: 15, cursor: generating ? "wait" : "pointer", fontFamily: "inherit", marginTop: 8, opacity: generating ? 0.7 : 1 }}>
+          {generating ? "⚡ Generating your coaching profile..." : "⚡ Generate My Coaching Profile"}
+        </button>
+        {profile && (
+          <button onClick={() => setShowQuestionnaire(false)} style={{ width: "100%", padding: "12px 0", background: "transparent", color: C.muted, border: `1px solid ${C.border}`, borderRadius: 10, fontWeight: 600, fontSize: 13, cursor: "pointer", fontFamily: "inherit", marginTop: 10 }}>
+            ← Back to my profile
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  if (!profile) return (
+    <div style={{ textAlign: "center", padding: "80px 16px" }}>
+      <div style={{ fontSize: 48, marginBottom: 16 }}>🧠</div>
+      <div style={{ fontSize: 20, fontWeight: 700, marginBottom: 8 }}>Set Up Your Psychology Profile</div>
+      <div style={{ color: C.muted, marginBottom: 24 }}>Answer a short questionnaire to get a personalised coaching profile.</div>
+      <button onClick={() => setShowQuestionnaire(true)} style={{ background: C.accent, color: C.bg, border: "none", borderRadius: 10, padding: "12px 32px", fontWeight: 700, fontSize: 14, cursor: "pointer", fontFamily: "inherit" }}>
+        Start Questionnaire
+      </button>
+    </div>
+  );
+
+  function exportRedLinePDF() {
+    const rules = settings?.disciplineRules || [];
+    const wps = profile?.weakPoints || [];
+    const today = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+
+    const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+      @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap');
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      body { font-family: 'Inter', 'Segoe UI', sans-serif; color: #1a1a2e; background: #fff; padding: 48px; max-width: 820px; margin: 0 auto; font-size: 13px; line-height: 1.6; }
+      h1 { font-size: 28px; font-weight: 800; letter-spacing: -0.5px; margin-bottom: 4px; }
+      .subtitle { font-size: 12px; color: #888; font-style: italic; margin-bottom: 8px; }
+      .intro-box { background: #f8f5ff; border-left: 4px solid #7c3aed; padding: 14px 18px; border-radius: 0 8px 8px 0; margin: 20px 0 32px; font-size: 13px; color: #444; line-height: 1.7; }
+      h2 { font-size: 11px; text-transform: uppercase; letter-spacing: 3px; color: #7c3aed; font-weight: 700; margin: 28px 0 14px; border-bottom: 1px solid #e5e7eb; padding-bottom: 6px; }
+      .rule-block { background: #f8f5ff; border: 1px solid #e9d5ff; border-radius: 10px; padding: 16px 20px; margin-bottom: 12px; display: flex; gap: 16px; align-items: flex-start; }
+      .rule-num { background: #7c3aed; color: #fff; width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 13px; flex-shrink: 0; margin-top: 1px; }
+      .rule-text { font-weight: 700; font-size: 13px; color: #1a1a2e; text-transform: uppercase; letter-spacing: 0.3px; }
+      .wp-block { background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 18px 20px; margin-bottom: 14px; }
+      .wp-title { font-weight: 800; font-size: 14px; color: #1a1a2e; margin-bottom: 10px; }
+      .wp-label { font-size: 10px; text-transform: uppercase; letter-spacing: 2px; color: #7c3aed; font-weight: 700; margin: 10px 0 5px; }
+      .wp-text { font-size: 12px; color: #444; line-height: 1.7; }
+      .warning { display: flex; gap: 8px; align-items: flex-start; margin-bottom: 5px; }
+      .warning::before { content: "⚠"; color: #dc2626; flex-shrink: 0; }
+      .mantra-box { background: #7c3aed22; border: 1px solid #7c3aed55; border-radius: 8px; padding: 12px 16px; text-align: center; margin-top: 12px; font-style: italic; font-weight: 700; color: #7c3aed; font-size: 14px; }
+      .spiral-box { background: #fff3f3; border: 1px solid #fca5a5; border-radius: 10px; padding: 16px 20px; margin-bottom: 14px; }
+      .commitment-box { background: #f0fdf4; border: 1px solid #86efac; border-radius: 10px; padding: 18px 20px; margin-top: 28px; }
+      .commitment-box p { font-style: italic; color: #166534; margin-bottom: 6px; font-size: 13px; }
+      .sig-line { display: flex; gap: 32px; margin-top: 20px; }
+      .sig-field { flex: 1; }
+      .sig-label { font-size: 10px; color: #888; text-transform: uppercase; letter-spacing: 2px; margin-bottom: 6px; }
+      .sig-line-draw { border-bottom: 1px solid #ccc; height: 28px; }
+      @media print { body { padding: 32px; } }
+    </style></head><body>
+
+      <h1>MY RED LINE STATEMENT</h1>
+      <div class="subtitle">Read this before every session. Read it again before any trade you are unsure about.</div>
+      <div class="subtitle">Print it. Keep it on your desk. These are the lines you do not cross.</div>
+
+      <div class="intro-box">${redLineIntro}</div>
+
+      <h2>The Non-Negotiables</h2>
+      ${rules.map((r, i) => `
+        <div class="rule-block">
+          <div class="rule-num">${i + 1}</div>
+          <div>
+            <div class="rule-text">${r.label}</div>
+          </div>
+        </div>
+      `).join("")}
+
+      <div class="spiral-box">
+        <strong>IF I FEEL THE URGE TO SPIRAL — I STOP.</strong> I close the platform. I walk away for at least 10 minutes. I return and ask: <em>"Am I trading my plan, or am I trading my feelings?"</em> If the answer is my feelings — the session is over. Spiralling is not a character flaw. It is a signal that something in my process needs attention. The review is the work.
+      </div>
+
+      ${wps.length ? `
+      <h2>My Psychological Weak Points & Coaching</h2>
+      ${wps.map(wp => `
+        <div class="wp-block">
+          <div class="wp-title">${wp.label}</div>
+          <div class="wp-label">Root Cause</div>
+          <div class="wp-text">${wp.rootCause}</div>
+          <div class="wp-label">Warning Signs</div>
+          ${(wp.warningSigns || []).map(s => `<div class="warning wp-text">${s}</div>`).join("")}
+          <div class="wp-label">Coaching Response</div>
+          <div class="wp-text" style="white-space:pre-wrap">${wp.coachingResponse}</div>
+          ${wp.mantra ? `<div class="mantra-box">"${wp.mantra}"</div>` : ""}
+        </div>
+      `).join("")}
+      ` : ""}
+
+      <h2>My Commitment</h2>
+      <div class="commitment-box">
+        <p>I did not build this trading plan to ignore it.</p>
+        <p>I built it when I was thinking clearly, and it represents the best version of my process.</p>
+        <p>When the market is moving and my emotions are loud — this plan is still right.</p>
+        <p style="font-weight:700;font-style:normal;color:#166534">I come back to it. Every time.</p>
+        <div class="sig-line">
+          <div class="sig-field">
+            <div class="sig-label">Signature</div>
+            <div class="sig-line-draw"></div>
+          </div>
+          <div class="sig-field">
+            <div class="sig-label">Date</div>
+            <div class="sig-line-draw" style="display:flex;align-items:flex-end;padding-bottom:2px;font-size:12px;color:#555">${today}</div>
+          </div>
+        </div>
+      </div>
+
+      <p style="text-align:center;color:#aaa;font-size:10px;margin-top:32px">Generated by Trading Journal · ${today}</p>
+    </body></html>`;
+
+    if (IS_ELECTRON && window.electronAPI?.printPDF) {
+      window.electronAPI.printPDF(html);
+    } else {
+      const blob = new Blob([html], { type: "text/html" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `red_line_statement_${new Date().toISOString().slice(0,10)}.html`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  return (
+    <div style={{ maxWidth: 720, margin: "0 auto", padding: "0 16px" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 28 }}>
+        <div>
+          <div style={{ fontSize: 26, fontWeight: 800, marginBottom: 4 }}>🧠 Psychology</div>
+          <div style={{ fontSize: 13, color: C.muted }}>Your personalised coaching profile · {profile.weakPoints?.length || 0} weak points identified</div>
+        </div>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button onClick={() => setShowRedLine(true)}
+            style={{ background: "#7c3aed22", border: "1px solid #7c3aed55", color: "#a78bfa", borderRadius: 8, padding: "8px 14px", cursor: "pointer", fontSize: 12, fontFamily: "inherit", fontWeight: 700 }}>
+            📄 Red Line Statement
+          </button>
+          <button onClick={exportRedLinePDF}
+            style={{ background: "transparent", border: "1px solid #7c3aed55", color: "#a78bfa", borderRadius: 8, padding: "8px 14px", cursor: "pointer", fontSize: 12, fontFamily: "inherit", fontWeight: 700 }}>
+            ⬇ PDF
+          </button>
+          <button onClick={() => setAddingWp(true)}
+            style={{ background: C.accentDim, border: `1px solid ${C.accent}55`, color: C.accent, borderRadius: 8, padding: "8px 14px", cursor: "pointer", fontSize: 12, fontFamily: "inherit", fontWeight: 700 }}>
+            + Add Weak Point
+          </button>
+          <button onClick={() => { setAnswers({}); setShowQuestionnaire(true); }}
+            style={{ background: "transparent", border: `1px solid ${C.border}`, color: C.muted, borderRadius: 8, padding: "8px 14px", cursor: "pointer", fontSize: 12, fontFamily: "inherit" }}>
+            ↺ Reset
+          </button>
+        </div>
+      </div>
+
+      {/* Add Custom Weak Point Modal */}
+      {addingWp && (
+        <div style={{ position: "fixed", inset: 0, background: "#000c", zIndex: 2000, display: "flex", alignItems: "center", justifyContent: "center", padding: 24 }}
+          onClick={() => setAddingWp(false)}>
+          <div onClick={e => e.stopPropagation()} style={{ background: C.bg, border: `1px solid #7c3aed55`, borderRadius: 16, padding: 28, width: "100%", maxWidth: 480 }}>
+            <div style={{ fontSize: 16, fontWeight: 800, marginBottom: 6 }}>+ Add a Weak Point</div>
+            <div style={{ fontSize: 13, color: C.muted, marginBottom: 20, lineHeight: 1.6 }}>
+              Describe a psychological challenge you face in trading. Be specific — the AI will generate personalised Root Cause, Warning Signs, Coaching Response, and a Mantra.
+            </div>
+            <textarea
+              value={customWpInput}
+              onChange={e => setCustomWpInput(e.target.value)}
+              spellCheck={true}
+              placeholder="e.g. I always move my stop loss when price gets close to it, hoping it won't get hit..."
+              rows={4}
+              style={{ width: "100%", background: C.panel, border: `1px solid ${C.border}`, borderRadius: 10, padding: "12px 14px", color: C.text, fontSize: 13, fontFamily: "inherit", resize: "vertical", outline: "none", boxSizing: "border-box", lineHeight: 1.6, marginBottom: 16 }}
+            />
+            <div style={{ display: "flex", gap: 10 }}>
+              <button onClick={() => setAddingWp(false)}
+                style={{ flex: 1, padding: "10px 0", background: "transparent", border: `1px solid ${C.border}`, color: C.muted, borderRadius: 8, cursor: "pointer", fontFamily: "inherit", fontSize: 13 }}>
+                Cancel
+              </button>
+              <button onClick={addCustomWeakPoint} disabled={generatingWp || !customWpInput.trim()}
+                style={{ flex: 2, padding: "10px 0", background: C.accent, color: C.bg, border: "none", borderRadius: 8, cursor: generatingWp ? "wait" : "pointer", fontFamily: "inherit", fontSize: 13, fontWeight: 700, opacity: generatingWp || !customWpInput.trim() ? 0.7 : 1 }}>
+                {generatingWp ? "⚡ Generating..." : "⚡ Generate Coaching"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Red Line Statement Modal */}
+      {showRedLine && (
+        <div style={{ position: "fixed", inset: 0, background: "#000c", zIndex: 2000, display: "flex", alignItems: "flex-start", justifyContent: "center", overflowY: "auto", padding: "24px 16px" }}
+          onClick={() => setShowRedLine(false)}>
+          <div onClick={e => e.stopPropagation()} style={{ background: C.bg, border: "1px solid #7c3aed55", borderRadius: 16, width: "100%", maxWidth: 680, padding: 32, position: "relative" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 24 }}>
+              <div>
+                <div style={{ fontSize: 11, color: "#a78bfa", textTransform: "uppercase", letterSpacing: 2, fontWeight: 700, marginBottom: 4 }}>📄 My Red Line Statement</div>
+                <div style={{ fontSize: 12, color: C.muted, fontStyle: "italic" }}>Read this before every session. These are the lines you do not cross.</div>
+              </div>
+              <div style={{ display: "flex", gap: 8 }}>
+                <button onClick={exportRedLinePDF} style={{ background: "#7c3aed22", border: "1px solid #7c3aed55", color: "#a78bfa", borderRadius: 8, padding: "7px 14px", cursor: "pointer", fontSize: 12, fontFamily: "inherit", fontWeight: 700 }}>⬇ Export PDF</button>
+                <button onClick={() => setShowRedLine(false)} style={{ background: "transparent", border: `1px solid ${C.border}`, color: C.muted, borderRadius: 8, padding: "7px 12px", cursor: "pointer", fontSize: 13 }}>✕</button>
+              </div>
+            </div>
+
+            {/* Intro — editable */}
+            <textarea
+              value={redLineIntro}
+              onChange={e => saveIntro(e.target.value)}
+              spellCheck={true}
+              rows={4}
+              style={{ width: "100%", background: "#7c3aed11", border: "1px solid #7c3aed33", borderRadius: 10, padding: "14px 18px", marginBottom: 24, fontSize: 13, color: C.text, lineHeight: 1.7, fontStyle: "italic", resize: "vertical", outline: "none", fontFamily: "inherit", boxSizing: "border-box" }}
+            />
+
+            {/* Rules */}
+            <div style={{ fontSize: 10, color: "#a78bfa", textTransform: "uppercase", letterSpacing: 2, fontWeight: 700, marginBottom: 14 }}>The Non-Negotiables</div>
+            {(settings?.disciplineRules || []).map((r, i) => (
+              <div key={r.id} style={{ display: "flex", gap: 14, alignItems: "flex-start", marginBottom: 12, background: C.panel, borderRadius: 10, padding: "14px 16px" }}>
+                <div style={{ width: 28, height: 28, borderRadius: "50%", background: "#7c3aed", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 800, fontSize: 13, flexShrink: 0 }}>{i + 1}</div>
+                <div style={{ fontSize: 13, fontWeight: 700, color: C.text, textTransform: "uppercase", letterSpacing: 0.3, paddingTop: 4 }}>{r.label}</div>
+              </div>
+            ))}
+
+            {/* Spiral */}
+            <div style={{ background: C.lossDim, border: `1px solid ${C.loss}44`, borderRadius: 10, padding: "14px 18px", margin: "20px 0", fontSize: 13, color: C.text, lineHeight: 1.7 }}>
+              <strong>IF I FEEL THE URGE TO SPIRAL — I STOP.</strong> I close the platform. I walk away for at least 10 minutes. I return and ask: <em>"Am I trading my plan, or am I trading my feelings?"</em> If the answer is my feelings — the session is over.
+            </div>
+
+            {/* Weak points */}
+            {(profile?.weakPoints || []).length > 0 && (
+              <>
+                <div style={{ fontSize: 10, color: "#a78bfa", textTransform: "uppercase", letterSpacing: 2, fontWeight: 700, marginBottom: 14, marginTop: 24 }}>My Psychological Weak Points</div>
+                {(profile.weakPoints || []).map((wp, i) => (
+                  <div key={i} style={{ background: C.panel, borderRadius: 12, marginBottom: 12, overflow: "hidden" }}>
+                    <div style={{ padding: "14px 16px", fontWeight: 700, fontSize: 14, borderBottom: `1px solid ${C.border}` }}>{wp.label}</div>
+                    <div style={{ padding: "14px 16px" }}>
+                      <div style={{ fontSize: 10, color: "#a78bfa", textTransform: "uppercase", letterSpacing: 2, fontWeight: 700, marginBottom: 6 }}>Root Cause</div>
+                      <div style={{ fontSize: 13, color: C.text, lineHeight: 1.7, marginBottom: 12 }}>{wp.rootCause}</div>
+                      <div style={{ fontSize: 10, color: "#a78bfa", textTransform: "uppercase", letterSpacing: 2, fontWeight: 700, marginBottom: 6 }}>Warning Signs</div>
+                      {(wp.warningSigns || []).map((s, j) => (
+                        <div key={j} style={{ display: "flex", gap: 8, marginBottom: 5 }}>
+                          <span style={{ color: C.loss, flexShrink: 0 }}>⚠</span>
+                          <span style={{ fontSize: 13, color: C.muted }}>{s}</span>
+                        </div>
+                      ))}
+                      <div style={{ fontSize: 10, color: "#a78bfa", textTransform: "uppercase", letterSpacing: 2, fontWeight: 700, margin: "12px 0 6px" }}>Coaching Response</div>
+                      <div style={{ fontSize: 13, color: C.text, lineHeight: 1.8, whiteSpace: "pre-wrap", marginBottom: 10 }}>{wp.coachingResponse}</div>
+                      {wp.mantra && <div style={{ background: "#7c3aed22", border: "1px solid #7c3aed44", borderRadius: 8, padding: "10px 14px", fontSize: 13, fontStyle: "italic", fontWeight: 700, color: "#a78bfa", textAlign: "center" }}>"{wp.mantra}"</div>}
+                    </div>
+                  </div>
+                ))}
+              </>
+            )}
+
+            {/* Commitment */}
+            <div style={{ background: "#00e5a011", border: `1px solid ${C.accent}33`, borderRadius: 10, padding: "18px 20px", marginTop: 24 }}>
+              <div style={{ fontSize: 13, color: C.text, lineHeight: 1.8, fontStyle: "italic" }}>
+                <p style={{ marginBottom: 6 }}>I did not build this trading plan to ignore it.</p>
+                <p style={{ marginBottom: 6 }}>I built it when I was thinking clearly, and it represents the best version of my process.</p>
+                <p style={{ marginBottom: 6 }}>When the market is moving and my emotions are loud — this plan is still right.</p>
+                <p style={{ fontWeight: 700, fontStyle: "normal", color: C.accent }}>I come back to it. Every time.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {(profile.weakPoints || []).map((wp, i) => (
+        <div key={wp.id || i} style={{ background: C.panel, border: `1px solid ${activeWp === i ? "#7c3aed" : C.border}`, borderRadius: 14, marginBottom: 16, overflow: "hidden", transition: "border-color 0.2s" }}>
+          <div style={{ display: "flex", alignItems: "center" }}>
+            <button onClick={() => setActiveWp(activeWp === i ? null : i)}
+              style={{ flex: 1, display: "flex", justifyContent: "space-between", alignItems: "center", padding: "18px 20px", background: "transparent", border: "none", cursor: "pointer", color: C.text, fontFamily: "inherit" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                <div style={{ width: 32, height: 32, borderRadius: 8, background: "#7c3aed33", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 14, fontWeight: 700, color: "#a78bfa" }}>{i + 1}</div>
+                <span style={{ fontWeight: 700, fontSize: 15 }}>{wp.label}</span>
+              </div>
+              <span style={{ color: C.muted, fontSize: 12, transform: activeWp === i ? "rotate(180deg)" : "none", transition: "transform 0.2s" }}>▼</span>
+            </button>
+            <button onClick={e => { e.stopPropagation(); removeWeakPoint(i); }}
+              style={{ padding: "8px 14px", marginRight: 8, background: "transparent", border: `1px solid ${C.loss}33`, color: C.loss, borderRadius: 6, cursor: "pointer", fontSize: 11, fontFamily: "inherit" }}>
+              Remove
+            </button>
+          </div>
+
+          {activeWp === i && (
+            <div style={{ padding: "0 20px 20px" }}>
+              <div style={{ marginBottom: 20, background: "#7c3aed11", borderRadius: 10, padding: 16 }}>
+                <div style={{ fontSize: 10, color: "#a78bfa", textTransform: "uppercase", letterSpacing: 2, fontWeight: 700, marginBottom: 8 }}>Root Cause</div>
+                <div style={{ fontSize: 13, color: C.text, lineHeight: 1.7 }}>{wp.rootCause}</div>
+              </div>
+
+              <div style={{ marginBottom: 20 }}>
+                <div style={{ fontSize: 10, color: "#a78bfa", textTransform: "uppercase", letterSpacing: 2, fontWeight: 700, marginBottom: 10 }}>Warning Signs</div>
+                {(wp.warningSigns || []).map((s, j) => (
+                  <div key={j} style={{ display: "flex", gap: 10, marginBottom: 8, alignItems: "flex-start" }}>
+                    <span style={{ color: C.loss, marginTop: 2, flexShrink: 0 }}>⚠</span>
+                    <span style={{ fontSize: 13, color: C.muted, lineHeight: 1.6 }}>{s}</span>
+                  </div>
+                ))}
+              </div>
+
+              <div style={{ marginBottom: 20 }}>
+                <div style={{ fontSize: 10, color: "#a78bfa", textTransform: "uppercase", letterSpacing: 2, fontWeight: 700, marginBottom: 10 }}>Coaching Response</div>
+                <div style={{ fontSize: 13, color: C.text, lineHeight: 1.8, whiteSpace: "pre-wrap" }}>{wp.coachingResponse}</div>
+              </div>
+
+              {wp.mantra && (
+                <div style={{ background: "#7c3aed22", border: "1px solid #7c3aed55", borderRadius: 10, padding: "14px 18px", textAlign: "center" }}>
+                  <div style={{ fontSize: 10, color: "#a78bfa", textTransform: "uppercase", letterSpacing: 2, fontWeight: 700, marginBottom: 6 }}>Mantra</div>
+                  <div style={{ fontSize: 15, fontWeight: 700, color: "#a78bfa", fontStyle: "italic" }}>"{wp.mantra}"</div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+
+
+const EMBEDDED_PLAN_TEXT = 'Trading Plan\n\nForex Session Times (EST)\n- Asian Session: 7:00 PM - 4:00 AM\n- London Session: 3:00 AM - 11:00 AM\n- New York Session: 8:00 AM - 5:00 PM\n\nStyle of Trading\nIntraday execution using 1M/5M entries with HTF bias (4H/Daily), with 15M used to identify intraday S/R and Fibonacci confluence zones.\n\nTimeframes Used\n- Daily & 4H: Identify major support/resistance and draw Fibonacci retracements to determine high-probability zones.\n- 15M: Intraday S/R and fib retracement zones used to fine-tune entries.\n- 5M & 1M: Execution based on structure break or retest and candlestick confirmation.\n\nSession Traded\nNew York Session only (9:00 AM - 5:00 PM EST).\n\nEntry Requirements\n- Price must be at or near HTF (4H/Daily) or 15M S/R zone.\n- Entry must align with structure break or candlestick pattern (engulfing, tweezer, double top/bottom, morning/evening star).\n- Preferably a clean body close without wick for breakout confirmation.\n- Entry may be taken without retest if candle close is clean.\n\n3 Confluences Required\n1. Trend: Is the market making higher highs/lows (uptrend) or lower highs/lows (downtrend)?\n2. Structure: Is price reacting to a key S/R zone or fib level?\n3. Candlestick Confirmation: Presence of reversal pattern (engulfing, star, tweezer, etc.) or strong breakout candle close.\n\nStop Loss Strategy\n- Place stop just beyond minor broken structure.\n- Maximum stop size: 100 points.\n- Avoid unnecessary exposure by using relevant structure.\n\nTake Profit Strategy\n- Minimum R:R = 2:1\n- Target at opposing structure zone (15M or HTF).\n\nTrade Management\n- Risk per trade is determined by stop loss and trade positioning within the move.\n- Use the highest lot size in your range if entering at the beginning of a move.\n- Use the middle lot size if entering mid-move.\n- Do not enter if price is near the end of a move.\n- SL placement controls total risk; trades are sized accordingly.\n- Maximum 5 trades per day.\n- Stop trading after 3 total losses in a session.\n- After 2 consecutive losses, reduce to lower lot size.\n- Be aware of the 3:00 AM EST London open candle and its potential volatility.\n- All trades must be journaled with rationale and screenshots.\n- Avoid overtrading - focus only on high-quality setups.\n- Stay aware of news events but do not avoid trades solely due to them.';
+const DEFAULT_SETTINGS = {
+  defaultUS30Lots: 10, defaultXAULots: 0.20,
+  anthropicApiKey: "", geminiApiKey: "", aiProvider: "gemini",
+  tradingPlanText: EMBEDDED_PLAN_TEXT, tradingPlanName: 'Final_Revised_Trading_Plan.pdf',
+  customPipValues: {},
+  supabaseUrl: "", supabaseKey: "",
+  oandaApiKey: "",
+  // Custom confluences — up to 3 user-defined labels (legacy)
+  confluence1: "HTF bias aligned",
+  confluence2: "Key level (HTF or 15M)",
+  confluence3: "Candlestick confirmation",
+  // V3 dynamic confluence list
+  confluenceList: [
+    { id: "c1", label: "HTF bias aligned" },
+    { id: "c2", label: "Key level (HTF or 15M)" },
+    { id: "c3", label: "Candlestick confirmation" },
+  ],
+  // V3 discipline rules
+  disciplineRules: [
+    { id: "r1", label: "Stopped after 2 consecutive losses" },
+    { id: "r2", label: "Max 3 trades observed" },
+    { id: "r3", label: "No boredom or revenge trades" },
+    { id: "r4", label: "SL placed beyond structure (max 70 pts)" },
+    { id: "r5", label: "Minimum 2:1 R:R targeted" },
+    { id: "r6", label: "Journaled with screenshots" },
+  ],
+  // Grade descriptions
+  gradeAPlus: "3 confluences — perfect setup",
+  gradeBPlus: "2 confluences — good setup",
+  gradeCPlus: "1 confluence — marginal setup",
+  gradeF: "0 confluences — no setup",
+  // Custom chart URLs per instrument — paste your saved TradingView chart link
+  chartUrls: {},
+};
+
+// ── MAIN ──────────────────────────────────────────────────────────────────────
+// ── ERROR LOG MODAL ──────────────────────────────────────────────────────────
+function ErrorLogModal({ errors, onClose, onClear }) {
+  return (
+    <div onClick={onClose} style={{ position:"fixed", inset:0, background:"rgba(0,0,0,0.8)",
+      zIndex:600, display:"flex", alignItems:"flex-end", justifyContent:"center", padding:16 }}>
+      <div onClick={e=>e.stopPropagation()} style={{
+        background:C.panel, border:`1px solid ${C.border}`, borderRadius:14,
+        width:"100%", maxWidth:600, maxHeight:"75vh", display:"flex", flexDirection:"column",
+      }}>
+        <div style={{ padding:"16px 20px", borderBottom:`1px solid ${C.border}`,
+          display:"flex", alignItems:"center", justifyContent:"space-between" }}>
+          <div style={{ fontWeight:700, fontSize:15 }}>🔴 Error Log</div>
+          <div style={{ display:"flex", gap:8 }}>
+            {errors.length > 0 && (
+              <button onClick={onClear} style={{ background:"transparent", color:C.loss,
+                border:`1px solid ${C.loss}44`, borderRadius:6, padding:"4px 12px",
+                cursor:"pointer", fontSize:12, fontFamily:"inherit" }}>Clear All</button>
+            )}
+            <button onClick={onClose} style={{ background:"transparent", color:C.muted,
+              border:`1px solid ${C.border}`, borderRadius:6, padding:"4px 12px",
+              cursor:"pointer", fontSize:13 }}>✕</button>
+          </div>
+        </div>
+        <div style={{ overflowY:"auto", flex:1, padding:"12px 20px" }}>
+          {errors.length === 0 ? (
+            <div style={{ color:C.accent, textAlign:"center", padding:"40px 0", fontSize:14 }}>
+              ✅ No errors — everything is running fine!
+            </div>
+          ) : [...errors].reverse().map((err, i) => (
+            <div key={i} style={{ marginBottom:14, padding:"12px 14px",
+              background:C.bg, border:`1px solid ${C.loss}33`, borderRadius:8 }}>
+              <div style={{ display:"flex", justifyContent:"space-between", marginBottom:6 }}>
+                <span style={{ fontSize:11, color:C.loss, fontWeight:700 }}>{err.source}</span>
+                <span style={{ fontSize:11, color:C.muted }}>{err.time}</span>
+              </div>
+              <div style={{ fontSize:13, color:C.text, fontFamily:"'DM Mono',monospace",
+                wordBreak:"break-all", lineHeight:1.6 }}>{err.message}</div>
+              {err.stack && (
+                <details style={{ marginTop:8 }}>
+                  <summary style={{ fontSize:11, color:C.muted, cursor:"pointer" }}>Stack trace</summary>
+                  <pre style={{ fontSize:10, color:C.muted, marginTop:6, overflowX:"auto",
+                    whiteSpace:"pre-wrap", wordBreak:"break-all" }}>{err.stack}</pre>
+                </details>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function App() {
+  const [view, setView] = useState("calendar");
+  const [entries, setEntries] = useState([]);
+  const [loaded, setLoaded] = useState(false);
+  const [settings, setSettings] = useState(DEFAULT_SETTINGS);
+  const [candleCache, setCandleCache] = useState({}); // { "INSTRUMENT_YYYY-MM-DD": { m1, m5, m15, h1 } }
+  const candleCacheRef = useRef({});
+  const [filterDay, setFilterDay] = useState(null);
+  const [analyticsFilter, setAnalyticsFilter] = useState(null); // { label, ids }
+  const [planViewerOpen, setPlanViewerOpen] = useState(false);
+  const [weekModal, setWeekModal] = useState(null);
+  const [showImportMenu, setShowImportMenu] = useState(false);
+  const [showPasteModal, setShowPasteModal] = useState(false);
+  const [editingEntry, setEditingEntry] = useState(null);
+  const [errorLog, setErrorLog] = useState([]);
+  const [showErrorLog, setShowErrorLog] = useState(false);
+  const [syncStatus, setSyncStatus] = useState("idle"); // idle | syncing | ok | error
+  const [toast, setToast] = useState(null);
+
+  function showToast(msg, isError = false) {
+    setToast({ msg, isError });
+    setTimeout(() => setToast(null), 3000);
+  }
+
+  useEffect(() => {
+    const style = document.createElement("style");
+    style.textContent = `@keyframes fadeInUp { from { opacity: 0; transform: translateX(-50%) translateY(12px); } to { opacity: 1; transform: translateX(-50%) translateY(0); } }`;
+    document.head.appendChild(style);
+  }, []);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        if (IS_ELECTRON) {
+          const e = await window.electronAPI.storageGet();
+          if (Array.isArray(e)) setEntries(e);
+          const s = await window.electronAPI.settingsGet();
+          if (s) {
+            setSettings(prev => ({ ...prev, ...s }));
+            _supaSettings = { url: s.supabaseUrl || "", key: s.supabaseKey || "" };
+          }
+          // Load candle cache
+          if (window.electronAPI.candleCacheGet) {
+            const cc = await window.electronAPI.candleCacheGet();
+            if (cc && typeof cc === "object") { _candleCache = cc; setCandleCache(cc); candleCacheRef.current = cc; }
+          }
+        } else {
+          const r = await window.storage.get(STORAGE_KEY, SHARED);
+          if (r) setEntries(JSON.parse(r.value));
+          const s = await window.storage.get(SETTINGS_KEY, SHARED);
+          if (s) {
+            const parsed = JSON.parse(s.value);
+            setSettings(prev => ({ ...prev, ...parsed }));
+            _supaSettings = { url: parsed.supabaseUrl || "", key: parsed.supabaseKey || "" };
+          }
+        }
+      } catch (err) { logError("Storage Load", err); }
+      setLoaded(true);
+    })();
+  }, []);
+
+  useEffect(() => {
+    if (!loaded) return;
+    if (IS_ELECTRON) window.electronAPI.storageSet(entries).catch(()=>{});
+    else window.storage.set(STORAGE_KEY, JSON.stringify(entries), SHARED).catch(()=>{});
+  }, [entries, loaded]);
+
+  // Background Supabase sync — pulls cloud trades and merges with local after startup
+  useEffect(() => {
+    if (!loaded) return;
+    if (!_supaSettings.url || !_supaSettings.key) return;
+
+    setSyncStatus("syncing");
+    (async () => {
+      try {
+        const rows = await sbLoadAll();
+        if (!Array.isArray(rows) || rows.length === 0) { setSyncStatus("ok"); return; }
+
+        setEntries(local => {
+          const localMap = {};
+          local.forEach(e => { localMap[String(e.id)] = e; });
+
+          let changed = false;
+          rows.forEach(cloud => {
+            const cloudId = String(cloud.id);
+            const existing = localMap[cloudId];
+            if (!existing) {
+              localMap[cloudId] = normaliseEntry({ ...cloud, screenshots: [] });
+              changed = true;
+            } else {
+              // Cloud wins on all fields; local screenshots preserved
+              const { screenshots: localScreenshots } = existing;
+              const merged = { ...existing, ...cloud, screenshots: localScreenshots && localScreenshots.some(s => s.data) ? localScreenshots : (cloud.screenshots || []) };
+              const isDiff = JSON.stringify(merged) !== JSON.stringify(existing);
+              if (isDiff) { localMap[cloudId] = normaliseEntry(merged); changed = true; }
+            }
+          });
+
+          return changed ? Object.values(localMap).sort((a, b) => (b.dateTime || "").localeCompare(a.dateTime || "")) : local.map(normaliseEntry);
+        });
+        setSyncStatus("ok");
+      } catch (err) {
+        logError("Supabase Sync", err);
+        setSyncStatus("error");
+      }
+    })();
+  }, [loaded]); // only run once after initial load
+
+  function saveSettings(s) {
+    setSettings(s);
+    _supaSettings = { url: s.supabaseUrl || "", key: s.supabaseKey || "" };
+    const { tradingPlanText, ...settingsWithoutPDF } = s;
+    if (IS_ELECTRON) {
+      window.electronAPI.settingsSet(s).catch(()=>{});
+      if (tradingPlanText) window.electronAPI.tradingPlanSet(tradingPlanText).catch(()=>{});
+      else window.electronAPI.tradingPlanSet(null).catch(()=>{});
+    } else {
+      window.storage.set(SETTINGS_KEY, JSON.stringify(settingsWithoutPDF), SHARED).catch(()=>{});
+      if (tradingPlanText) window.storage.set(PDF_KEY, tradingPlanText, SHARED).catch(()=>{});
+      else window.storage.delete(PDF_KEY, SHARED).catch(()=>{});
+    }
+  }
+
+  function saveSettingsWithAlert(s) {
+    try {
+      saveSettings(s);
+    } catch(e) {
+      console.error('saveSettings error:', e);
+    }
+    showToast(s.tradingPlanText ? "✓ Settings saved — plan updated" : "✓ Settings saved");
+  }
+
+  function restoreBackup(restoredEntries) {
+    setEntries(restoredEntries);
+    window.storage.set(STORAGE_KEY, JSON.stringify(restoredEntries), SHARED).catch(()=>{});
+  }
+
+  // Fetch and cache candles for a trade's instrument/date in the background
+  async function fetchAndCacheCandles(instrument, dateTime) {
+    if (!IS_ELECTRON || !window.electronAPI?.fetchCandlesForDay) return;
+    const date = (dateTime || "").slice(0, 10);
+    if (!date || !instrument) return;
+    const apiKey = settings.oandaApiKey;
+    if (!apiKey) return; // no key set — skip silently
+    const cacheKey = `${instrument}_${date}`;
+    if (candleCacheRef.current[cacheKey]) return;
+    try {
+      const candles = await window.electronAPI.fetchCandlesForDay({ instrument, date, apiKey });
+      if (candles && (candles.m1?.length || candles.m5?.length)) {
+        const updated = { ...candleCacheRef.current, [cacheKey]: candles };
+        candleCacheRef.current = updated;
+        _candleCache = updated;
+        setCandleCache(updated);
+        window.electronAPI.candleCacheSet(updated).catch(() => {});
+      }
+    } catch (err) {
+      logError("Candle Cache", err);
+    }
+  }
+
+  function saveEntry(e) {
+    // Snapshot current rules at save time so future settings changes don't affect this trade
+    const entryWithRules = {
+      ...e,
+      snapshotRules: settings.disciplineRules ? [...settings.disciplineRules] : [],
+    };
+    setEntries(p => [...p, entryWithRules]);
+    setView("calendar");
+    fetchAndCacheCandles(e.instrument, e.dateTime);
+    if (_supaSettings.url && _supaSettings.key) {
+      setSyncStatus("syncing");
+      sbUpsert(entryWithRules).then(() => setSyncStatus("ok")).catch(err => { logError("Supabase Save", err); setSyncStatus("error"); });
+    }
+  }
+  function updateEntry(updated) {
+    // Preserve snapshotRules on edit — don't overwrite with current settings
+    const withRules = updated.snapshotRules ? updated : {
+      ...updated,
+      snapshotRules: settings.disciplineRules ? [...settings.disciplineRules] : [],
+    };
+    setEntries(p => p.map(e => e.id === withRules.id ? withRules : e));
+    setEditingEntry(null);
+    setView("log");
+    if (_supaSettings.url && _supaSettings.key) {
+      setSyncStatus("syncing");
+      sbUpsert(updated).then(() => setSyncStatus("ok")).catch(err => { logError("Supabase Update", err); setSyncStatus("error"); });
+    }
+  }
+  function logError(source, err) {
+    setErrorLog(prev => [...prev.slice(-49), {
+      time: new Date().toLocaleTimeString(),
+      source,
+      message: err?.message || String(err),
+      stack: err?.stack || "",
+    }]);
+  }
+  function deleteEntry(id) {
+    setEntries(p => p.filter(e => e.id !== id));
+    if (_supaSettings.url && _supaSettings.key) {
+      setSyncStatus("syncing");
+      sbDelete(id).then(() => setSyncStatus("ok")).catch(err => { logError("Supabase Delete", err); setSyncStatus("error"); });
+    }
+  }
+
+  async function handleImport(e) {
+    if (IS_ELECTRON) {
+      try {
+        const results = await window.electronAPI.importJSON();
+        const all = results.flatMap(r => Array.isArray(r) ? r : (r.entries || []));
+        if (all.length) setEntries(prev => {
+          const ids = new Set(prev.map(x => x.id));
+          return [...prev, ...all.filter(x => !ids.has(x.id))].map(normaliseEntry);
+        });
+      } catch(err) { logError("Import", err); }
+      return;
+    }
+    const files = Array.from(e?.target?.files || []);
+    if (!files.length) return;
+    const texts = await Promise.all(files.map(f => f.text()));
+    const all = texts.flatMap(t => { try { const p = JSON.parse(t); return Array.isArray(p) ? p : (p.entries||[]); } catch { return []; } });
+    if (all.length) setEntries(prev => {
+      const ids = new Set(prev.map(x => x.id));
+      return [...prev, ...all.filter(x => !ids.has(x.id))].map(normaliseEntry);
+    });
+  }
+
+  function normaliseEntry(entry) {
+    if (!entry.id) entry.id = Date.now().toString() + Math.random();
+    if (!entry.screenshots) entry.screenshots = TIMEFRAMES.map(label => ({ label, data: null }));
+    entry.direction      = entry.direction      || "";
+    entry.tpPrice        = entry.tpPrice        || "";
+    entry.slPrice        = entry.slPrice        || "";
+    entry.riskPips       = entry.riskPips       || "";
+    entry.rrRatio        = entry.rrRatio        || "";
+    entry.priceContinued = entry.priceContinued || "";
+    entry.entryType      = entry.entryType      || "";
+    entry.confluenceChecklist = entry.confluenceChecklist || {};
+    entry.lotSize        = entry.lotSize        || "";
+    entry.linkedTradeId  = entry.linkedTradeId  || "";
+    // tzOffset: only set for legacy entries that don't have it — use current machine's offset
+    if (entry.tzOffset === undefined || entry.tzOffset === null) {
+      entry.tzOffset = -new Date().getTimezoneOffset();
+    }
+    return entry;
+  }
+
+  function addEntries(newEntries) {
+    let imported = 0, skipped = 0;
+    setEntries(prev => {
+      const existing = new Set(prev.map(e => e.id));
+      const toAdd = newEntries.filter(e => {
+        if (!e) return false;
+        if (existing.has(e.id)) { skipped++; return false; }
+        imported++;
+        return true;
+      });
+      return [...prev, ...toAdd];
+    });
+    setView("log");
+    setTimeout(() => {
+      const parts = [];
+      if (imported) parts.push(`✓ ${imported} trade${imported > 1 ? "s" : ""} imported`);
+      if (skipped) parts.push(`${skipped} already existed`);
+      if (parts.length) alert(parts.join(" · "));
+    }, 100);
+  }
+
+  function handlePasteImport(text) {
+    try {
+      const cleaned = text.trim().replace(/^```json\s*/i, "").replace(/```\s*$/i, "").trim();
+      const parsed = JSON.parse(cleaned);
+      const arr = Array.isArray(parsed) ? parsed : [parsed];
+      if (!arr.length || !arr[0].instrument) {
+        alert("✗ Couldn't read the trade — make sure you copied the full JSON.");
+        return false;
+      }
+      addEntries(arr.map(e => normaliseEntry({...e})));
+      return true;
+    } catch(err) {
+      alert("✗ Invalid JSON — " + err.message);
+      return false;
+    }
+  }
+
+  const NAV_TABS = [
+    ["calendar",     "📅", "Calendar"],
+    ["log",          "📋", "Log"],
+    ["analytics",    "📊", "Analytics"],
+    ["psychology",   "🧠", "Psychology"],
+    ["settings",     "⚙️", "Settings"],
+    ["instructions", "📖", "Guide"],
+    ["errors",       "🔴", "Errors"],
+  ];
+
+  return (
+    <div style={{
+      background: C.bg, minHeight: "100vh", color: C.text,
+      fontFamily: "'DM Sans', 'Segoe UI', sans-serif",
+      backgroundImage: "radial-gradient(ellipse at 20% 0%, #00e5a008 0%, transparent 60%)",
+      paddingBottom: 72, // room for bottom nav
+    }}>
+      <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;600;700&display=swap" rel="stylesheet"/>
+      <style>{`
+        *, *::before, *::after { box-sizing: border-box; }
+        html, body, #root { margin: 0; padding: 0; background: ${C.bg}; }
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: ${C.border}; border-radius: 3px; }
+        ::-webkit-scrollbar-thumb:hover { background: ${C.muted}; }
+      `}</style>
+      <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossOrigin="anonymous" />
+
+      {/* Top Header — logo + action buttons only */}
+      <div style={{
+        borderBottom: `1px solid ${C.border}`, padding: "0 16px",
+        display: "flex", alignItems: "center", justifyContent: "space-between", height: 54,
+        position: "sticky", top: 0, background: C.bg + "ee", backdropFilter: "blur(8px)", zIndex: 100,
+      }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <span style={{ fontSize: 16, color: C.accent }}>◈</span>
+          <span style={{ fontWeight: 700, fontSize: 14, letterSpacing: 0.5 }}>Trading Journal</span>
+        </div>
+        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          {syncStatus !== "idle" && IS_ELECTRON && (
+            <div onClick={() => syncStatus === "error" && setShowErrorLog(true)} style={{
+              fontSize: 11, fontWeight: 600, borderRadius: 6, padding: "3px 10px",
+              background: syncStatus === "error" ? C.lossDim : C.accentDim,
+              color: syncStatus === "error" ? C.loss : C.accent,
+              border: `1px solid ${syncStatus === "error" ? C.loss + "33" : C.accent + "33"}`,
+              cursor: syncStatus === "error" ? "pointer" : "default",
+            }}>
+              {syncStatus === "syncing" ? "↻ syncing" : syncStatus === "ok" ? "☁ Synced" : "⚠ Sync error"}
+            </div>
+          )}
+          <button onClick={() => setShowImportMenu(m => !m)} style={{
+            background: "transparent", color: C.accent, border: `1px solid ${C.accent}55`,
+            borderRadius: 8, padding: "6px 12px", cursor: "pointer", fontSize: 12,
+            fontFamily: "'DM Sans', sans-serif", fontWeight: 600, whiteSpace: "nowrap",
+          }}>↑ Import ▾</button>
+          {showImportMenu && (
+            <div onClick={() => setShowImportMenu(false)} style={{ position: "fixed", inset: 0, zIndex: 150 }}>
+              <div onClick={e => e.stopPropagation()} style={{
+                position: "absolute", top: 54, right: 16,
+                background: C.panel, border: `1px solid ${C.border}`,
+                borderRadius: 10, overflow: "hidden", minWidth: 200, zIndex: 151,
+                boxShadow: "0 8px 32px rgba(0,0,0,0.4)",
+              }}>
+                <label style={{ display: "flex", alignItems: "center", gap: 10, padding: "14px 18px", cursor: "pointer", fontSize: 13, fontWeight: 600, color: C.text, borderBottom: `1px solid ${C.border}` }}
+                  onMouseEnter={e => e.currentTarget.style.background = C.border}
+                  onMouseLeave={e => e.currentTarget.style.background = "transparent"}>
+                  📂 Import JSON File
+                  <input type="file" accept=".json,application/json" multiple style={{ display: "none" }} onChange={ev => { setShowImportMenu(false); handleImport(ev); }} />
+                </label>
+                <button onClick={() => { setShowImportMenu(false); setShowPasteModal(true); }} style={{
+                  display: "flex", alignItems: "center", gap: 10, width: "100%",
+                  padding: "14px 18px", cursor: "pointer", fontSize: 13, fontWeight: 600,
+                  color: C.text, background: "transparent", border: "none", fontFamily: "inherit", textAlign: "left",
+                }}
+                  onMouseEnter={e => e.currentTarget.style.background = C.border}
+                  onMouseLeave={e => e.currentTarget.style.background = "transparent"}>
+                  📋 Paste JSON Text
+                </button>
+              </div>
+            </div>
+          )}
+          {entries.length > 0 && (
+            <button onClick={() => exportCSV(entries)} style={{
+              background: "transparent", color: C.muted, border: `1px solid ${C.border}`,
+              borderRadius: 8, padding: "6px 10px", cursor: "pointer", fontSize: 12,
+              fontFamily: "'DM Sans', sans-serif", fontWeight: 600,
+            }}>↓ CSV</button>
+          )}
+          <button onClick={() => setView("new")} style={{
+            background: C.accent, color: C.bg, border: "none",
+            borderRadius: 8, padding: "6px 14px", cursor: "pointer", fontSize: 13,
+            fontFamily: "'DM Sans', sans-serif", fontWeight: 700,
+            boxShadow: "0 2px 10px rgba(0,229,160,0.3)",
+          }}>+ New</button>
+        </div>
+      </div>
+
+      {/* Content */}
+      <div style={{ padding: "20px 16px", maxWidth: 1040, margin: "0 auto" }}>
+        {view === "new"       && <EntryForm onSave={saveEntry} onCancel={() => setView("calendar")} settings={settings} entries={entries} />}
+        {view === "edit"      && editingEntry && <EntryForm onSave={updateEntry} onCancel={() => { setEditingEntry(null); setView("log"); }} settings={settings} initialEntry={editingEntry} entries={entries} />}
+        {view === "calendar"  && <CalendarView entries={entries} settings={settings} onSelectDay={(key) => { setFilterDay(key); setView("log"); }} onSelectWeek={(start, end, wEntries) => setWeekModal({ weekStart: start, weekEnd: end, weekEntries: wEntries })} />}
+        {view === "log"       && <TradeLog entries={entries} onEditEntry={(e) => { setEditingEntry(e); setView("edit"); }} onDelete={deleteEntry} settings={settings} filterDay={filterDay} onClearFilter={() => { setFilterDay(null); setAnalyticsFilter(null); setView("calendar"); }} onViewPlan={() => setPlanViewerOpen(true)} analyticsFilter={analyticsFilter} onClearAnalyticsFilter={() => { setAnalyticsFilter(null); setView("analytics"); }} />}
+        {view === "analytics" && <Analytics entries={entries} settings={settings} onDrillDown={(filter) => { setAnalyticsFilter(filter); setFilterDay(null); setView("log"); }} />}
+        {view === "psychology"   && <PsychologyView entries={entries} settings={settings} />}
+        {view === "settings"      && <SettingsView settings={settings} onSave={saveSettingsWithAlert} onSaveSilent={saveSettings} entries={entries} onRestore={restoreBackup} />}
+        {view === "instructions"  && <InstructionsView />}
+      </div>
+
+      {/* Paste JSON Modal */}
+      {showPasteModal && (
+        <PasteImportModal
+          onImport={text => { if (handlePasteImport(text)) setShowPasteModal(false); }}
+          onClose={() => setShowPasteModal(false)}
+        />
+      )}
+
+      {/* Error Log Modal */}
+      {showErrorLog && <ErrorLogModal errors={errorLog} onClose={()=>setShowErrorLog(false)} onClear={()=>setErrorLog([])} />}
+
+      {/* Toast notification */}
+      {toast && (
+        <div style={{
+          position: "fixed", bottom: 90, left: "50%", transform: "translateX(-50%)",
+          background: toast.isError ? C.loss : C.accent, color: "#000",
+          borderRadius: 10, padding: "14px 28px", fontWeight: 700, fontSize: 15,
+          boxShadow: "0 8px 32px #000c", zIndex: 99999,
+          whiteSpace: "nowrap", pointerEvents: "none",
+        }}>
+          {toast.msg}
+        </div>
+      )}
+
+      {/* Week Modal */}
+      {weekModal && (
+        <WeekModal
+          weekStart={weekModal.weekStart}
+          weekEnd={weekModal.weekEnd}
+          weekEntries={weekModal.weekEntries}
+          settings={settings}
+          onClose={() => setWeekModal(null)}
+          onDelete={deleteEntry}
+        />
+      )}
+
+      {/* Trading Plan Viewer */}
+      {planViewerOpen && settings.tradingPlanText && (
+        <div onClick={() => setPlanViewerOpen(false)} style={{
+          position: "fixed", inset: 0, background: "rgba(0,0,0,0.85)", zIndex: 500,
+          display: "flex", alignItems: "center", justifyContent: "center", padding: 16,
+        }}>
+          <div onClick={e => e.stopPropagation()} style={{
+            background: C.panel, border: `1px solid ${C.border}`, borderRadius: 14,
+            width: "100%", maxWidth: 680, height: "90vh",
+            display: "flex", flexDirection: "column", overflow: "hidden",
+          }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "16px 20px", borderBottom: `1px solid ${C.border}`, flexShrink: 0 }}>
+              <div>
+                <div style={{ fontWeight: 700, fontSize: 15 }}>📄 Trading Plan</div>
+                <div style={{ fontSize: 11, color: C.muted, marginTop: 2 }}>{settings.tradingPlanName}</div>
+              </div>
+              <button onClick={() => setPlanViewerOpen(false)} style={{ background: "transparent", color: C.muted, border: `1px solid ${C.border}`, borderRadius: 6, padding: "6px 14px", cursor: "pointer", fontSize: 14 }}>✕ Close</button>
+            </div>
+            <div style={{ flex: 1, overflow: "auto", padding: "20px 24px" }}>
+              <pre style={{
+                fontFamily: "'DM Sans', sans-serif", fontSize: 13, color: C.text,
+                lineHeight: 1.8, whiteSpace: "pre-wrap", wordBreak: "break-word", margin: 0,
+              }}>{settings.tradingPlanText}</pre>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {planViewerOpen && !settings.tradingPlanText && (
+        <div onClick={() => setPlanViewerOpen(false)} style={{
+          position: "fixed", inset: 0, background: "rgba(0,0,0,0.75)", zIndex: 500,
+          display: "flex", alignItems: "center", justifyContent: "center", padding: 20,
+        }}>
+          <div onClick={e => e.stopPropagation()} style={{
+            background: C.panel, border: `1px solid ${C.border}`, borderRadius: 14,
+            padding: 32, maxWidth: 400, textAlign: "center",
+          }}>
+            <div style={{ fontSize: 36, marginBottom: 14 }}>📄</div>
+            <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 8 }}>No Trading Plan Uploaded</div>
+            <div style={{ fontSize: 13, color: C.muted, lineHeight: 1.7, marginBottom: 20 }}>
+              Upload your trading plan PDF in Settings for plan-specific AI suggestions.
+            </div>
+            <button onClick={() => { setPlanViewerOpen(false); setView("settings"); }} style={{
+              background: C.accent, color: C.bg, border: "none", borderRadius: 8,
+              padding: "10px 24px", fontWeight: 700, fontSize: 13, cursor: "pointer", fontFamily: "inherit",
+            }}>Go to Settings</button>
+          </div>
+        </div>
+      )}
+
+      {/* Bottom Nav Bar */}
+      {view !== "new" && (
+        <div style={{
+          position: "fixed", bottom: 0, left: 0, right: 0, height: 64,
+          background: C.panel, borderTop: `1px solid ${C.border}`,
+          display: "flex", zIndex: 200, backdropFilter: "blur(12px)",
+        }}>
+          {NAV_TABS.map(([v, icon, label]) => {
+            const active = view === v || (v === "log" && view === "log");
+            return (
+              <button key={v} onClick={() => { if(v==="errors"){setShowErrorLog(true);return;} setView(v); if (v !== "log") setFilterDay(null); }} style={{
+                flex: 1, display: "flex", flexDirection: "column", alignItems: "center",
+                justifyContent: "center", gap: 3, background: "transparent", border: "none",
+                cursor: "pointer", padding: "8px 0",
+                borderTop: `2px solid ${active ? C.accent : "transparent"}`,
+              }}>
+                <span style={{ fontSize: 20, position:"relative" }}>
+                  {icon}
+                  {v==="errors" && errorLog.length > 0 && (
+                    <span style={{ position:"absolute", top:-4, right:-6, background:C.loss,
+                      color:"#fff", borderRadius:"50%", width:14, height:14,
+                      fontSize:9, display:"flex", alignItems:"center", justifyContent:"center",
+                      fontWeight:700 }}>{errorLog.length > 9 ? "9+" : errorLog.length}</span>
+                  )}
+                </span>
+                <span style={{ fontSize: 10, fontWeight: 600, color: active ? C.accent : C.muted, fontFamily: "'DM Sans', sans-serif" }}>{label}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default App;
+
+
