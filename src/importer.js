@@ -28,31 +28,32 @@ const norm = h => String(h || "").toLowerCase().replace(/[^a-z0-9/ ]/g, " ").rep
 
 // What each column could be called. Tradovate, NinjaTrader and generic broker exports.
 const SYN = {
-  orderId:    ["order id", "orderid", "order #", "order no", "trade id", "id"],
+  orderId:    ["order id", "orderid", "order #", "order no", "order", "trade id", "trade no", "ticket", "id"],
   account:    ["account", "acct", "account name", "account id", "account number"],
   contract:   ["contract", "symbol", "instrument", "product", "market", "ticker"],
-  side:       ["b/s", "buy/sell", "side", "action", "market pos", "direction", "position", "long/short"],
-  type:       ["type", "order type", "ord type"],
+  side:       ["b/s", "buy/sell", "side", "action", "market pos", "direction", "position", "long/short", "cmd", "type"],
+  type:       ["order type", "ord type", "type"],
   limit:      ["limit price", "limit"],
   stop:       ["stop price", "stop"],
   avg:        ["avg fill price", "average fill price", "avg price", "fill price", "executed price", "exec price", "price"],
-  qty:        ["filled qty", "fill qty", "filled quantity", "qty filled", "qty", "quantity", "size", "contracts", "lots", "volume", "filled"],
+  qty:        ["filled qty", "fill qty", "filled quantity", "qty filled", "qty", "quantity", "size", "contracts", "lots", "true volume", "volume", "filled"],
   time:       ["fill time", "filled time", "timestamp", "time", "date/time", "datetime", "execution time", "date"],
   status:     ["status", "order status"],
   entryPrice: ["entry price", "avg entry price", "open price", "entry", "avg. entry price"],
   exitPrice:  ["exit price", "avg exit price", "close price", "exit", "avg. exit price"],
   entryTime:  ["entry time", "open time", "entry date", "opened", "open date", "entry date/time"],
-  exitTime:   ["exit time", "close time", "exit date", "closed", "close date", "exit date/time"],
+  profit:     ["true profit", "profit", "p/l", "p&l", "pnl", "net profit", "net p/l", "realized pnl", "realized p/l"],
+  exitTime:   ["exit time", "close time", "exit date", "closed", "close date", "exit date/time", "close_time"],
 };
 export const FIELD_LABELS = {
   contract: "Contract / symbol", side: "Buy or sell (or long / short)", qty: "Quantity (contracts or lots)", account: "Account (optional)",
   avg: "Fill price", time: "Fill time", type: "Order type: market / limit / stop (optional)", limit: "Limit price (optional)",
   stop: "Stop price (optional)", status: "Status (optional)", orderId: "Order ID (optional)",
-  entryPrice: "Entry price", exitPrice: "Exit price", entryTime: "Entry time", exitTime: "Exit time (optional)",
+  entryPrice: "Entry price", exitPrice: "Exit price", entryTime: "Entry time (optional if there is an exit time)", exitTime: "Exit time", profit: "Profit in money (optional)",
 };
 export const FIELDS_BY_MODE = {
   fills:  { required: ["contract", "side", "avg", "qty", "time"], optional: ["account", "type", "limit", "stop", "status", "orderId"] },
-  trades: { required: ["contract", "side", "qty", "entryPrice", "exitPrice", "entryTime"], optional: ["exitTime", "account", "orderId"] },
+  trades: { required: ["contract", "side", "qty", "entryPrice", "exitPrice"], optional: ["entryTime", "exitTime", "profit", "account", "orderId"] },
 };
 export function mapHeaders(headerRow) {
   const h = headerRow.map(norm);
@@ -84,7 +85,10 @@ export function analyze(csvText, saved) {
   return { rows, header, mode, mapping, missing: missingFields(mode, mapping), signature };
 }
 export function missingFields(mode, mapping) {
-  return FIELDS_BY_MODE[mode].required.filter(k => mapping[k] === undefined || mapping[k] === null || mapping[k] < 0).map(k => FIELD_LABELS[k]);
+  const has = k => mapping[k] !== undefined && mapping[k] !== null && mapping[k] >= 0;
+  const out = FIELDS_BY_MODE[mode].required.filter(k => !has(k)).map(k => FIELD_LABELS[k]);
+  if (mode === "trades" && !has("entryTime") && !has("exitTime")) out.push("Entry time or exit time");
+  return out;
 }
 
 // "12/19/25 9:35:12 AM", "12/19/2025 09:35:12", "2025-12-19 09:35:12", "2025-12-19T09:35:12Z"
@@ -182,15 +186,18 @@ export function buildTrades(rows, mode, ix) {
 function buildFromTrades(rows, ix) {
   const warnings = [];
   const trades = [];
-  let skipped = 0;
+  let skipped = 0, approx = 0;
   rows.slice(1).forEach((r, n) => {
     const get = k => (ix[k] === undefined || ix[k] < 0 ? "" : (r[ix[k]] ?? "").trim());
     const side = get("side").toLowerCase();
     const dir = side.startsWith("b") || side.startsWith("l") ? 1 : side.startsWith("s") ? -1 : 0;
     const qty = Math.abs(num(get("qty")));
     const pin = num(get("entryPrice")), pout = num(get("exitPrice"));
-    const t1 = parseTime(get("entryTime")), t2 = get("exitTime") ? parseTime(get("exitTime")) : t1;
+    const te = get("entryTime") ? parseTime(get("entryTime")) : null, tx = get("exitTime") ? parseTime(get("exitTime")) : null;
+    const t1 = te || tx, t2 = tx || te;
+    if (!te) approx++;
     if (!dir || !(qty > 0) || isNaN(pin) || isNaN(pout) || !t1 || !get("contract")) { skipped++; return; }
+    const profit = get("profit") ? num(get("profit")) : NaN;
     const contract = get("contract").toUpperCase(), account = get("account");
     const exitTime = (t2 || t1);
     trades.push({
@@ -199,9 +206,10 @@ function buildFromTrades(rows, ix) {
       direction: dir > 0 ? "BUY" : "SELL", contracts: qty,
       entryTime: t1.iso, exitTime: exitTime.iso, entryMs: t1.ms,
       avgEntry: round2(pin), avgExit: round2(pout), points: round2(dir * (pout - pin)),
-      orderEntry: "", exitType: "", tpPrice: "", slPrice: "", entryFills: 1, exitFills: 1,
+      brokerPnl: isNaN(profit) ? null : profit, entryApprox: !te, orderEntry: "", exitType: "", tpPrice: "", slPrice: "", entryFills: 1, exitFills: 1,
     });
   });
+  if (approx) warnings.push("This file has no open time, only a close time, so each trade is dated by when it closed. Edit the time on a trade if it matters.");
   if (skipped) warnings.push(`${skipped} row${skipped === 1 ? "" : "s"} skipped (missing a symbol, direction, quantity, price or time).`);
   trades.sort((a, b) => a.entryMs - b.entryMs);
   return { trades, warnings };
@@ -237,4 +245,12 @@ function summarize(t) {
     tpPrice: tp === "" ? "" : String(tp), slPrice: sl === "" ? "" : String(sl),
     entryFills: t.entries.length, exitFills: t.exits.length,
   };
+}
+
+// Move all times by a whole number of hours (for files saved in UTC or broker server time).
+export function shiftTrades(trades, hours) {
+  const h = Number(hours) || 0;
+  if (!h) return trades;
+  const shift = iso => { const d = new Date(Date.parse(iso + ":00Z") + h * 3600000); return d.toISOString().slice(0, 16); };
+  return trades.map(t => ({ ...t, entryTime: shift(t.entryTime), exitTime: shift(t.exitTime), entryMs: t.entryMs + h * 3600000 }));
 }

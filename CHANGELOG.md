@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.13 (Dec 22, 2026)
+- Import now accepts files with only a close time (like the Plexy trade_history file). Each trade is dated by when it closed, with a note.
+- New "Times in this file need to move by" choice (for example -5 hours for UTC to New York). It is remembered with the column choices.
+- New optional "Profit in money" column. The preview shows the file's own P&L next to the journal's P&L.
+- If the file's profit implies a different dollar value per point than the journal uses (Plexy US30 is $5 per point per lot), a ticked box offers to set it in Settings. It changes older trades of that market too.
+- Settings, "Dollars per point or pip, per 1 lot" now also covers US30, US500, US100 and XAUUSD.
+
 ## 1.3.12 (Dec 22, 2026)
 - The CSV import now works with any broker's file, not only Tradovate (menu: Import, Broker CSV). It finds the columns by name and works out whether each row is an order (joined into trades, flat to flat) or a finished trade (NinjaTrader and many others). "Check how I read your columns" lets you pick any column yourself, and your choice is remembered for files with the same columns.
 - Every trade goes under its own account. If the file has an account column, each account in it is matched to one of your accounts or a new one (you type a nickname). If not, you pick one account for the whole file. The real account number is never saved.

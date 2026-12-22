@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { analyze, buildTrades, missingFields, FIELD_LABELS, FIELDS_BY_MODE, hashAccount } from "./importer.js";
+import { analyze, buildTrades, missingFields, shiftTrades, FIELD_LABELS, FIELDS_BY_MODE, hashAccount } from "./importer.js";
 import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, LineChart, Line, CartesianGrid } from "recharts";
 
 const STORAGE_KEY = "trading_journal_entries";
@@ -802,6 +802,7 @@ function importedToEntry(t, idx, accountId) {
     accountId: accountId || "",
     orderEntry: t.orderEntry, exitType: t.exitType,
     importKey: t.importKey, importIds: t.orderIds, imported: true,
+    ...(t.brokerPnl != null ? { brokerPnl: t.brokerPnl } : {}),
   };
 }
 
@@ -813,6 +814,7 @@ function ImportModal({ settings, entries, onClose, onImport }) {
   const [accMap, setAccMap] = useState(settings.accountMap || {});
   const [newNames, setNewNames] = useState({});
   const [showCols, setShowCols] = useState(false);
+  const [shift, setShift] = useState(0);
   const accounts = settings.propAccounts || [];
   const existingKeys = new Set(entries.map(e => e.importKey).filter(Boolean));
   const existingOrders = new Set(entries.flatMap(e => e.importIds || []).filter(id => !String(id).startsWith("row")));
@@ -823,7 +825,8 @@ function ImportModal({ settings, entries, onClose, onImport }) {
     setInfo(nextInfo);
     if (nextInfo.missing.length) { setRes(null); setPicked({}); return; }
     try {
-      const out = buildTrades(nextInfo.rows, nextInfo.mode, nextInfo.mapping);
+      const out0 = buildTrades(nextInfo.rows, nextInfo.mode, nextInfo.mapping);
+      const out = { ...out0, trades: shiftTrades(out0.trades, nextInfo.shift ?? 0) };
       setRes(out);
       const sel = {}; out.trades.forEach((t, i) => { sel[i] = !isDup(t); }); setPicked(sel);
     } catch (err) { logError("CSV import", err); setRes({ trades: [], warnings: ["That file could not be read."] }); }
@@ -838,7 +841,8 @@ function ImportModal({ settings, entries, onClose, onImport }) {
         const saved = (settings.csvMappings || {})[first.signature];
         const a = saved ? analyze(String(r.result || ""), saved) : first;
         setShowCols(a.missing.length > 0);
-        run(a);
+        setShift(saved?.shift ?? 0);
+        run({ ...a, shift: saved?.shift ?? 0 });
       } catch (err) { logError("CSV import", err); setInfo(null); setRes({ trades: [], warnings: ["That file could not be read."] }); }
     };
     r.readAsText(f);
@@ -847,6 +851,7 @@ function ImportModal({ settings, entries, onClose, onImport }) {
     const mapping = { ...info.mapping, [key]: val === "" ? undefined : Number(val) };
     run({ ...info, mapping, missing: missingFields(info.mode, mapping) });
   }
+  function changeShift(v) { setShift(v); run({ ...info, shift: v }); }
   function changeMode(mode) { run({ ...info, mode, missing: missingFields(mode, info.mapping) }); }
 
   const hasAcctCol = !!info && info.mapping.account !== undefined && info.mapping.account >= 0;
@@ -856,6 +861,18 @@ function ImportModal({ settings, entries, onClose, onImport }) {
   const chosen = res ? res.trades.map((t, i) => ({ t, i })).filter(x => picked[x.i]) : [];
   const btn = { borderRadius: 8, padding: "10px 18px", fontWeight: 700, fontSize: 13, cursor: "pointer", fontFamily: "inherit" };
   const keysNeeded = hasAcctCol ? accountsInFile : ["__all"];
+  // does the file's own P&L imply a different dollar value per point than the journal uses?
+  const implied = {};
+  if (res) res.trades.forEach(t => {
+    if (t.brokerPnl == null || futureInfo(t.contract) || Math.abs(t.points) < 0.5) return;
+    const v = t.brokerPnl / (t.contracts * t.points);
+    if (isFinite(v) && v > 0) (implied[t.contract] = implied[t.contract] || []).push(v);
+  });
+  const suggestions = Object.entries(implied).map(([sym, vs]) => {
+    vs.sort((a, b) => a - b); const med = Math.round(vs[Math.floor(vs.length / 2)] * 100) / 100;
+    return { sym, value: med, current: pipValuePerLot(sym, settings) };
+  }).filter(x => Math.abs(x.value - x.current) / x.current > 0.02);
+  const [applyPv, setApplyPv] = useState(true);
 
   function doImport() {
     // make any new accounts the user asked for, then give every trade its own account
@@ -873,7 +890,8 @@ function ImportModal({ settings, entries, onClose, onImport }) {
       return importedToEntry(t, k, map[key] || "");
     });
     const saveMap = {}; Object.keys(map).forEach(k => { if (map[k]) saveMap[k] = map[k]; });
-    onImport(list, saveMap, made, info ? { [info.signature]: { mode: info.mode, mapping: info.mapping } } : {});
+    const pv = {}; if (applyPv) suggestions.forEach(x => { pv[x.sym] = String(x.value); });
+    onImport(list, saveMap, made, pv, info ? { [info.signature]: { mode: info.mode, mapping: info.mapping, shift } } : {});
   }
   const selectStyle = { ...inputStyle, width: "auto", minWidth: 160 };
 
@@ -928,6 +946,15 @@ function ImportModal({ settings, entries, onClose, onImport }) {
                 <div style={{ fontSize: 11, color: C.muted, marginTop: 8 }}>Your choices are remembered for files with the same columns.</div>
               </div>
             )}
+            {info.missing.length === 0 && (
+              <div style={{ display: "flex", gap: 10, alignItems: "center", marginTop: 12, flexWrap: "wrap" }}>
+                <span style={{ fontSize: 13 }}>Times in this file need to move by</span>
+                <select value={shift} onChange={e => changeShift(Number(e.target.value))} style={{ ...inputStyle, width: "auto" }}>
+                  {Array.from({ length: 25 }, (_, i) => i - 12).map(h => <option key={h} value={h}>{h === 0 ? "0 hours (as shown in file)" : `${h > 0 ? "+" : "−"}${Math.abs(h)} hours${h === -5 ? " (UTC → New York winter)" : h === -4 ? " (UTC → New York summer)" : ""}`}</option>)}
+                </select>
+                <span style={{ fontSize: 11, color: C.muted }}>Many brokers save times in UTC. Check one trade against your platform.</span>
+              </div>
+            )}
           </div>
         )}
         {res && res.warnings.map((w, i) => <div key={i} style={{ marginTop: 10, fontSize: 12, color: C.yellow }}>⚠ {w}</div>)}
@@ -957,12 +984,18 @@ function ImportModal({ settings, entries, onClose, onImport }) {
               })}
               <div style={{ fontSize: 11, color: C.muted, marginTop: 4 }}>Only a nickname is stored. The real account number is never saved.</div>
             </div>
+            {suggestions.length > 0 && (
+              <label style={{ display: "flex", gap: 10, alignItems: "flex-start", marginTop: 14, border: `1px solid ${C.yellow}88`, borderRadius: 10, padding: 12, fontSize: 13, lineHeight: 1.6, cursor: "pointer" }}>
+                <input type="checkbox" checked={applyPv} onChange={e => setApplyPv(e.target.checked)} style={{ marginTop: 4 }} />
+                <span>Your file's own profit works out to {suggestions.map(x => `$${x.value} per point per lot for ${x.sym}`).join(" and ")}, but the journal is using ${suggestions.map(x => "$" + x.current).join(" and ")}. Tick to set it in Settings so dollars match your broker. <strong>This also changes the dollars on your older {suggestions.map(x => x.sym).join("/")} trades.</strong> Untick to leave Settings alone.</span>
+              </label>
+            )}
             <div style={{ marginTop: 16, overflowX: "auto" }}>
               <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
                 <thead>
                   <tr style={{ color: C.muted, textAlign: "left" }}>
                     <th style={{ padding: "6px 8px" }}></th><th style={{ padding: "6px 8px" }}>When</th><th style={{ padding: "6px 8px" }}>Trade</th>
-                    <th style={{ padding: "6px 8px" }}>In → Out</th><th style={{ padding: "6px 8px" }}>Pts</th><th style={{ padding: "6px 8px" }}>P&amp;L</th><th style={{ padding: "6px 8px" }}>Account</th><th style={{ padding: "6px 8px" }}>How</th>
+                    <th style={{ padding: "6px 8px" }}>In → Out</th><th style={{ padding: "6px 8px" }}>Pts</th><th style={{ padding: "6px 8px" }}>P&amp;L</th><th style={{ padding: "6px 8px" }}>File P&amp;L</th><th style={{ padding: "6px 8px" }}>Account</th><th style={{ padding: "6px 8px" }}>How</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -980,6 +1013,7 @@ function ImportModal({ settings, entries, onClose, onImport }) {
                         <td style={{ padding: "7px 8px", fontFamily: "'DM Mono', monospace", whiteSpace: "nowrap" }}>{t.avgEntry} → {t.avgExit}</td>
                         <td style={{ padding: "7px 8px", fontFamily: "'DM Mono', monospace", color: t.points >= 0 ? C.accent : C.loss }}>{t.points >= 0 ? "+" : ""}{t.points}</td>
                         <td style={{ padding: "7px 8px", fontFamily: "'DM Mono', monospace", color: d >= 0 ? C.accent : C.loss }}>{fmtDollar(d)}</td>
+                        <td style={{ padding: "7px 8px", fontFamily: "'DM Mono', monospace", color: C.muted }}>{t.brokerPnl != null ? fmtDollar(t.brokerPnl) : "—"}</td>
                         <td style={{ padding: "7px 8px", whiteSpace: "nowrap" }}>{acctLabel}</td>
                         <td style={{ padding: "7px 8px", color: C.muted }}>{t.orderEntry}{t.orderEntry && t.exitType ? " · " : ""}{t.exitType}{(t.entryFills > 1 || t.exitFills > 1) ? ` · ${t.entryFills} in / ${t.exitFills} out` : ""}</td>
                       </tr>
@@ -3487,8 +3521,9 @@ function detectTilt(entries, settings) {
 function pipValuePerLot(instrument, settings) {
   const fut = futureInfo(instrument);
   if (fut) return parseFloat(fut.perPt) || 0;
-  if (INDICES.has(instrument))    return 1;          // $1/pt/lot for all indices
-  if (COMMODITIES.has(instrument)) return 100;        // $100/pt/lot for commodities
+  const cpv = settings && settings.customPipValues && parseFloat(settings.customPipValues[instrument]);
+  if (INDICES.has(instrument))    return cpv > 0 ? cpv : 1;          // $1/pt/lot unless you set your broker's value in Settings
+  if (COMMODITIES.has(instrument)) return cpv > 0 ? cpv : 100;        // $100/pt/lot unless set
   if (FOREX_CRYPTO.has(instrument)) {
     // Use custom pip value from settings if set
     const custom = settings && settings.customPipValues && settings.customPipValues[instrument];
@@ -3907,21 +3942,21 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
 
       {/* Forex / Crypto Custom Pip Values */}
       <div style={{ background: C.panel, border: `1px solid ${C.border}`, borderRadius: 10, padding: 20, marginBottom: 14 }}>
-        <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>Forex &amp; Crypto — Pip Value</div>
+        <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>Dollars per point or pip, per 1 lot</div>
         <div style={{ fontSize: 12, color: C.muted, marginBottom: 14 }}>
-          Set $ value per 1 pip per 1 lot. Leave blank to use default ($10/pip/lot).
+          Set the dollar value of one point (indices, gold) or pip (forex, crypto) for 1 lot, to match your broker. Leave blank for the default shown. Changing it changes the dollars on all trades of that market.
         </div>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-          {["EURUSD","GBPUSD","USDJPY","USDCHF","AUDUSD","USDCAD","NZDUSD","BTCUSD","ETHUSD"].map(sym => {
+          {["US30","US500","US100","XAUUSD","EURUSD","GBPUSD","USDJPY","USDCHF","AUDUSD","USDCAD","NZDUSD","BTCUSD","ETHUSD"].map(sym => {
             const val = (local.customPipValues||{})[sym] || "";
             return (
               <div key={sym} style={{ display:"flex", alignItems:"center", gap:8 }}>
                 <span style={{ fontSize:12, color:C.muted, width:70 }}>{sym}</span>
-                <input type="number" value={val} placeholder="10"
+                <input type="number" value={val} placeholder={INDICES.has(sym) ? "1" : COMMODITIES.has(sym) ? "100" : "10"}
                   onChange={e => set("customPipValues", {...(local.customPipValues||{}), [sym]: e.target.value})}
                   style={{...inputStyle, width:80, textAlign:"right", fontFamily:"'DM Mono',monospace", fontSize:13}}
                 />
-                <span style={{ fontSize:11, color:C.muted }}>$/pip/lot</span>
+                <span style={{ fontSize:11, color:C.muted }}>{INDICES.has(sym) || COMMODITIES.has(sym) ? "$/pt/lot" : "$/pip/lot"}</span>
               </div>
             );
           })}
@@ -8496,10 +8531,10 @@ function App() {
 
       {/* Paste JSON Modal */}
       {showTvImport && (
-        <ImportModal settings={settings} entries={entries} onClose={() => setShowTvImport(false)} onImport={(list, accMap, newAccts, maps) => {
+        <ImportModal settings={settings} entries={entries} onClose={() => setShowTvImport(false)} onImport={(list, accMap, newAccts, pv, maps) => {
           const withRules = list.map(e => ({ ...e, snapshotRules: settings.disciplineRules ? [...settings.disciplineRules] : [] }));
           setEntries(p => [...p, ...withRules]);
-          saveSettings({ ...settings, accountMap: { ...(settings.accountMap || {}), ...accMap }, csvMappings: { ...(settings.csvMappings || {}), ...maps }, propAccounts: [...(settings.propAccounts || []), ...newAccts] });
+          saveSettings({ ...settings, accountMap: { ...(settings.accountMap || {}), ...accMap }, csvMappings: { ...(settings.csvMappings || {}), ...maps }, propAccounts: [...(settings.propAccounts || []), ...newAccts], customPipValues: { ...(settings.customPipValues || {}), ...pv } });
           if (_supaSettings.url && _supaSettings.key) {
             setSyncStatus("syncing");
             Promise.all(withRules.map(e => sbUpsert(e))).then(() => setSyncStatus("ok")).catch(err => { logError("Supabase Import", err); setSyncStatus("error"); });
