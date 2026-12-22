@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.26 (Dec 22, 2026)
+- Consistency rule is now forward-looking. With a profit target and a consistency % on the account (for example $3,000 and 50%), Analytics, Accounts shows the most you can make in one day ($1,500), the room left today, and your best day so far, and warns only if a day goes over the cap. "Best day as % of total profit" is still shown, greyed with "counts only once you reach the target", so an early 100% no longer looks like a failure. The pre-trade reminder shows the one-day cap too.
+
 ## 1.3.25 (Dec 22, 2026)
 - Analytics has the same Account filter as the calendar. The Accounts tab always lists every account.
 - Accounts: optional consistency rule (best day at most X% of total profit). Analytics, Accounts shows the best day against it and warns, with how much more profit would meet it.

@@ -1105,6 +1105,7 @@ function StartScreen({ settings, onOpen }) {
       [`${account.nickname}: max contracts`, (() => { const l = accountLimits(account); return l.mini ? `${l.mini} mini or ${l.micro} micro` : null; })()],
       [`${account.nickname}: account size`, num(account.size) && `$${Number(num(account.size)).toLocaleString("en-US")}`],
       [`${account.nickname}: profit target`, num(account.profitTarget) && `$${num(account.profitTarget)}`],
+      [`${account.nickname}: most in one day (consistency ${num(account.consistencyPct)}%)`, num(account.consistencyPct) && num(account.profitTarget) && `$${Math.round(num(account.profitTarget) * num(account.consistencyPct)) / 100}`],
     ] : []),
   ].filter(r => r[1]);
   const box = { background: C.panel, border: `1px solid ${C.border}`, borderRadius: 12, padding: 18, marginBottom: 14 };
@@ -2284,7 +2285,9 @@ function Analytics({ entries: allEntries, settings, onDrillDown }) {
     const days = Object.entries(perDay);
     const lim = parseFloat(a.dailyLossLimit) > 0 ? parseFloat(a.dailyLossLimit) : 0;
     const best = days.length ? Math.max(...days.map(x => x[1])) : 0;
-    return { a, best, n: ts.length, net: cum, dd, worst: days.length ? Math.min(...days.map(x => x[1])) : 0, overLimitDays: lim ? days.filter(x => x[1] <= -lim).map(x => x[0]) : [], overContracts };
+    const tk = new Date(); const todayKey = `${tk.getFullYear()}-${String(tk.getMonth() + 1).padStart(2, "0")}-${String(tk.getDate()).padStart(2, "0")}`;
+    const today = perDay[todayKey] || 0;
+    return { a, best, today, n: ts.length, net: cum, dd, worst: days.length ? Math.min(...days.map(x => x[1])) : 0, overLimitDays: lim ? days.filter(x => x[1] <= -lim).map(x => x[0]) : [], overContracts };
   });
   // Tilt / overtrading
   const tiltDays = detectTilt(entries, settings);
@@ -2743,18 +2746,28 @@ function Analytics({ entries: allEntries, settings, onDrillDown }) {
       <div style={{ display: "grid", gridTemplateColumns: "1fr", gap: 14 }}>
         {acctStats.length === 0 ? (
           <Card title="🏦 Accounts"><div style={{ color: C.muted, textAlign: "center", padding: "24px 0", lineHeight: 1.7 }}>No accounts yet. Add one in Settings, Your trading, Prop Firm Accounts. Use a nickname only.</div></Card>
-        ) : acctStats.map(({ a, best, n, net, dd, worst, overLimitDays, overContracts }) => (
+        ) : acctStats.map(({ a, best, today, n, net, dd, worst, overLimitDays, overContracts }) => (
           <Card key={a.id} title={`🏦 ${a.nickname || "Account"}${parseFloat(a.size) > 0 ? " · $" + Number(parseFloat(a.size)).toLocaleString("en-US") : ""}`}>
             <StatRow label="Trades" val={n} />
             {(() => { const b = accountBalance(a, allEntries); return b ? <StatRow label="Balance now" val={`$${b.balance.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`} /> : null; })()}
             <StatRow label="Net P&L" val={fmtDollar(net)} color={net >= 0 ? C.accent : C.loss} />
             {parseFloat(a.profitTarget) > 0 && <StatRow label="Progress to profit target" val={`${fmtDollar(net)} of $${a.profitTarget}`} />}
-            {parseFloat(a.consistencyPct) > 0 && net > 0 && (() => { const pct = best / net * 100, lim = parseFloat(a.consistencyPct); return (
-              <>
-                <StatRow label="Best day vs total profit" val={`${fmtDollar(best)} = ${pct.toFixed(0)}% (limit ${lim}%)`} color={pct > lim ? C.loss : C.text} />
-                {pct > lim && <div style={{ fontSize: 12, color: C.loss, padding: "8px 0" }}>⚠ Your best day is over this account's consistency rule. You would need about ${Math.ceil(best / (lim / 100) - net).toLocaleString("en-US")} more total profit to meet it. Check the firm's own rule for how it counts.</div>}
-              </>
-            ); })()}
+            {parseFloat(a.consistencyPct) > 0 && (() => {
+              const lim = parseFloat(a.consistencyPct), target = parseFloat(a.profitTarget) > 0 ? parseFloat(a.profitTarget) : 0;
+              const cap = target ? target * lim / 100 : 0;
+              const pct = net > 0 ? best / net * 100 : 0;
+              const checked = target ? net >= target : net > 0;     // the rule is checked when you reach the target
+              return (
+                <>
+                  {cap > 0 && <StatRow label={`Most you can make in one day (${lim}% of $${target.toLocaleString("en-US")})`} val={`$${cap.toLocaleString("en-US")}`} />}
+                  {cap > 0 && <StatRow label="Room left today" val={fmtDollar(Math.max(0, cap - Math.max(0, today)))} color={today > cap ? C.loss : C.text} />}
+                  {cap > 0 && <StatRow label="Best day so far" val={fmtDollar(best)} color={best > cap ? C.loss : C.text} />}
+                  {net > 0 && <StatRow label="Best day as % of total profit" val={`${pct.toFixed(0)}% (limit ${lim}%)${checked ? "" : " · counts only once you reach the target"}`} color={checked && pct > lim ? C.loss : C.muted} />}
+                  {cap > 0 && best > cap && <div style={{ fontSize: 12, color: C.loss, padding: "8px 0" }}>⚠ A day over ${cap.toLocaleString("en-US")} breaks the {lim}% rule. To still pass you would need total profit of about ${Math.ceil(best / (lim / 100)).toLocaleString("en-US")}. Check the firm's own rule for how it counts.</div>}
+                  {!cap && checked && pct > lim && <div style={{ fontSize: 12, color: C.loss, padding: "8px 0" }}>⚠ Your best day is over this account's consistency rule. You would need about ${Math.ceil(best / (lim / 100) - net).toLocaleString("en-US")} more total profit to meet it.</div>}
+                </>
+              );
+            })()}
             <StatRow label="Worst day" val={fmtDollar(worst)} color={worst < 0 ? C.loss : C.text} />
             <StatRow label="Biggest drop from a peak" val={fmtDollar(-dd)} color={parseFloat(a.maxDrawdown) > 0 && dd >= parseFloat(a.maxDrawdown) ? C.loss : C.text} />
             {parseFloat(a.maxDrawdown) > 0 && dd >= parseFloat(a.maxDrawdown) && <div style={{ fontSize: 12, color: C.loss, padding: "8px 0" }}>⚠ That is past this account's max drawdown of ${a.maxDrawdown}.</div>}
