@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.19 (Dec 22, 2026)
+- The trade form (new and edit) has a Back and Save Trade bar that stays on screen while you scroll, on desktop and phone. The old buttons at the bottom are still there.
+
 ## 1.3.18 (Dec 22, 2026)
 - Default SL and TP for imported trades whose file has none. Settings, "Default SL and TP": distance in points per market (US30, YM and MYM start at SL 50 and TP 100; add your own, or switch it off). They are filled in from your entry price, shown greyed and italic with "(default)", with a note on the trade form, and they count in risk and R:R stats. Typing the real price replaces the default.
 - Button "Fill missing SL/TP on trades I already imported" for trades imported earlier. It only fills empty SL or TP fields.

@@ -1163,6 +1163,7 @@ function StartScreen({ settings, onOpen }) {
 }
 
 function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
+  const formPhone = useMedia("(max-width: 900px)");
   const [entry, setEntry] = useState(() => {
     if (initialEntry) return { ...initialEntry };
     const b = blankEntry("", settings);
@@ -1996,6 +1997,15 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
               borderRadius: 6, padding: "12px 24px", fontFamily: "'DM Mono', monospace", fontSize: 13, cursor: "pointer",
             }}>Cancel</button>
           </div>
+        </div>
+      )}
+      {(tab === "manual" || initialEntry) && (
+        <div style={{
+          position: "sticky", bottom: formPhone ? 64 : 0, zIndex: 40, display: "flex", gap: 10, alignItems: "center", justifyContent: "space-between",
+          background: C.panel, borderTop: `1px solid ${C.border}`, padding: "10px 12px", margin: "16px -12px 0", boxShadow: "0 -6px 14px rgba(0,0,0,0.12)",
+        }}>
+          <button onClick={onCancel} style={{ background: "transparent", color: C.muted, border: `1px solid ${C.border}`, borderRadius: 6, padding: "10px 18px", fontFamily: "'DM Mono', monospace", fontSize: 13, cursor: "pointer" }}>← Back</button>
+          <button onClick={() => onSave(entry)} style={{ background: C.accent, color: C.onAccent || C.bg, border: "none", borderRadius: 6, padding: "10px 26px", fontFamily: "'DM Mono', monospace", fontWeight: 700, fontSize: 13, cursor: "pointer" }}>Save Trade</button>
         </div>
       )}
     </div>
