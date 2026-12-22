@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.5 (Dec 22, 2026)
+- Mistake tags are now your own list. "+ New tag" on a trade adds one. Settings, Your journal, Mistake Tags lets you delete tags (with a confirmation). Trades that already have a deleted tag keep it and it still counts in Analytics.
+- Analytics, Mistakes: new "What each mistake cost" (total and average P&L of the trades carrying each tag, tap a row to see them).
+- Analytics, Mistakes: new "Rules: followed vs broken" (your P&L when you answered Yes versus No to each rule).
+
 ## 1.3.4 (Dec 22, 2026)
 - Settings is grouped: Your trading, Your journal, Connections, This app. Wider on a computer screen. Every setting is still there.
 - Settings now save by themselves a moment after you stop typing. "Save now" is still there.

@@ -1179,128 +1179,34 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
 
                 <div style={{ marginBottom: 14 }}>
                   <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 8, fontWeight: 600 }}>What Went Wrong?</div>
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
-                    <button key="Moved SL" onClick={() => {
-                      const cur = (entry.whatWentWrong||"").split(", ").filter(Boolean);
-                      const i = cur.indexOf("Moved SL");
-                      const next = i === -1 ? [...cur, "Moved SL"] : cur.filter(x => x !== "Moved SL");
-                      set("whatWentWrong", next.join(", "));
-                    }} style={{
-                      padding: "6px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600,
-                      cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s",
-                      border: `1px solid ${(entry.whatWentWrong||"").includes("Moved SL") ? "#ff4b4b88" : C.border}`,
-                      background: (entry.whatWentWrong||"").includes("Moved SL") ? "#ff4b4b18" : "transparent",
-                      color: (entry.whatWentWrong||"").includes("Moved SL") ? "#ff4b4b" : C.muted,
-                    }}>Moved SL</button>
-                    <button key="FOMO entry" onClick={() => {
-                      const cur = (entry.whatWentWrong||"").split(", ").filter(Boolean);
-                      const i = cur.indexOf("FOMO entry");
-                      const next = i === -1 ? [...cur, "FOMO entry"] : cur.filter(x => x !== "FOMO entry");
-                      set("whatWentWrong", next.join(", "));
-                    }} style={{
-                      padding: "6px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600,
-                      cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s",
-                      border: `1px solid ${(entry.whatWentWrong||"").includes("FOMO entry") ? "#ff4b4b88" : C.border}`,
-                      background: (entry.whatWentWrong||"").includes("FOMO entry") ? "#ff4b4b18" : "transparent",
-                      color: (entry.whatWentWrong||"").includes("FOMO entry") ? "#ff4b4b" : C.muted,
-                    }}>FOMO entry</button>
-                    <button key="Against HTF" onClick={() => {
-                      const cur = (entry.whatWentWrong||"").split(", ").filter(Boolean);
-                      const i = cur.indexOf("Against HTF");
-                      const next = i === -1 ? [...cur, "Against HTF"] : cur.filter(x => x !== "Against HTF");
-                      set("whatWentWrong", next.join(", "));
-                    }} style={{
-                      padding: "6px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600,
-                      cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s",
-                      border: `1px solid ${(entry.whatWentWrong||"").includes("Against HTF") ? "#ff4b4b88" : C.border}`,
-                      background: (entry.whatWentWrong||"").includes("Against HTF") ? "#ff4b4b18" : "transparent",
-                      color: (entry.whatWentWrong||"").includes("Against HTF") ? "#ff4b4b" : C.muted,
-                    }}>Against HTF</button>
-                    <button key="Early exit" onClick={() => {
-                      const cur = (entry.whatWentWrong||"").split(", ").filter(Boolean);
-                      const i = cur.indexOf("Early exit");
-                      const next = i === -1 ? [...cur, "Early exit"] : cur.filter(x => x !== "Early exit");
-                      set("whatWentWrong", next.join(", "));
-                    }} style={{
-                      padding: "6px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600,
-                      cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s",
-                      border: `1px solid ${(entry.whatWentWrong||"").includes("Early exit") ? "#ff4b4b88" : C.border}`,
-                      background: (entry.whatWentWrong||"").includes("Early exit") ? "#ff4b4b18" : "transparent",
-                      color: (entry.whatWentWrong||"").includes("Early exit") ? "#ff4b4b" : C.muted,
-                    }}>Early exit</button>
-                    <button key="Overtraded" onClick={() => {
-                      const cur = (entry.whatWentWrong||"").split(", ").filter(Boolean);
-                      const i = cur.indexOf("Overtraded");
-                      const next = i === -1 ? [...cur, "Overtraded"] : cur.filter(x => x !== "Overtraded");
-                      set("whatWentWrong", next.join(", "));
-                    }} style={{
-                      padding: "6px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600,
-                      cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s",
-                      border: `1px solid ${(entry.whatWentWrong||"").includes("Overtraded") ? "#ff4b4b88" : C.border}`,
-                      background: (entry.whatWentWrong||"").includes("Overtraded") ? "#ff4b4b18" : "transparent",
-                      color: (entry.whatWentWrong||"").includes("Overtraded") ? "#ff4b4b" : C.muted,
-                    }}>Overtraded</button>
-                    <button key="No confirmation" onClick={() => {
-                      const cur = (entry.whatWentWrong||"").split(", ").filter(Boolean);
-                      const i = cur.indexOf("No confirmation");
-                      const next = i === -1 ? [...cur, "No confirmation"] : cur.filter(x => x !== "No confirmation");
-                      set("whatWentWrong", next.join(", "));
-                    }} style={{
-                      padding: "6px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600,
-                      cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s",
-                      border: `1px solid ${(entry.whatWentWrong||"").includes("No confirmation") ? "#ff4b4b88" : C.border}`,
-                      background: (entry.whatWentWrong||"").includes("No confirmation") ? "#ff4b4b18" : "transparent",
-                      color: (entry.whatWentWrong||"").includes("No confirmation") ? "#ff4b4b" : C.muted,
-                    }}>No confirmation</button>
-                    <button key="Wrong structure" onClick={() => {
-                      const cur = (entry.whatWentWrong||"").split(", ").filter(Boolean);
-                      const i = cur.indexOf("Wrong structure");
-                      const next = i === -1 ? [...cur, "Wrong structure"] : cur.filter(x => x !== "Wrong structure");
-                      set("whatWentWrong", next.join(", "));
-                    }} style={{
-                      padding: "6px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600,
-                      cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s",
-                      border: `1px solid ${(entry.whatWentWrong||"").includes("Wrong structure") ? "#ff4b4b88" : C.border}`,
-                      background: (entry.whatWentWrong||"").includes("Wrong structure") ? "#ff4b4b18" : "transparent",
-                      color: (entry.whatWentWrong||"").includes("Wrong structure") ? "#ff4b4b" : C.muted,
-                    }}>Wrong structure</button>
-                    <button key="Chased price" onClick={() => {
-                      const cur = (entry.whatWentWrong||"").split(", ").filter(Boolean);
-                      const i = cur.indexOf("Chased price");
-                      const next = i === -1 ? [...cur, "Chased price"] : cur.filter(x => x !== "Chased price");
-                      set("whatWentWrong", next.join(", "));
-                    }} style={{
-                      padding: "6px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600,
-                      cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s",
-                      border: `1px solid ${(entry.whatWentWrong||"").includes("Chased price") ? "#ff4b4b88" : C.border}`,
-                      background: (entry.whatWentWrong||"").includes("Chased price") ? "#ff4b4b18" : "transparent",
-                      color: (entry.whatWentWrong||"").includes("Chased price") ? "#ff4b4b" : C.muted,
-                    }}>Chased price</button>
-                    <button key="Revenge trade" onClick={() => {
-                      const cur = (entry.whatWentWrong||"").split(", ").filter(Boolean);
-                      const i = cur.indexOf("Revenge trade");
-                      const next = i === -1 ? [...cur, "Revenge trade"] : cur.filter(x => x !== "Revenge trade");
-                      set("whatWentWrong", next.join(", "));
-                    }} style={{
-                      padding: "6px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600,
-                      cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s",
-                      border: `1px solid ${(entry.whatWentWrong||"").includes("Revenge trade") ? "#ff4b4b88" : C.border}`,
-                      background: (entry.whatWentWrong||"").includes("Revenge trade") ? "#ff4b4b18" : "transparent",
-                      color: (entry.whatWentWrong||"").includes("Revenge trade") ? "#ff4b4b" : C.muted,
-                    }}>Revenge trade</button>
-                    <button key="Poor RR" onClick={() => {
-                      const cur = (entry.whatWentWrong||"").split(", ").filter(Boolean);
-                      const i = cur.indexOf("Poor RR");
-                      const next = i === -1 ? [...cur, "Poor RR"] : cur.filter(x => x !== "Poor RR");
-                      set("whatWentWrong", next.join(", "));
-                    }} style={{
-                      padding: "6px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600,
-                      cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s",
-                      border: `1px solid ${(entry.whatWentWrong||"").includes("Poor RR") ? "#ff4b4b88" : C.border}`,
-                      background: (entry.whatWentWrong||"").includes("Poor RR") ? "#ff4b4b18" : "transparent",
-                      color: (entry.whatWentWrong||"").includes("Poor RR") ? "#ff4b4b" : C.muted,
-                    }}>Poor RR</button>
-                  </div>
+                  {(() => {
+                    const tagList = (settings.mistakeTags && settings.mistakeTags.length) ? settings.mistakeTags : WRONG_CHIPS;
+                    const cur = (entry.whatWentWrong||"").split(",").map(x => x.trim()).filter(Boolean);
+                    const toggle = t => set("whatWentWrong", (cur.includes(t) ? cur.filter(x => x !== t) : [...cur, t]).join(", "));
+                    return (
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
+                        {tagList.map(t => {
+                          const on = cur.includes(t);
+                          return (
+                            <button key={t} onClick={() => toggle(t)} style={{
+                              padding: "6px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600,
+                              cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s",
+                              border: `1px solid ${on ? C.loss + "88" : C.border}`,
+                              background: on ? C.loss + "18" : "transparent",
+                              color: on ? C.loss : C.muted,
+                            }}>{t}</button>
+                          );
+                        })}
+                        <button onClick={() => {
+                          const name = (window.prompt("New mistake tag (it is added to your list too):") || "").trim().replace(/,/g, "");
+                          if (!name) return;
+                          window.dispatchEvent(new CustomEvent("tj-add-tag", { detail: name }));
+                          if (!cur.includes(name)) set("whatWentWrong", [...cur, name].join(", "));
+                        }} style={{ padding: "6px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600, cursor: "pointer", fontFamily: "inherit",
+                          border: `1px dashed ${C.border}`, background: "transparent", color: C.muted }}>+ New tag</button>
+                      </div>
+                    );
+                  })()}
                   <textarea value={entry.whatWentWrong} onChange={e=>set("whatWentWrong",e.target.value)} placeholder="Add notes…" style={{...textareaStyle, marginTop: 0}}/>
                 </div>
                 <div style={{ marginBottom: 16 }}>
@@ -1874,7 +1780,31 @@ function Analytics({ entries, settings, onDrillDown }) {
   }
 
   // Extract only chip tags (comma-separated known items), not free-text notes
-  const extractChips = (text) => (text||"").split(",").map(s=>s.trim()).filter(s => KNOWN_CHIPS.has(s));
+  const knownChips = new Set([...KNOWN_CHIPS, ...(settings?.mistakeTags || []), ...(settings?.retiredTags || [])]);
+  const extractChips = (text) => (text||"").split(",").map(s=>s.trim()).filter(s => knownChips.has(s));
+  // Cost of each mistake tag = P&L of every trade that carries it
+  const wrongTagSet = new Set([...WRONG_CHIPS, ...(settings?.mistakeTags || []), ...(settings?.retiredTags || [])]);
+  const tradeDollars = e => pointsToDollars(parseFloat(e.tradePipCount) || 0, e.instrument, e.lotSize, settings);
+  const tagCost = [...wrongTagSet].map(tag => {
+    const ts = entries.filter(e => (e.whatWentWrong||"").split(",").map(x => x.trim()).includes(tag));
+    const total = ts.reduce((sum, e) => sum + tradeDollars(e), 0);
+    return { tag, count: ts.length, total, avg: ts.length ? total / ts.length : 0 };
+  }).filter(r => r.count > 0).sort((a, b) => a.total - b.total);
+  // Rule stats: P&L on trades where each rule was followed vs broken (only trades where you answered the rule)
+  const ruleStats = (() => {
+    const map = new Map();
+    entries.forEach(e => {
+      const rules = e.snapshotRules?.length ? e.snapshotRules : (settings?.disciplineRules || []);
+      rules.forEach(r => {
+        const v = (e.tradeRules || {})[r.id];
+        if (v === undefined || !r.label) return;
+        if (!map.has(r.id)) map.set(r.id, { label: r.label, yes: { n: 0, pnl: 0 }, no: { n: 0, pnl: 0 } });
+        const side = v === true ? map.get(r.id).yes : map.get(r.id).no;
+        side.n++; side.pnl += tradeDollars(e);
+      });
+    });
+    return [...map.values()].filter(r => r.yes.n + r.no.n > 0).sort((a, b) => (b.no.n) - (a.no.n));
+  })();
   const lossTexts = losses.flatMap(e => extractChips(e.whatWentWrong));
   const winTexts  = wins.flatMap(e => extractChips(e.whatWentRight));
   // Count chip occurrences directly
@@ -2282,6 +2212,46 @@ function Analytics({ entries, settings, onDrillDown }) {
 
     mistakes: (
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
+        <Card title="💸 What each mistake cost" full>
+          {tagCost.length > 0 ? (
+            <div>
+              <div style={{ fontSize: 12, color: C.muted, marginBottom: 10, lineHeight: 1.5 }}>
+                Total P&amp;L of every trade you tagged with it. Most costly first. Tap a row to see those trades.
+              </div>
+              {tagCost.map(r => (
+                <div key={r.tag} onClick={() => drillDown(`${r.tag} trades`, x => (x.whatWentWrong||"").split(",").map(y => y.trim()).includes(r.tag))}
+                  style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, padding: "10px 0", borderBottom: `1px solid ${C.border}`, cursor: "pointer", flexWrap: "wrap" }}>
+                  <span style={{ fontSize: 14, fontWeight: 600 }}>{r.tag} <span style={{ color: C.muted, fontWeight: 400, fontSize: 12 }}>· {r.count} trade{r.count === 1 ? "" : "s"}</span></span>
+                  <span style={{ fontFamily: "'DM Mono', monospace", fontSize: 14, fontWeight: 700, color: r.total >= 0 ? C.accent : C.loss }}>
+                    {fmtDollar(r.total)} <span style={{ color: C.muted, fontWeight: 400, fontSize: 11 }}>({fmtDollar(r.avg)} avg)</span>
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div style={{ color: C.muted, textAlign: "center", padding: "30px 0" }}>Tag your trades under "What Went Wrong?" and the cost of each mistake shows up here.</div>
+          )}
+        </Card>
+        <Card title="📋 Rules: followed vs broken" full>
+          {ruleStats.length > 0 ? (
+            <div>
+              <div style={{ fontSize: 12, color: C.muted, marginBottom: 10, lineHeight: 1.5 }}>
+                Your P&amp;L on trades where you answered Yes or No to each rule. Needs a few trades on each side before it means much.
+              </div>
+              {ruleStats.map(r => (
+                <div key={r.label} style={{ padding: "10px 0", borderBottom: `1px solid ${C.border}` }}>
+                  <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>{r.label}</div>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, fontSize: 12, fontFamily: "'DM Mono', monospace" }}>
+                    <div><span style={{ color: C.muted }}>Followed · {r.yes.n}</span><br /><span style={{ color: r.yes.pnl >= 0 ? C.accent : C.loss, fontWeight: 700 }}>{fmtDollar(r.yes.pnl)}</span>{r.yes.n > 0 && <span style={{ color: C.muted }}> ({fmtDollar(r.yes.pnl / r.yes.n)} avg)</span>}</div>
+                    <div><span style={{ color: C.muted }}>Broken · {r.no.n}</span><br /><span style={{ color: r.no.pnl >= 0 ? C.accent : C.loss, fontWeight: 700 }}>{fmtDollar(r.no.pnl)}</span>{r.no.n > 0 && <span style={{ color: C.muted }}> ({fmtDollar(r.no.pnl / r.no.n)} avg)</span>}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div style={{ color: C.muted, textAlign: "center", padding: "30px 0" }}>Answer the rule buttons on your trades and the results show up here.</div>
+          )}
+        </Card>
         <Card title="🔴 What Went Wrong" full>
           {lossTexts.length > 0 ? (
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
@@ -3459,6 +3429,36 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
           + Add Confluence
         </button>
         <div style={{ marginTop: 10, fontSize: 11, color: C.muted }}>Legacy: confluences 1–3 from old settings still work on existing trades.</div>
+      </CollapsibleSection>
+
+      {/* Mistake tags */}
+      <CollapsibleSection title="🔴 Mistake Tags" defaultOpen={false}>
+        <div style={{ fontSize: 12, color: C.muted, marginBottom: 12, lineHeight: 1.6 }}>
+          The tags you tap under "What Went Wrong?" on a trade. Deleting one here only removes it from the list. Trades that already have it keep it, and it still counts in Analytics.
+        </div>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 12 }}>
+          {(local.mistakeTags && local.mistakeTags.length ? local.mistakeTags : WRONG_CHIPS).map(t => (
+            <span key={t} style={{ display: "inline-flex", alignItems: "center", gap: 6, border: `1px solid ${C.border}`, borderRadius: 20, padding: "5px 6px 5px 12px", fontSize: 12 }}>
+              {t}
+              <button title={`Delete ${t}`} onClick={() => {
+                if (!window.confirm(`Delete the tag "${t}" from your list?\n\nTrades that already have it keep it.`)) return;
+                const cur = local.mistakeTags && local.mistakeTags.length ? local.mistakeTags : WRONG_CHIPS;
+                set2("mistakeTags", cur.filter(x => x !== t), "retiredTags", [...new Set([...(local.retiredTags || []), t])]);
+              }} style={{ background: "transparent", border: "none", color: C.muted, cursor: "pointer", fontSize: 13, padding: "0 6px", fontFamily: "inherit" }}>✕</button>
+            </span>
+          ))}
+        </div>
+        <div style={{ display: "flex", gap: 8 }}>
+          <input id="new-tag-input" placeholder="New tag, for example Hesitated" style={{ ...inputStyle, flex: 1 }}
+            onKeyDown={e => { if (e.key === "Enter") document.getElementById("new-tag-btn")?.click(); }} />
+          <button id="new-tag-btn" onClick={() => {
+            const el = document.getElementById("new-tag-input"); const name = (el?.value || "").trim().replace(/,/g, "");
+            if (!name) return;
+            const cur = local.mistakeTags && local.mistakeTags.length ? local.mistakeTags : WRONG_CHIPS;
+            if (!cur.includes(name)) set2("mistakeTags", [...cur, name], "retiredTags", (local.retiredTags || []).filter(x => x !== name));
+            el.value = "";
+          }} style={{ background: "transparent", border: `1px solid ${C.accent}`, color: C.accent, borderRadius: 8, padding: "8px 14px", cursor: "pointer", fontFamily: "inherit", fontWeight: 600, fontSize: 12 }}>+ Add</button>
+        </div>
       </CollapsibleSection>
 
       {/* Discipline Rules — dynamic list */}
@@ -7155,6 +7155,7 @@ const EMBEDDED_PLAN_TEXT = 'Trading Plan\n\nForex Session Times (EST)\n- Asian S
 const DEFAULT_SETTINGS = {
   defaultUS30Lots: 10, defaultXAULots: 0.20,
   futuresContracts: DEFAULT_FUTURES, defaultFuturesContracts: 1,
+  mistakeTags: WRONG_CHIPS, retiredTags: [],
   anthropicApiKey: "", geminiApiKey: "", aiProvider: "gemini",
   tradingPlanText: EMBEDDED_PLAN_TEXT, tradingPlanName: 'Final_Revised_Trading_Plan.pdf',
   customPipValues: {},
@@ -7246,7 +7247,24 @@ function App() {
   const [entries, setEntries] = useState([]);
   const [loaded, setLoaded] = useState(false);
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
+  const saveSettingsRef = useRef(null);
+  saveSettingsRef.current = saveSettings;
   setFuturesTable(settings.futuresContracts);
+  useEffect(() => {
+    const h = ev => {
+      const name = String(ev.detail || "").trim();
+      if (!name) return;
+      setSettings(prev => {
+        const cur = (prev.mistakeTags && prev.mistakeTags.length) ? prev.mistakeTags : WRONG_CHIPS;
+        if (cur.includes(name)) return prev;
+        const next = { ...prev, mistakeTags: [...cur, name], retiredTags: (prev.retiredTags || []).filter(t => t !== name) };
+        setTimeout(() => saveSettingsRef.current && saveSettingsRef.current(next), 0);
+        return next;
+      });
+    };
+    window.addEventListener("tj-add-tag", h);
+    return () => window.removeEventListener("tj-add-tag", h);
+  }, []);
   const [candleCache, setCandleCache] = useState({}); // { "INSTRUMENT_YYYY-MM-DD": { m1, m5, m15, h1 } }
   const candleCacheRef = useRef({});
   const [filterDay, setFilterDay] = useState(null);
@@ -7380,6 +7398,7 @@ function App() {
   }, [loaded]); // only run once after initial load
 
   function saveSettings(s) {
+    saveSettingsRef.current = saveSettings;
     setSettings(s);
     _supaSettings = { url: s.supabaseUrl || "", key: s.supabaseKey || "" };
     const { tradingPlanText, ...settingsWithoutPDF } = s;
