@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.31
+- Live accounts no longer have a starting balance. The first deposit is the start, and later deposits and withdrawals move the balance.
+- Prop accounts keep a starting balance (the account size). They have no deposits, only payouts, which you enter as negative numbers.
+- The percent-of-balance daily loss limit uses the same rule.
+
 ## 1.3.30 (Dec 22, 2026)
 - The Log has an Account filter next to the date filter.
 - Daily loss limit per account can be $, % of the starting balance, or % of the balance at the start of each day. With the last one a $968 account at 10% starts at $96.80 and shrinks or grows with the account. Past days are judged against the limit they had that day. It drives the 🛑 on the calendar, the tilt warnings, the Accounts tab and the pre-trade reminder, and the calendar header shows today's limit in dollars.
