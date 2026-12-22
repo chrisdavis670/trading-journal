@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.21 (Dec 22, 2026)
+- Settings: "Futures Contracts" starts closed like the other sections.
+- Clicking a default TP or SL on the trade form selects the whole number, so typing replaces it with no deleting.
+
 ## 1.3.20 (Dec 22, 2026)
 - Order-list imports (Tradovate Orders and similar) now read cancelled and replaced stop and target orders. The first stop placed after your entry becomes the trade's original SL, even if you later moved it to breakeven and were stopped out there. Those trades are tagged "SL moved". If a target was never hit, its original TP is kept too.
 - Built from sample files only. It has not been tried on a real Tradovate export. Trades without such orders still get your default SL/TP.

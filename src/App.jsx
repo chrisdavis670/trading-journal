@@ -1430,12 +1430,12 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14, marginBottom: 14 }}>
                   <div>
                     <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 6, fontWeight: 600 }}>Take Profit (TP)</div>
-                    <input value={entry.tpPrice||""} onChange={e=>{const v=e.target.value;setEntry(p=>({...p,tpPrice:v,tpIsDefault:false,...calcTradeNumbers(p.entryPrice,v,p.slPrice,p.exitPrice,p.direction)}));}} placeholder="e.g. 2360.00" style={{ ...inputStyle, ...(entry.tpIsDefault ? { fontStyle: "italic", color: C.muted } : {}) }} />
+                    <input value={entry.tpPrice||""} onFocus={e => { if (entry.tpIsDefault) e.target.select(); }} onChange={e=>{const v=e.target.value;setEntry(p=>({...p,tpPrice:v,tpIsDefault:false,...calcTradeNumbers(p.entryPrice,v,p.slPrice,p.exitPrice,p.direction)}));}} placeholder="e.g. 2360.00" style={{ ...inputStyle, ...(entry.tpIsDefault ? { fontStyle: "italic", color: C.muted } : {}) }} />
                     {entry.tpIsDefault && <div style={{ fontSize: 11, color: C.yellow, marginTop: 4 }}>Default, not from your broker. Type the real one to replace it.</div>}
                   </div>
                   <div>
                     <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 6, fontWeight: 600 }}>Stop Loss (SL)</div>
-                    <input value={entry.slPrice||""} onChange={e=>{const v=e.target.value;setEntry(p=>({...p,slPrice:v,slIsDefault:false,...calcTradeNumbers(p.entryPrice,p.tpPrice,v,p.exitPrice,p.direction)}));}} placeholder="e.g. 2295.00" style={{ ...inputStyle, ...(entry.slIsDefault ? { fontStyle: "italic", color: C.muted } : {}) }} />
+                    <input value={entry.slPrice||""} onFocus={e => { if (entry.slIsDefault) e.target.select(); }} onChange={e=>{const v=e.target.value;setEntry(p=>({...p,slPrice:v,slIsDefault:false,...calcTradeNumbers(p.entryPrice,p.tpPrice,v,p.exitPrice,p.direction)}));}} placeholder="e.g. 2295.00" style={{ ...inputStyle, ...(entry.slIsDefault ? { fontStyle: "italic", color: C.muted } : {}) }} />
                     {entry.slIsDefault && <div style={{ fontSize: 11, color: C.yellow, marginTop: 4 }}>Default, not from your broker. Type the real one to replace it.</div>}
                   </div>
                 </div>
@@ -3888,7 +3888,7 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
       </div>
 
       {/* Futures contracts */}
-      <CollapsibleSection title="📈 Futures Contracts" defaultOpen={true}>
+      <CollapsibleSection title="📈 Futures Contracts" defaultOpen={false}>
         <div style={{ fontSize: 12, color: C.muted, marginBottom: 12, lineHeight: 1.6 }}>
           Dollars per point for one contract, and your round-trip fee per contract (buy and sell together). P&amp;L is shown after fees. Leave the fee at 0 until you know it. Check the point values against the CME specs for each contract.
         </div>
