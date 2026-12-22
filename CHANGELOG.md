@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.33
+- The Settings section is now called "Trading Accounts" (it holds live, prop and eval accounts). The "no accounts yet" hints say the same.
+
 ## 1.3.32
 - Prop payouts are typed as a normal positive number and come off the balance automatically. A negative number works too.
 

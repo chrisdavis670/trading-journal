@@ -2745,7 +2745,7 @@ function Analytics({ entries: allEntries, settings, onDrillDown }) {
     accounts: (
       <div style={{ display: "grid", gridTemplateColumns: "1fr", gap: 14 }}>
         {acctStats.length === 0 ? (
-          <Card title="🏦 Accounts"><div style={{ color: C.muted, textAlign: "center", padding: "24px 0", lineHeight: 1.7 }}>No accounts yet. Add one in Settings, Your trading, Prop Firm Accounts. Use a nickname only.</div></Card>
+          <Card title="🏦 Accounts"><div style={{ color: C.muted, textAlign: "center", padding: "24px 0", lineHeight: 1.7 }}>No accounts yet. Add one in Settings, Your trading, Trading Accounts. Use a nickname only.</div></Card>
         ) : acctStats.map(({ a, best, today, n, net, dd, worst, overLimitDays, overContracts }) => (
           <Card key={a.id} title={`🏦 ${a.nickname || "Account"}${parseFloat(a.size) > 0 ? " · $" + Number(parseFloat(a.size)).toLocaleString("en-US") : ""}`}>
             <StatRow label="Trades" val={n} />
@@ -3777,7 +3777,7 @@ function AccountsView({ entries, settings }) {
           <input type="checkbox" checked={showClosed} onChange={e => setShowClosed(e.target.checked)} /> Show closed accounts
         </label>
       </div>
-      {accounts.length === 0 && <div style={{ color: C.muted, lineHeight: 1.7, padding: "40px 0", textAlign: "center" }}>No accounts yet. Add one in Settings, Prop Firm Accounts (a nickname only, never the account number).</div>}
+      {accounts.length === 0 && <div style={{ color: C.muted, lineHeight: 1.7, padding: "40px 0", textAlign: "center" }}>No accounts yet. Add one in Settings, Trading Accounts (a nickname only, never the account number).</div>}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 14 }}>
         {accounts.map(a => {
           const from = a.startDate || "";
@@ -4201,7 +4201,7 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
       </CollapsibleSection>
 
       {/* Prop accounts */}
-      <CollapsibleSection title="🏦 Prop Firm Accounts (optional)" defaultOpen={false}>
+      <CollapsibleSection title="🏦 Trading Accounts (optional)" defaultOpen={false}>
         <div style={{ fontSize: 12, color: C.muted, marginBottom: 12, lineHeight: 1.6 }}>
           Give each account a nickname and its limits. Use a nickname only. Never type the account number. Trades can be tagged to an account, and Analytics, Accounts shows how each one is doing against its limits after you trade.
         </div>
