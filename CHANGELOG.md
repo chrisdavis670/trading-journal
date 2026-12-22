@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.3 (Dec 22, 2026)
+- Futures: YM, MYM, ES, MES, NQ and MNQ buttons on the new-trade form, with the right dollars per point ($5, $0.50, $50, $5, $20, $2). The size box says "Contracts" for these.
+- New Settings section "Futures Contracts": edit dollars per point, set your round-trip fee per contract, add or remove contracts, and set the default number of contracts.
+- P&L is shown after fees for futures (fees start at 0 until you set them), with a gross / fees / net line on the trade form.
+- Optional contract month (for example YMH7) so the TradingView link opens the exact contract. Without it the link uses the continuous contract (YM1!).
+- CFD trades (US30, Gold, forex) are calculated exactly as before.
+
 ## 1.3.2 (Dec 22, 2026)
 - New look to match Budget Assistant: same colors, fonts and top menu on the computer, bottom tab bar on a phone-sized window.
 - Light / Dark / Match my device choice at the top of Settings (saved on this computer only).

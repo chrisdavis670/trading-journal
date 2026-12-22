@@ -911,9 +911,22 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10 }}>
                     <BB label="🇺🇸 US30"   active={entry.instrument==="US30"}   colorKey="blue" onClick={()=>setEntry(p=>({...p,instrument:"US30",   lotSize: p.lotSize || String(settings.defaultUS30Lots)}))} />
                     <BB label="🥇 XAUUSD" active={entry.instrument==="XAUUSD"} colorKey="blue" onClick={()=>setEntry(p=>({...p,instrument:"XAUUSD", lotSize: p.lotSize || String(settings.defaultXAULots)}))} />
-                    <BB label="+ Other" active={!!entry.instrument && entry.instrument!=="US30" && entry.instrument!=="XAUUSD"} colorKey="blue" onClick={()=>setEntry(p=>({ ...p, instrument: (p.instrument && p.instrument!=="US30" && p.instrument!=="XAUUSD") ? p.instrument : "Other", lotSize: (p.instrument && p.instrument!=="US30" && p.instrument!=="XAUUSD") ? p.lotSize : "" }))} />
+                    <BB label="+ Other" active={!!entry.instrument && entry.instrument!=="US30" && entry.instrument!=="XAUUSD" && !futureInfo(entry.instrument)} colorKey="blue" onClick={()=>setEntry(p=>({ ...p, instrument: (p.instrument && p.instrument!=="US30" && p.instrument!=="XAUUSD") ? p.instrument : "Other", lotSize: (p.instrument && p.instrument!=="US30" && p.instrument!=="XAUUSD") ? p.lotSize : "" }))} />
                   </div>
-                  {entry.instrument && entry.instrument!=="US30" && entry.instrument!=="XAUUSD" && (
+                  <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, margin: "12px 0 6px", fontWeight: 600 }}>Futures</div>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 10 }}>
+                    {FUTURES_TABLE.map(f => (
+                      <BB key={f.sym} label={f.sym} sub={`$${f.perPt}/pt`} active={futureInfo(entry.instrument)?.sym === f.sym} colorKey="blue"
+                        onClick={()=>setEntry(p=>({...p, instrument: f.sym, lotSize: (futureInfo(p.instrument) ? p.lotSize : "") || String(settings.defaultFuturesContracts || 1)}))} />
+                    ))}
+                  </div>
+                  {futureInfo(entry.instrument) && (
+                    <div style={{ marginTop: 10 }}>
+                      <input type="text" value={entry.contract || ""} onChange={e => set("contract", e.target.value.toUpperCase())}
+                        placeholder="Contract month, optional (e.g. YMH7) — makes the chart link exact" style={inputStyle} />
+                    </div>
+                  )}
+                  {entry.instrument && entry.instrument!=="US30" && entry.instrument!=="XAUUSD" && !futureInfo(entry.instrument) && (
                     <select autoFocus value={entry.instrument==="Other"?"":entry.instrument} onChange={e=>setEntry(p=>({...p,instrument:e.target.value||"Other"}))} style={{...inputStyle, marginTop:8, cursor:"pointer", border:`1px solid ${C.accent}`, background: C.bg, color: C.text}}>
                       <option value="">— Select instrument —</option>
                       <optgroup label="Major Forex">
@@ -936,7 +949,7 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
 
                 {/* Lot Size */}
                 <div style={{ marginBottom: 16 }}>
-                  <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 6, fontWeight: 600 }}>Lot Size</div>
+                  <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 6, fontWeight: 600 }}>{futureInfo(entry.instrument) ? "Contracts" : "Lot Size"}</div>
                   <input
                     type="text" inputMode="decimal"
                     value={entry.lotSize}
@@ -947,10 +960,12 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
                   {entry.lotSize && entry.instrument && (() => {
                     const lots = parseFloat(entry.lotSize);
                     const perPt = lots * pipValuePerLot(entry.instrument, settings);
+                    const fee = futuresFee(entry.instrument, lots);
                     return (
                       <div style={{ marginTop: 6, fontSize: 12, color: C.accent, fontFamily: "'DM Mono', monospace" }}>
                         ${perPt.toFixed(2)} per point &nbsp;·&nbsp;
                         100 pts = ${(perPt * 100).toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                        {fee > 0 && <> &nbsp;·&nbsp; fees ${fee.toFixed(2)}</>}
                       </div>
                     );
                   })()}
@@ -1040,8 +1055,15 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
                       <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, fontWeight: 600 }}>
                         Est. P&L <span style={{ color: C.accent, fontSize: 9 }}>AUTO</span>
                       </div>
-                      <div style={{ fontSize: 26, fontWeight: 700, fontFamily: "'DM Mono', monospace", color }}>
-                        {fmtDollar(dollar)}
+                      <div style={{ textAlign: "right" }}>
+                        <div style={{ fontSize: 26, fontWeight: 700, fontFamily: "'DM Mono', monospace", color }}>
+                          {fmtDollar(dollar)}
+                        </div>
+                        {futuresFee(entry.instrument, entry.lotSize) > 0 && (
+                          <div style={{ fontSize: 11, color: C.muted, fontFamily: "'DM Mono', monospace", marginTop: 2 }}>
+                            gross {fmtDollar(dollar + futuresFee(entry.instrument, entry.lotSize))} · fees −${futuresFee(entry.instrument, entry.lotSize).toFixed(2)} · net {fmtDollar(dollar)}
+                          </div>
+                        )}
                       </div>
                     </div>
                   );
@@ -2914,7 +2936,37 @@ const INDICES   = new Set(["US30","US500","US100","UK100","GER40","JP225"]);
 const COMMODITIES = new Set(["XAUUSD","SILVER","USOIL","UKOIL","NATGAS"]);
 const FOREX_CRYPTO = new Set(["EURUSD","GBPUSD","USDJPY","USDCHF","AUDUSD","USDCAD","NZDUSD","BTCUSD","ETHUSD"]);
 
+// ── FUTURES ──────────────────────────────────────────────────────────────────
+// Editable in Settings. perPt = dollars per point per contract. fee = round-turn fee per contract.
+const DEFAULT_FUTURES = [
+  { sym: "YM",  name: "Mini Dow",         perPt: 5,    fee: 0 },
+  { sym: "MYM", name: "Micro Dow",        perPt: 0.5,  fee: 0 },
+  { sym: "ES",  name: "Mini S&P 500",     perPt: 50,   fee: 0 },
+  { sym: "MES", name: "Micro S&P 500",    perPt: 5,    fee: 0 },
+  { sym: "NQ",  name: "Mini Nasdaq",      perPt: 20,   fee: 0 },
+  { sym: "MNQ", name: "Micro Nasdaq",     perPt: 2,    fee: 0 },
+];
+let FUTURES_TABLE = DEFAULT_FUTURES;
+function setFuturesTable(t) { FUTURES_TABLE = Array.isArray(t) && t.length ? t : DEFAULT_FUTURES; }
+// "MNQZ6", "YMH27", "ES1!" and plain "YM" all resolve to the table row. Anything else returns null.
+function futureInfo(instrument) {
+  if (!instrument) return null;
+  const x = String(instrument).trim().toUpperCase();
+  const find = sym => FUTURES_TABLE.find(r => String(r.sym).toUpperCase() === sym) || null;
+  let row = find(x);
+  if (row) return row;
+  const m = x.match(/^([A-Z]{1,3})[FGHJKMNQUVXZ]\d{1,2}$/) || x.match(/^([A-Z]{1,3})1!$/);
+  return m ? find(m[1]) : null;
+}
+function futuresFee(instrument, lots) {
+  const f = futureInfo(instrument);
+  const n = parseFloat(lots) || 0;
+  return f ? (parseFloat(f.fee) || 0) * n : 0;
+}
+
 function pipValuePerLot(instrument, settings) {
+  const fut = futureInfo(instrument);
+  if (fut) return parseFloat(fut.perPt) || 0;
   if (INDICES.has(instrument))    return 1;          // $1/pt/lot for all indices
   if (COMMODITIES.has(instrument)) return 100;        // $100/pt/lot for commodities
   if (FOREX_CRYPTO.has(instrument)) {
@@ -2928,7 +2980,8 @@ function pipValuePerLot(instrument, settings) {
 function pointsToDollars(pts, instrument, lotSize, settings) {
   const lots = parseFloat(lotSize) || 0;
   const perPtPerLot = pipValuePerLot(instrument, settings);
-  return parseFloat(pts) * lots * perPtPerLot;
+  // Futures: P&L is shown after fees (fee is 0 until you set it in Settings)
+  return parseFloat(pts) * lots * perPtPerLot - futuresFee(instrument, lots);
 }
 
 function fmtDollar(n) {
@@ -3385,6 +3438,39 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
           </div>
         </CollapsibleSection>
       )}
+
+      {/* Futures contracts */}
+      <CollapsibleSection title="📈 Futures Contracts" defaultOpen={true}>
+        <div style={{ fontSize: 12, color: C.muted, marginBottom: 12, lineHeight: 1.6 }}>
+          Dollars per point for one contract, and your round-trip fee per contract (buy and sell together). P&amp;L is shown after fees. Leave the fee at 0 until you know it. Check the point values against the CME specs for each contract.
+        </div>
+        {(local.futuresContracts || DEFAULT_FUTURES).map((f, i) => {
+          const upd = (k, v) => set("futuresContracts", (local.futuresContracts || DEFAULT_FUTURES).map((r, j) => j === i ? { ...r, [k]: v } : r));
+          return (
+            <div key={i} style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8, flexWrap: "wrap" }}>
+              <input value={f.sym} onChange={e => upd("sym", e.target.value.toUpperCase())} style={{ ...inputStyle, width: 70, fontFamily: "'DM Mono',monospace", fontWeight: 700 }} />
+              <input value={f.name || ""} onChange={e => upd("name", e.target.value)} placeholder="Name" style={{ ...inputStyle, flex: 1, minWidth: 110 }} />
+              <input type="number" value={f.perPt} onChange={e => upd("perPt", e.target.value)} style={{ ...inputStyle, width: 80, textAlign: "right", fontFamily: "'DM Mono',monospace" }} />
+              <span style={{ fontSize: 11, color: C.muted }}>$/pt</span>
+              <input type="number" value={f.fee} onChange={e => upd("fee", e.target.value)} style={{ ...inputStyle, width: 70, textAlign: "right", fontFamily: "'DM Mono',monospace" }} />
+              <span style={{ fontSize: 11, color: C.muted }}>fee</span>
+              <button onClick={() => { if (window.confirm(`Remove ${f.sym} from the list? Past trades keep their data but will be calculated as a CFD.`)) set("futuresContracts", (local.futuresContracts || DEFAULT_FUTURES).filter((_, j) => j !== i)); }}
+                style={{ background: "transparent", border: `1px solid ${C.border}`, color: C.muted, borderRadius: 6, padding: "6px 10px", cursor: "pointer", fontFamily: "inherit" }}>✕</button>
+            </div>
+          );
+        })}
+        <div style={{ display: "flex", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
+          <button onClick={() => set("futuresContracts", [...(local.futuresContracts || DEFAULT_FUTURES), { sym: "", name: "", perPt: "", fee: 0 }])}
+            style={{ background: "transparent", border: `1px solid ${C.accent}`, color: C.accent, borderRadius: 8, padding: "8px 14px", cursor: "pointer", fontFamily: "inherit", fontWeight: 600, fontSize: 12 }}>+ Add contract</button>
+          <button onClick={() => { if (window.confirm("Put the six standard contracts back with their default values? Your fees will be reset to 0.")) set("futuresContracts", DEFAULT_FUTURES); }}
+            style={{ background: "transparent", border: `1px solid ${C.border}`, color: C.muted, borderRadius: 8, padding: "8px 14px", cursor: "pointer", fontFamily: "inherit", fontSize: 12 }}>Reset to standard six</button>
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 14 }}>
+          <span style={{ fontSize: 13 }}>Default contracts for a new trade</span>
+          <input type="number" value={local.defaultFuturesContracts ?? 1} onChange={e => set("defaultFuturesContracts", e.target.value)}
+            style={{ ...inputStyle, width: 80, textAlign: "right", fontFamily: "'DM Mono',monospace", fontWeight: 700 }} />
+        </div>
+      </CollapsibleSection>
 
       {/* Default Lot Sizes */}
       <div style={{ fontSize: 13, color: C.muted, marginBottom: 14, lineHeight: 1.6 }}>
@@ -4089,6 +4175,14 @@ function toCapitalEpic(instrument) {
     "BTCUSD":"BITCOIN",
     "ETHUSD":"ETHEREUM",
   };
+  const fut = futureInfo(instrument);
+  if (fut) {
+    const x = String(instrument).trim().toUpperCase();
+    const exch = { YM: "CBOT_MINI", MYM: "CBOT_MINI", ES: "CME_MINI", MES: "CME_MINI", NQ: "CME_MINI", MNQ: "CME_MINI" }[String(fut.sym).toUpperCase()] || "CME";
+    const m = x.match(/^([A-Z]{1,3})([FGHJKMNQUVXZ])(\d{1,2})$/);
+    if (m) return `${exch}:${m[1]}${m[2]}${m[3].length === 1 ? "202" + m[3] : "20" + m[3]}`;
+    return `${exch}:${fut.sym}1!`;
+  }
   return map[instrument] || instrument;
 }
 
@@ -7026,6 +7120,7 @@ Format:
 const EMBEDDED_PLAN_TEXT = 'Trading Plan\n\nForex Session Times (EST)\n- Asian Session: 7:00 PM - 4:00 AM\n- London Session: 3:00 AM - 11:00 AM\n- New York Session: 8:00 AM - 5:00 PM\n\nStyle of Trading\nIntraday execution using 1M/5M entries with HTF bias (4H/Daily), with 15M used to identify intraday S/R and Fibonacci confluence zones.\n\nTimeframes Used\n- Daily & 4H: Identify major support/resistance and draw Fibonacci retracements to determine high-probability zones.\n- 15M: Intraday S/R and fib retracement zones used to fine-tune entries.\n- 5M & 1M: Execution based on structure break or retest and candlestick confirmation.\n\nSession Traded\nNew York Session only (9:00 AM - 5:00 PM EST).\n\nEntry Requirements\n- Price must be at or near HTF (4H/Daily) or 15M S/R zone.\n- Entry must align with structure break or candlestick pattern (engulfing, tweezer, double top/bottom, morning/evening star).\n- Preferably a clean body close without wick for breakout confirmation.\n- Entry may be taken without retest if candle close is clean.\n\n3 Confluences Required\n1. Trend: Is the market making higher highs/lows (uptrend) or lower highs/lows (downtrend)?\n2. Structure: Is price reacting to a key S/R zone or fib level?\n3. Candlestick Confirmation: Presence of reversal pattern (engulfing, star, tweezer, etc.) or strong breakout candle close.\n\nStop Loss Strategy\n- Place stop just beyond minor broken structure.\n- Maximum stop size: 100 points.\n- Avoid unnecessary exposure by using relevant structure.\n\nTake Profit Strategy\n- Minimum R:R = 2:1\n- Target at opposing structure zone (15M or HTF).\n\nTrade Management\n- Risk per trade is determined by stop loss and trade positioning within the move.\n- Use the highest lot size in your range if entering at the beginning of a move.\n- Use the middle lot size if entering mid-move.\n- Do not enter if price is near the end of a move.\n- SL placement controls total risk; trades are sized accordingly.\n- Maximum 5 trades per day.\n- Stop trading after 3 total losses in a session.\n- After 2 consecutive losses, reduce to lower lot size.\n- Be aware of the 3:00 AM EST London open candle and its potential volatility.\n- All trades must be journaled with rationale and screenshots.\n- Avoid overtrading - focus only on high-quality setups.\n- Stay aware of news events but do not avoid trades solely due to them.';
 const DEFAULT_SETTINGS = {
   defaultUS30Lots: 10, defaultXAULots: 0.20,
+  futuresContracts: DEFAULT_FUTURES, defaultFuturesContracts: 1,
   anthropicApiKey: "", geminiApiKey: "", aiProvider: "gemini",
   tradingPlanText: EMBEDDED_PLAN_TEXT, tradingPlanName: 'Final_Revised_Trading_Plan.pdf',
   customPipValues: {},
@@ -7117,6 +7212,7 @@ function App() {
   const [entries, setEntries] = useState([]);
   const [loaded, setLoaded] = useState(false);
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
+  setFuturesTable(settings.futuresContracts);
   const [candleCache, setCandleCache] = useState({}); // { "INSTRUMENT_YYYY-MM-DD": { m1, m5, m15, h1 } }
   const candleCacheRef = useRef({});
   const [filterDay, setFilterDay] = useState(null);
