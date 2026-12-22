@@ -39,6 +39,7 @@ const SYN = {
   qty:        ["filled qty", "fill qty", "filled quantity", "qty filled", "qty", "quantity", "size", "contracts", "lots", "true volume", "volume", "filled"],
   time:       ["fill time", "filled time", "timestamp", "time", "date/time", "datetime", "execution time", "date"],
   status:     ["status", "order status"],
+  orderTime:  ["timestamp", "order time", "placed time", "working time", "creation time", "create time", "submit time", "date/time"],
   entryPrice: ["entry price", "avg entry price", "open price", "entry", "avg. entry price"],
   exitPrice:  ["exit price", "avg exit price", "close price", "exit", "avg. exit price"],
   entryTime:  ["entry time", "open time", "entry date", "opened", "open date", "entry date/time"],
@@ -48,11 +49,11 @@ const SYN = {
 export const FIELD_LABELS = {
   contract: "Contract / symbol", side: "Buy or sell (or long / short)", qty: "Quantity (contracts or lots)", account: "Account (optional)",
   avg: "Fill price", time: "Fill time", type: "Order type: market / limit / stop (optional)", limit: "Limit price (optional)",
-  stop: "Stop price (optional)", status: "Status (optional)", orderId: "Order ID (optional)",
+  stop: "Stop price (optional)", status: "Status (optional)", orderId: "Order ID (optional)", orderTime: "Time the order was placed (optional)",
   entryPrice: "Entry price", exitPrice: "Exit price", entryTime: "Entry time (optional if there is an exit time)", exitTime: "Exit time", profit: "Profit in money (optional)",
 };
 export const FIELDS_BY_MODE = {
-  fills:  { required: ["contract", "side", "avg", "qty", "time"], optional: ["account", "type", "limit", "stop", "status", "orderId"] },
+  fills:  { required: ["contract", "side", "avg", "qty", "time"], optional: ["account", "type", "limit", "stop", "status", "orderId", "orderTime"] },
   trades: { required: ["contract", "side", "qty", "entryPrice", "exitPrice"], optional: ["entryTime", "exitTime", "profit", "account", "orderId"] },
 };
 export function mapHeaders(headerRow) {
@@ -137,10 +138,20 @@ export function buildTrades(rows, mode, ix) {
   if (mode === "trades") return buildFromTrades(rows, ix);
   const fills = [];
   let skippedRows = 0;
+  const pend = [];   // cancelled / replaced stop and limit orders
   rows.slice(1).forEach((r, n) => {
     const get = k => (ix[k] === undefined || ix[k] < 0 ? "" : (r[ix[k]] ?? "").trim());
     const status = get("status");
-    if (ix.status !== undefined && ix.status >= 0 && status && !/fill/i.test(status)) { skippedRows++; return; }
+    if (ix.status !== undefined && ix.status >= 0 && status && !/fill/i.test(status)) {
+      // Cancelled or replaced stop and target orders are kept: the first stop placed is the trade's original SL.
+      const kind = kindOf(get("type")), sg = get("side").toLowerCase();
+      const when = parseTime(get("orderTime")) || parseTime(get("time"));
+      const px = kind === "stop" ? (num(get("stop")) > 0 ? num(get("stop")) : num(get("limit"))) : num(get("limit"));
+      if ((kind === "stop" || kind === "limit") && when && px > 0 && get("contract") && (sg.startsWith("b") || sg.startsWith("s"))) {
+        pend.push({ account: get("account"), contract: get("contract").toUpperCase(), sgn: sg.startsWith("b") ? 1 : -1, kind, price: px, ms: when.ms });
+      } else skippedRows++;
+      return;
+    }
     const qty = num(get("qty"));
     const price = num(get("avg"));
     const tm = parseTime(get("time"));
@@ -162,7 +173,7 @@ export function buildTrades(rows, mode, ix) {
     list.sort((a, b) => a.ms - b.ms || String(a.orderId).localeCompare(String(b.orderId), undefined, { numeric: true }));
     let pos = 0, cur = null;
     const start = f => ({ account: f.account, contract: f.contract, dir: f.sgn, entries: [], exits: [], maxPos: 0 });
-    const finish = () => { trades.push(summarize(cur)); cur = null; };
+    const finish = () => { trades.push(summarize(cur, pend)); cur = null; };
     list.forEach(f0 => {
       let rest = f0.qty;
       while (rest > 1e-9) {
@@ -217,7 +228,7 @@ function buildFromTrades(rows, ix) {
 
 function wavg(list) { const q = list.reduce((s, f) => s + f.qty, 0); return list.reduce((s, f) => s + f.price * f.qty, 0) / q; }
 
-function summarize(t) {
+function summarize(t, pend = []) {
   const avgEntry = wavg(t.entries), avgExit = wavg(t.exits);
   const points = round2(t.dir * (avgExit - avgEntry));
   const first = t.entries[0], last = t.exits[t.exits.length - 1];
@@ -234,6 +245,19 @@ function summarize(t) {
     }
     if (!kinds.includes(k)) kinds.push(k);
   });
+  // Original SL / TP from orders that were placed and then cancelled or moved: earliest one on the right side of the entry.
+  let slNote = "";
+  const lastMs = last.ms, firstMs = first.ms - 60000;
+  const mine = pend.filter(o => o.account === t.account && o.contract === t.contract && o.sgn === -t.dir && o.ms >= firstMs && o.ms <= lastMs + 1000).sort((a, b) => a.ms - b.ms);
+  const origSl = mine.find(o => o.kind === "stop" && t.dir * (o.price - avgEntry) < 0);
+  const origTp = mine.find(o => o.kind === "limit" && t.dir * (o.price - avgEntry) > 0);
+  if (origSl) {
+    if (sl !== "" && Math.abs(sl - origSl.price) > 1e-9) slNote = "SL moved";
+    else if (sl === "" && kinds.includes("Stop in profit")) slNote = "SL moved";
+    sl = origSl.price;
+  }
+  if (origTp && tp === "") tp = origTp.price;
+  if (slNote && !kinds.includes(slNote)) kinds.push(slNote);
   const orderIds = [...new Set([...t.entries, ...t.exits].map(f => f.orderId))];
   return {
     importKey: `${t.account}|${t.contract}|${first.iso}|${last.iso}|${t.maxPos}`,
