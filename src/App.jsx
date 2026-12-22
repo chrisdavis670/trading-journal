@@ -3917,6 +3917,7 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
       </CollapsibleSection>
 
       {/* Default Lot Sizes */}
+      <CollapsibleSection title="🎯 Default lot sizes" defaultOpen={false}>
       <div style={{ fontSize: 13, color: C.muted, marginBottom: 14, lineHeight: 1.6 }}>
         Default lot sizes — pre-fill the lot size field when logging a new trade.
       </div>
@@ -3954,10 +3955,10 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
           </div>
         );
       })}
+      </CollapsibleSection>
 
       {/* Forex / Crypto Custom Pip Values */}
-      <div style={{ background: C.panel, border: `1px solid ${C.border}`, borderRadius: 10, padding: 20, marginBottom: 14 }}>
-        <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>Dollars per point or pip, per 1 lot</div>
+      <CollapsibleSection title="💲 Dollars per point or pip, per 1 lot" defaultOpen={false}>
         <div style={{ fontSize: 12, color: C.muted, marginBottom: 14 }}>
           Set the dollar value of one point (indices, gold) or pip (forex, crypto) for 1 lot, to match your broker. Leave blank for the default shown. Changing it changes the dollars on all trades of that market.
         </div>
@@ -3976,7 +3977,7 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
             );
           })}
         </div>
-      </div>
+      </CollapsibleSection>
 
       {/* Trading Plan */}
       <CollapsibleSection title="📄 Trading Plan" defaultOpen={false}>

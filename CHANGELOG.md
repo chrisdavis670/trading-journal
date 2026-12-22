@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.17 (Dec 22, 2026)
+- Settings: "Default lot sizes" and "Dollars per point or pip" are now collapsible sections like the others, closed until you open them.
+
 ## 1.3.16 (Dec 22, 2026)
 - Import preview: one P&L column. It shows the profit from your file when it has one, so it matches your broker. (Before, a second "File P&L" column sat next to a number worked out with the old dollar value.)
 
