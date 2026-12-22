@@ -14,7 +14,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   tradingPlanSet:   (data)      => ipcRenderer.invoke('trading-plan-set', data),
   isElectron:       true,
   aiCall:           (params) => ipcRenderer.invoke('ai-call', params),
-  fetchUrl:         (url)    => ipcRenderer.invoke('fetch-url', url),
   printPDF:         (html)   => ipcRenderer.invoke('print-pdf', html),
   openExternal:     (url)    => ipcRenderer.invoke('open-external', url),
   capitalSession:   (params) => ipcRenderer.invoke('capital-session', params),

@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { buildTrades, hashAccount } from "./importer.js";
 import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, LineChart, Line, CartesianGrid } from "recharts";
 
 const STORAGE_KEY = "trading_journal_entries";
@@ -781,6 +782,142 @@ function AddRuleInline({ onAdd }) {
         style={{ padding: "8px 10px", background: "transparent", border: `1px solid ${C.border}`, color: C.muted, borderRadius: 8, cursor: "pointer", fontSize: 12 }}>
         ✕
       </button>
+    </div>
+  );
+}
+
+// ── TRADOVATE ORDERS CSV IMPORT ──────────────────────────────────────────────
+function importedToEntry(t, idx, accountId) {
+  const sym = futureInfo(t.contract)?.sym || t.contract;
+  const base = blankEntry(sym, DEFAULT_SETTINGS);
+  return {
+    ...base,
+    id: `imp_${Date.now()}_${idx}`,
+    dateTime: t.entryTime, exitDateTime: t.exitTime,
+    instrument: sym, contract: t.contract, direction: t.direction,
+    lotSize: String(t.contracts), entryPrice: String(t.avgEntry), exitPrice: String(t.avgExit),
+    tpPrice: t.tpPrice, slPrice: t.slPrice,
+    ...calcTradeNumbers(t.avgEntry, t.tpPrice, t.slPrice, t.avgExit, t.direction),
+    session: sessionFromTime(t.entryTime),
+    accountId: accountId || "",
+    orderEntry: t.orderEntry, exitType: t.exitType,
+    importKey: t.importKey, importIds: t.orderIds, imported: true,
+  };
+}
+
+function TradovateImportModal({ settings, entries, onClose, onImport }) {
+  const [res, setRes] = useState(null);
+  const [fileName, setFileName] = useState("");
+  const [picked, setPicked] = useState({});
+  const [accMap, setAccMap] = useState(settings.accountMap || {});
+  const accounts = settings.propAccounts || [];
+  const existingKeys = new Set(entries.map(e => e.importKey).filter(Boolean));
+  const existingOrders = new Set(entries.flatMap(e => e.importIds || []).filter(id => !String(id).startsWith("row")));
+  const isDup = t => existingKeys.has(t.importKey) || t.orderIds.some(id => existingOrders.has(id));
+
+  function onFile(ev) {
+    const f = ev.target.files?.[0]; if (!f) return;
+    setFileName(f.name);
+    const r = new FileReader();
+    r.onload = () => {
+      try {
+        const out = buildTrades(String(r.result || ""));
+        setRes(out);
+        const sel = {}; out.trades.forEach((t, i) => { sel[i] = !isDup(t); }); setPicked(sel);
+      } catch (err) { logError("Tradovate import", err); setRes({ trades: [], warnings: [], missing: ["a readable CSV file"], headers: [] }); }
+    };
+    r.readAsText(f);
+  }
+  const accountsInFile = res ? [...new Set(res.trades.map(t => t.account).filter(Boolean))] : [];
+  const chosen = res ? res.trades.map((t, i) => ({ t, i })).filter(x => picked[x.i]) : [];
+  const btn = { borderRadius: 8, padding: "10px 18px", fontWeight: 700, fontSize: 13, cursor: "pointer", fontFamily: "inherit" };
+
+  function doImport() {
+    const list = chosen.map(({ t }, k) => importedToEntry(t, k, accounts.length ? (accMap[hashAccount(t.account)] || "") : ""));
+    onImport(list, accMap);
+  }
+
+  return (
+    <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.75)", zIndex: 300, display: "flex", alignItems: "center", justifyContent: "center", padding: 12 }}>
+      <div onClick={e => e.stopPropagation()} style={{ background: C.panel, border: `1px solid ${C.border}`, borderRadius: 14, width: "100%", maxWidth: 860, maxHeight: "92vh", overflow: "auto", padding: 22 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+          <div style={{ fontSize: 18, fontWeight: 700 }}>📊 Import from Tradovate</div>
+          <button onClick={onClose} style={{ ...btn, background: "transparent", color: C.muted, border: `1px solid ${C.border}`, padding: "6px 12px" }}>✕</button>
+        </div>
+        <div style={{ fontSize: 12, color: C.muted, lineHeight: 1.7, marginBottom: 14 }}>
+          In Tradovate, export your <strong>Orders</strong> as a CSV, then choose it here. Nothing leaves your computer. A trade runs from flat back to flat, so scaling in or out is one trade. You see everything before it is added, and trades you already imported are unticked.
+        </div>
+        <label style={{ ...btn, display: "inline-block", background: "transparent", color: C.accent, border: `1px solid ${C.accent}` }}>
+          {fileName ? "Choose a different file" : "Choose the CSV file"}
+          <input type="file" accept=".csv,text/csv" style={{ display: "none" }} onChange={onFile} />
+        </label>
+        {fileName && <span style={{ fontSize: 12, color: C.muted, marginLeft: 10 }}>{fileName}</span>}
+
+        {res && res.missing.length > 0 && (
+          <div style={{ marginTop: 16, border: `1px solid ${C.loss}55`, background: C.loss + "12", borderRadius: 10, padding: 14, fontSize: 13, lineHeight: 1.7 }}>
+            I could not find these columns: <strong>{res.missing.join(", ")}</strong>.<br />
+            Columns in your file: <span style={{ color: C.muted }}>{(res.headers || []).join(", ") || "none"}</span><br />
+            Tell Claude these column names and the importer gets fixed. Do not send account numbers.
+          </div>
+        )}
+        {res && res.warnings.map((w, i) => <div key={i} style={{ marginTop: 10, fontSize: 12, color: C.yellow }}>⚠ {w}</div>)}
+
+        {res && res.missing.length === 0 && res.trades.length === 0 && <div style={{ marginTop: 16, color: C.muted, fontSize: 13 }}>No complete trades found in this file.</div>}
+
+        {res && res.trades.length > 0 && (
+          <>
+            {accounts.length > 0 && accountsInFile.length > 0 && (
+              <div style={{ marginTop: 16, border: `1px solid ${C.border}`, borderRadius: 10, padding: 12 }}>
+                <div style={{ fontSize: 11, color: C.muted, textTransform: "uppercase", letterSpacing: 1, marginBottom: 8 }}>Which of your accounts is each one? (asked once, remembered)</div>
+                {accountsInFile.map((a, k) => (
+                  <div key={a} style={{ display: "flex", gap: 10, alignItems: "center", marginBottom: 6, flexWrap: "wrap" }}>
+                    <span style={{ fontSize: 13 }}>Account {k + 1} in this file</span>
+                    <select value={accMap[hashAccount(a)] || ""} onChange={e => setAccMap(p => ({ ...p, [hashAccount(a)]: e.target.value }))} style={{ ...inputStyle, width: "auto", minWidth: 160 }}>
+                      <option value="">No account</option>
+                      {accounts.map(x => <option key={x.id} value={x.id}>{x.nickname || "Account"}</option>)}
+                    </select>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div style={{ marginTop: 16, overflowX: "auto" }}>
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+                <thead>
+                  <tr style={{ color: C.muted, textAlign: "left" }}>
+                    <th style={{ padding: "6px 8px" }}></th><th style={{ padding: "6px 8px" }}>When</th><th style={{ padding: "6px 8px" }}>Trade</th>
+                    <th style={{ padding: "6px 8px" }}>In → Out</th><th style={{ padding: "6px 8px" }}>Pts</th><th style={{ padding: "6px 8px" }}>P&amp;L</th><th style={{ padding: "6px 8px" }}>How</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {res.trades.map((t, i) => {
+                    const dup = isDup(t);
+                    const sym = futureInfo(t.contract)?.sym || t.contract;
+                    const d = pointsToDollars(t.points, sym, t.contracts);
+                    return (
+                      <tr key={i} style={{ borderTop: `1px solid ${C.border}`, opacity: dup ? 0.5 : 1 }}>
+                        <td style={{ padding: "7px 8px" }}><input type="checkbox" checked={!!picked[i]} onChange={() => setPicked(p => ({ ...p, [i]: !p[i] }))} /></td>
+                        <td style={{ padding: "7px 8px", whiteSpace: "nowrap", fontFamily: "'DM Mono', monospace" }}>{t.entryTime.replace("T", " ")}</td>
+                        <td style={{ padding: "7px 8px", whiteSpace: "nowrap" }}>{t.direction === "BUY" ? "▲" : "▼"} {t.contracts}× {t.contract}{dup && <span style={{ color: C.yellow }}> · already imported</span>}</td>
+                        <td style={{ padding: "7px 8px", fontFamily: "'DM Mono', monospace", whiteSpace: "nowrap" }}>{t.avgEntry} → {t.avgExit}</td>
+                        <td style={{ padding: "7px 8px", fontFamily: "'DM Mono', monospace", color: t.points >= 0 ? C.accent : C.loss }}>{t.points >= 0 ? "+" : ""}{t.points}</td>
+                        <td style={{ padding: "7px 8px", fontFamily: "'DM Mono', monospace", color: d >= 0 ? C.accent : C.loss }}>{fmtDollar(d)}</td>
+                        <td style={{ padding: "7px 8px", color: C.muted }}>{t.orderEntry}{t.orderEntry && t.exitType ? " · " : ""}{t.exitType}{(t.entryFills > 1 || t.exitFills > 1) ? ` · ${t.entryFills} in / ${t.exitFills} out` : ""}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <div style={{ fontSize: 11, color: C.muted, marginTop: 10, lineHeight: 1.6 }}>
+              P&amp;L is after the fee you set for each contract in Settings. The export has no fees, so the fee comes from your Settings. Times are shown as Tradovate gave them.
+            </div>
+            <div style={{ display: "flex", gap: 10, marginTop: 16 }}>
+              <button disabled={!chosen.length} onClick={doImport} style={{ ...btn, background: chosen.length ? C.accent : C.border, color: C.onAccent, border: "none" }}>Import {chosen.length} trade{chosen.length === 1 ? "" : "s"}</button>
+              <button onClick={onClose} style={{ ...btn, background: "transparent", color: C.muted, border: `1px solid ${C.border}` }}>Cancel</button>
+            </div>
+          </>
+        )}
+      </div>
     </div>
   );
 }
@@ -4508,7 +4645,7 @@ function DayModal({ dayKey, dayEntries, settings, onClose, onDelete }) {
                     <div>
                       <div style={{ fontWeight: 600, fontSize: 14 }}>{e.instrument} {e.direction && <span style={{ color: e.direction === "BUY" ? C.accent : C.loss, fontSize: 12 }}>{e.direction === "BUY" ? "▲" : "▼"} {e.direction}</span>}</div>
                       <div style={{ fontSize: 11, color: C.muted, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-              <span>{e.session || "—"}{e.entryType ? " · " + e.entryType : ""} · {e.dateTime?.slice(11, 16) || ""}</span>
+              <span>{e.session || "—"}{e.entryType ? " · " + e.entryType : ""}{e.orderEntry ? " · " + e.orderEntry : ""}{e.exitType ? " · " + e.exitType : ""} · {e.dateTime?.slice(11, 16) || ""}</span>
               {(() => {
                 const grade = getEntryGrade(e);
                 if (!grade || grade === "F") return null;
@@ -5837,7 +5974,7 @@ TRADE:
                     <div style={{ background: e.result==="WIN"?C.accentDim:C.lossDim, color: e.result==="WIN"?C.accent:C.loss, border: `1px solid ${e.result==="WIN"?C.accent:C.loss}`, borderRadius: 4, padding: "2px 8px", fontSize: 11, fontWeight: 700, fontFamily: "'DM Mono', monospace" }}>{e.result||"—"}</div>
                     <div>
                       <div style={{ fontWeight: 600, fontSize: 14 }}>{e.instrument} {e.direction && <span style={{ color: e.direction==="BUY"?C.accent:C.loss, fontSize: 12 }}>{e.direction==="BUY"?"▲":"▼"} {e.direction}</span>}</div>
-                      <div style={{ fontSize: 11, color: C.muted }}>{e.session||"—"}{e.entryType ? " · " + e.entryType : ""} · {e.dateTime?.slice(0,10)} {e.dateTime?.slice(11,16)}</div>
+                      <div style={{ fontSize: 11, color: C.muted }}>{e.session||"—"}{e.entryType ? " · " + e.entryType : ""}{e.orderEntry ? " · " + e.orderEntry : ""}{e.exitType ? " · " + e.exitType : ""} · {e.dateTime?.slice(0,10)} {e.dateTime?.slice(11,16)}</div>
                     </div>
                     <div style={{ fontFamily: "'DM Mono', monospace", fontSize: 12 }}>
                       <span style={{ color: C.muted }}>In </span>{e.entryPrice||"—"}
@@ -7822,6 +7959,7 @@ function App() {
   const [weekModal, setWeekModal] = useState(null);
   const [showImportMenu, setShowImportMenu] = useState(false);
   const [showPasteModal, setShowPasteModal] = useState(false);
+  const [showTvImport, setShowTvImport] = useState(false);
   const [editingEntry, setEditingEntry] = useState(null);
   const [errorLog, setErrorLog] = useState([]);
   const [showErrorLog, setShowErrorLog] = useState(false);
@@ -8228,6 +8366,15 @@ function App() {
                   📂 Import JSON File
                   <input type="file" accept=".json,application/json" multiple style={{ display: "none" }} onChange={ev => { setShowImportMenu(false); handleImport(ev); }} />
                 </label>
+                <button onClick={() => { setShowImportMenu(false); setShowTvImport(true); }} style={{
+                  display: "flex", alignItems: "center", gap: 10, width: "100%",
+                  padding: "14px 18px", cursor: "pointer", fontSize: 13, fontWeight: 600,
+                  color: C.text, background: "transparent", border: "none", fontFamily: "inherit", textAlign: "left",
+                }}
+                  onMouseEnter={e => e.currentTarget.style.background = C.border}
+                  onMouseLeave={e => e.currentTarget.style.background = "transparent"}>
+                  📊 Tradovate Orders CSV
+                </button>
                 <button onClick={() => { setShowImportMenu(false); setShowPasteModal(true); }} style={{
                   display: "flex", alignItems: "center", gap: 10, width: "100%",
                   padding: "14px 18px", cursor: "pointer", fontSize: 13, fontWeight: 600,
@@ -8268,6 +8415,19 @@ function App() {
       </div>
 
       {/* Paste JSON Modal */}
+      {showTvImport && (
+        <TradovateImportModal settings={settings} entries={entries} onClose={() => setShowTvImport(false)} onImport={(list, accMap) => {
+          const withRules = list.map(e => ({ ...e, snapshotRules: settings.disciplineRules ? [...settings.disciplineRules] : [] }));
+          setEntries(p => [...p, ...withRules]);
+          saveSettings({ ...settings, accountMap: { ...(settings.accountMap || {}), ...accMap } });
+          if (_supaSettings.url && _supaSettings.key) {
+            setSyncStatus("syncing");
+            Promise.all(withRules.map(e => sbUpsert(e))).then(() => setSyncStatus("ok")).catch(err => { logError("Supabase Import", err); setSyncStatus("error"); });
+          }
+          setShowTvImport(false);
+          showToast(`✓ Imported ${withRules.length} trade${withRules.length === 1 ? "" : "s"}`);
+        }} />
+      )}
       {showPasteModal && (
         <PasteImportModal
           onImport={text => { if (handlePasteImport(text)) setShowPasteModal(false); }}

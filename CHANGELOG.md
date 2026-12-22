@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.11 (Dec 22, 2026)
+- Import from Tradovate: Import, Tradovate Orders CSV. Choose the Orders export, see every trade before it is added, untick any you don't want. A trade runs from flat back to flat, so scaling in or out is one trade. Entries are named Market / Limit / Stop entry. Exits are TP (limit), SL (stop at a loss), Stop in profit (stop at a gain) or Manual exit (market). Trades you already imported are skipped, and the account in the file is matched to your nickname once and remembered (the account number itself is never saved). This was built and tested with sample files that follow Tradovate's published layout. It has not been tried on a real export yet. If a column is not recognised it lists the column names it found.
+- Log rows show the entry and exit names for imported trades.
+- Security: removed an unused web-fetch handler from the desktop app, and links opened from the app are limited to http and https.
+
 ## 1.3.10 (Dec 22, 2026)
 - Weekly review: a free "This week, counted (no AI)" block with your mistake tags and what they cost, rules you broke, tilt or overtrading flags, how you exited, and goal days.
 - The AI weekly review now gets those counted facts too, saves each review so opening it again is free, and stops at a monthly limit (default 10, change it in Settings, Connections, AI Provider). It shows how many you have used.

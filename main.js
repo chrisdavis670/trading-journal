@@ -29,7 +29,7 @@ function createWindow() {
   }
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url);
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
 
@@ -194,7 +194,7 @@ ipcMain.handle('import-backup', async () => {
 
 ipcMain.handle('open-data-folder', () => { shell.openPath(app.getPath('userData')); });
 
-ipcMain.handle('open-external', (_, url) => { shell.openExternal(url); });
+ipcMain.handle('open-external', (_, url) => { if (typeof url === 'string' && /^https?:\/\//i.test(url)) shell.openExternal(url); });
 
 // ── Print PDF: opens a hidden BrowserWindow with the HTML and triggers print ──
 ipcMain.handle('print-pdf', async (_, htmlContent) => {
@@ -214,25 +214,6 @@ ipcMain.handle('print-pdf', async (_, htmlContent) => {
     try { fs.unlinkSync(tmpFile); } catch {} // clean up temp file
   });
   return true;
-});
-
-// ── News Calendar fetch proxy ─────────────────────────────────────────────────
-ipcMain.handle('fetch-url', async (_, url) => {
-  return new Promise((resolve, reject) => {
-    const mod = url.startsWith('https') ? https : require('http');
-    const req = mod.get(url, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (compatible; TradingJournal/1.0)',
-        'Accept': 'application/xml, text/xml, */*',
-      }
-    }, res => {
-      let data = '';
-      res.on('data', chunk => data += chunk);
-      res.on('end', () => resolve(data));
-    });
-    req.on('error', reject);
-    req.setTimeout(8000, () => { req.destroy(); reject(new Error('Timeout')); });
-  });
 });
 
 // ── Oanda API proxy ───────────────────────────────────────────────────────────
