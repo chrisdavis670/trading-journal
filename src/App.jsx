@@ -2031,8 +2031,11 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
 }
 
 // ── ANALYTICS ─────────────────────────────────────────────────────────────────
-function Analytics({ entries, settings, onDrillDown }) {
+function Analytics({ entries: allEntries, settings, onDrillDown }) {
   const [sub, setSub] = useState("overview");
+  const [acct, setAcct] = useState("all");
+  const acctList = settings?.propAccounts || [];
+  const entries = acct === "all" ? allEntries : allEntries.filter(e => (acct === "none" ? !e.accountId : e.accountId === acct));
 
   // Helper: navigate to log with filtered entries
   function drillDown(label, filterFn) {
@@ -2055,6 +2058,18 @@ function Analytics({ entries, settings, onDrillDown }) {
   ];
 
   const TabBar = () => (
+    <div>
+    {acctList.length > 0 && (
+      <div style={{ display: "flex", gap: 10, alignItems: "center", marginBottom: 14, flexWrap: "wrap" }}>
+        <span style={{ fontSize: 12, color: C.muted }}>Account</span>
+        <select value={acct} onChange={e => setAcct(e.target.value)} style={{ ...inputStyle, width: "auto", minWidth: 170 }}>
+          <option value="all">All accounts</option>
+          {acctList.map(a => <option key={a.id} value={a.id}>{(a.nickname || "Account") + (a.closed ? " (closed)" : "")}</option>)}
+          <option value="none">No account</option>
+        </select>
+        <span style={{ fontSize: 11, color: C.muted }}>Applies to every tab here except Accounts, which always lists them all.</span>
+      </div>
+    )}
     <div style={{
       display: "flex", gap: 6, marginBottom: 24, flexWrap: "wrap",
     }}>
@@ -2068,6 +2083,7 @@ function Analytics({ entries, settings, onDrillDown }) {
           transition: "all 0.15s",
         }}>{label}</button>
       ))}
+    </div>
     </div>
   );
 
@@ -2258,7 +2274,7 @@ function Analytics({ entries, settings, onDrillDown }) {
   }).filter(r => r.count > 0).sort((a, b) => a.total - b.total);
   // Prop accounts
   const acctStats = (settings?.propAccounts || []).map(a => {
-    const ts = entries.filter(e => e.accountId === a.id).slice().sort((x, y) => (x.dateTime || "").localeCompare(y.dateTime || ""));
+    const ts = allEntries.filter(e => e.accountId === a.id).slice().sort((x, y) => (x.dateTime || "").localeCompare(y.dateTime || ""));
     const perDay = {}; let cum = 0, peak = 0, dd = 0, overContracts = 0;
     ts.forEach(e => {
       const m = tradeDollars(e); cum += m; peak = Math.max(peak, cum); dd = Math.max(dd, peak - cum);
@@ -2267,7 +2283,8 @@ function Analytics({ entries, settings, onDrillDown }) {
     });
     const days = Object.entries(perDay);
     const lim = parseFloat(a.dailyLossLimit) > 0 ? parseFloat(a.dailyLossLimit) : 0;
-    return { a, n: ts.length, net: cum, dd, worst: days.length ? Math.min(...days.map(x => x[1])) : 0, overLimitDays: lim ? days.filter(x => x[1] <= -lim).map(x => x[0]) : [], overContracts };
+    const best = days.length ? Math.max(...days.map(x => x[1])) : 0;
+    return { a, best, n: ts.length, net: cum, dd, worst: days.length ? Math.min(...days.map(x => x[1])) : 0, overLimitDays: lim ? days.filter(x => x[1] <= -lim).map(x => x[0]) : [], overContracts };
   });
   // Tilt / overtrading
   const tiltDays = detectTilt(entries, settings);
@@ -2726,12 +2743,18 @@ function Analytics({ entries, settings, onDrillDown }) {
       <div style={{ display: "grid", gridTemplateColumns: "1fr", gap: 14 }}>
         {acctStats.length === 0 ? (
           <Card title="🏦 Accounts"><div style={{ color: C.muted, textAlign: "center", padding: "24px 0", lineHeight: 1.7 }}>No accounts yet. Add one in Settings, Your trading, Prop Firm Accounts. Use a nickname only.</div></Card>
-        ) : acctStats.map(({ a, n, net, dd, worst, overLimitDays, overContracts }) => (
+        ) : acctStats.map(({ a, best, n, net, dd, worst, overLimitDays, overContracts }) => (
           <Card key={a.id} title={`🏦 ${a.nickname || "Account"}${parseFloat(a.size) > 0 ? " · $" + Number(parseFloat(a.size)).toLocaleString("en-US") : ""}`}>
             <StatRow label="Trades" val={n} />
-            {(() => { const b = accountBalance(a, entries); return b ? <StatRow label="Balance now" val={`$${b.balance.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`} /> : null; })()}
+            {(() => { const b = accountBalance(a, allEntries); return b ? <StatRow label="Balance now" val={`$${b.balance.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`} /> : null; })()}
             <StatRow label="Net P&L" val={fmtDollar(net)} color={net >= 0 ? C.accent : C.loss} />
             {parseFloat(a.profitTarget) > 0 && <StatRow label="Progress to profit target" val={`${fmtDollar(net)} of $${a.profitTarget}`} />}
+            {parseFloat(a.consistencyPct) > 0 && net > 0 && (() => { const pct = best / net * 100, lim = parseFloat(a.consistencyPct); return (
+              <>
+                <StatRow label="Best day vs total profit" val={`${fmtDollar(best)} = ${pct.toFixed(0)}% (limit ${lim}%)`} color={pct > lim ? C.loss : C.text} />
+                {pct > lim && <div style={{ fontSize: 12, color: C.loss, padding: "8px 0" }}>⚠ Your best day is over this account's consistency rule. You would need about ${Math.ceil(best / (lim / 100) - net).toLocaleString("en-US")} more total profit to meet it. Check the firm's own rule for how it counts.</div>}
+              </>
+            ); })()}
             <StatRow label="Worst day" val={fmtDollar(worst)} color={worst < 0 ? C.loss : C.text} />
             <StatRow label="Biggest drop from a peak" val={fmtDollar(-dd)} color={parseFloat(a.maxDrawdown) > 0 && dd >= parseFloat(a.maxDrawdown) ? C.loss : C.text} />
             {parseFloat(a.maxDrawdown) > 0 && dd >= parseFloat(a.maxDrawdown) && <div style={{ fontSize: 12, color: C.loss, padding: "8px 0" }}>⚠ That is past this account's max drawdown of ${a.maxDrawdown}.</div>}
@@ -3548,7 +3571,6 @@ function entryDollars(e, pts) {
   const lots = parseFloat(e.lotSize) || 0;
   return base + futuresFee(e.instrument, lots) - 2 * (parseFloat(row.perSide) || 0) * lots;
 }
-const LUCID_FEES = [["MYM", 0.5], ["MES", 0.5], ["MNQ", 0.5], ["YM", 1.75], ["ES", 1.75], ["NQ", 1.75]].map(([sym, perSide]) => ({ sym, perSide }));
 // Balance = starting balance + deposits/withdrawals + the journal's net result for that account.
 function accountBalance(a, entries) {
   const start = parseFloat(a.startBalance);
@@ -4008,7 +4030,7 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
                   style={{ background: "transparent", border: `1px solid ${C.border}`, color: C.muted, borderRadius: 6, padding: "6px 10px", cursor: "pointer", fontFamily: "inherit" }}>✕</button>
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-                {[["size", "Account size $ (for example 50000)"], ["dailyLossLimit", "Daily loss limit $"], ["maxDrawdown", "Max drawdown $"], ["profitTarget", "Profit target $"], ["maxMini", "Max contracts: minis (YM, ES, NQ)"], ["maxMicro", "Max contracts: micros (MYM, MES, MNQ). Blank = 10 × minis"]].map(([k, label]) => (
+                {[["size", "Account size $ (for example 50000)"], ["dailyLossLimit", "Daily loss limit $"], ["maxDrawdown", "Max drawdown $"], ["profitTarget", "Profit target $"], ["consistencyPct", "Consistency rule: best day at most this % of total profit (blank = off)"], ["maxMini", "Max contracts: minis (YM, ES, NQ)"], ["maxMicro", "Max contracts: micros (MYM, MES, MNQ). Blank = 10 × minis"]].map(([k, label]) => (
                   <label key={k} style={{ fontSize: 11, color: C.muted }}>{label}
                     <input type="number" min="0" value={a[k] ?? ""} onChange={e => upd(k, e.target.value)} style={{ ...inputStyle, marginTop: 4, fontFamily: "'DM Mono',monospace" }} />
                   </label>
@@ -4029,6 +4051,17 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
                 <label style={{ fontSize: 12, color: C.text, display: "flex", gap: 8, alignItems: "center", alignSelf: "end", paddingBottom: 8 }}>
                   <input type="checkbox" checked={!!a.closed} onChange={e => upd("closed", e.target.checked)} /> Closed account (hide from the trade form)
                 </label>
+              </div>
+              <div style={{ marginTop: 10 }}>
+                <button onClick={() => {
+                  const nextKind = a.kind === "eval" ? "funded" : a.kind === "funded" ? "live" : (a.kind || "");
+                  const label = { funded: "Funded", live: "Live", eval: "Eval", "": "Next stage" }[nextKind];
+                  const name = window.prompt("Name for the next stage of this account:", `${(a.nickname || "Account").replace(/\s*(Eval|Funded|Live)$/i, "")} ${label}`.trim());
+                  if (!name) return;
+                  const fresh = { ...a, id: "a" + Date.now(), nickname: name, kind: nextKind, startDate: new Date().toISOString().slice(0, 10), cashflows: [], closed: false, fees: (a.fees || []).map(x => ({ ...x })) };
+                  set("propAccounts", [...(local.propAccounts || []).map(r => r.id === a.id ? { ...r, closed: true } : r), fresh]);
+                }} style={{ background: "transparent", border: `1px solid ${C.accent}`, color: C.accent, borderRadius: 8, padding: "6px 12px", cursor: "pointer", fontFamily: "inherit", fontSize: 12 }}>Start next stage (eval → funded → live)</button>
+                <div style={{ fontSize: 11, color: C.muted, marginTop: 4 }}>Copies the limits and fees into a new account starting today, and marks this one closed. Its trades and history stay here. Change the starting balance on the new one if it resets to a different number.</div>
               </div>
               <div style={{ marginTop: 12, fontSize: 11, color: C.muted, textTransform: "uppercase", letterSpacing: 1 }}>Deposits, withdrawals and payouts</div>
               {(a.cashflows || []).map((c, ci) => {
@@ -4062,10 +4095,15 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
               <div style={{ display: "flex", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
                 <button onClick={() => upd("fees", [...(a.fees || []), { sym: "", perSide: "" }])}
                   style={{ background: "transparent", border: `1px solid ${C.border}`, color: C.text, borderRadius: 8, padding: "6px 12px", cursor: "pointer", fontFamily: "inherit", fontSize: 12 }}>+ Add contract</button>
-                <button onClick={() => { if (!(a.fees || []).length || window.confirm("Replace this account's fees with the Lucid Trading rates?")) upd("fees", LUCID_FEES.map(x => ({ ...x }))); }}
-                  style={{ background: "transparent", border: `1px solid ${C.accent}`, color: C.accent, borderRadius: 8, padding: "6px 12px", cursor: "pointer", fontFamily: "inherit", fontSize: 12 }}>Use Lucid Trading rates</button>
+                {(local.propAccounts || []).some((o, oi) => oi !== i && (o.fees || []).length) && (
+                  <select value="" onChange={e => { const src = (local.propAccounts || []).find(o => o.id === e.target.value); if (src) upd("fees", (src.fees || []).map(x => ({ ...x }))); }}
+                    style={{ ...inputStyle, width: "auto", fontSize: 12 }}>
+                    <option value="">Copy fees from another account…</option>
+                    {(local.propAccounts || []).filter((o, oi) => oi !== i && (o.fees || []).length).map(o => <option key={o.id} value={o.id}>{o.nickname || "Account"}</option>)}
+                  </select>
+                )}
               </div>
-              <div style={{ fontSize: 11, color: C.muted, marginTop: 4 }}>Leave empty to use the shared fees under Futures Contracts. Lucid rates are from their help page (Dec 2026); check it if they change.</div>
+              <div style={{ fontSize: 11, color: C.muted, marginTop: 4 }}>Leave empty to use the shared fees under Futures Contracts. Check your firm's commission page for the rates.</div>
             </div>
           );
         })}

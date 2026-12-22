@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.25 (Dec 22, 2026)
+- Analytics has the same Account filter as the calendar. The Accounts tab always lists every account.
+- Accounts: optional consistency rule (best day at most X% of total profit). Analytics, Accounts shows the best day against it and warns, with how much more profit would meet it.
+- "Start next stage" button on each account (eval, funded, live): copies limits and fees into a new account starting today and marks the old one closed, so each stage keeps its own balance and stats.
+- Removed the Lucid-specific fee button. Fees are typed once per account, and "Copy fees from another account" reuses them.
+
 ## 1.3.24 (Dec 22, 2026)
 - Calendar has an Account filter (All accounts, each account, No account). Month totals, days and weeks follow it. Pick one account and its balance shows above the calendar.
 - Accounts (Settings, Prop Firm Accounts) now have a type (prop evaluation, prop funded, live), a starting balance, an optional "count trades from" date, a list of deposits, withdrawals and payouts, and a "closed account" switch that hides it from the trade form. Balance = starting balance + deposits and withdrawals + that account's trades. Analytics, Accounts shows "Balance now".
