@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.15 (Dec 22, 2026)
+- Fix: the dollars-per-point values in Settings (US30, gold, forex) now apply on every screen (calendar, log, analytics, reports). Before, many screens ignored them. Your imported US30 trades now add up to the broker's dollars.
+- The trade form has an optional "Close time" next to the open time. On a trade imported with only a close time, type your entry time in the Date & Time box and the warning goes away; the close time stays. Trades that have an open time get no warning.
+- Log cards show the time, and "closed 09:46" when the time is a close time.
+
 ## 1.3.14 (Dec 22, 2026)
 - Import sets the dollars per point by itself when your file's own profit gives one steady value (for example US30 at $5 per lot). No box to tick. You can still change it in Settings.
 - Times are always shown in New York time. The import works out whether the file is already New York time or UTC (and handles daylight saving), shows its guess, and lets you correct it. The choice is remembered for files with the same columns.

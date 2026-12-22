@@ -1275,8 +1275,10 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
                 {/* Date & Time */}
                 <div style={{ marginBottom: 16 }}>
                   <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 6, fontWeight: 600 }}>Date & Time</div>
-                  {entry.timeIsClose && <div style={{ fontSize: 11, color: C.yellow, marginBottom: 6 }}>⚠ This time is when the trade <strong>closed</strong>. The broker file had no open time. Change it if you know when you entered, and the warning goes away.</div>}
+                  {entry.timeIsClose && <div style={{ fontSize: 11, color: C.yellow, marginBottom: 6 }}>⚠ This time is when the trade <strong>closed</strong>. The broker file had no open time. Type the time you entered below, and the warning goes away. The close time is kept.</div>}
                   <input type="datetime-local" value={entry.dateTime} onChange={e => { set("dateTime", e.target.value); if (entry.timeIsClose) set("timeIsClose", false); const s = sessionFromTime(e.target.value); if (s) set("session", s); }} style={inputStyle} />
+                  <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, margin: "10px 0 6px", fontWeight: 600 }}>Close time (optional)</div>
+                  <input type="datetime-local" value={entry.exitDateTime || ""} onChange={e => set("exitDateTime", e.target.value)} style={inputStyle} />
                 </div>
 
                 {/* Instrument */}
@@ -3272,7 +3274,7 @@ TRADE:
 
                   <div>
                     <div style={{ fontSize: 14, fontWeight: 600 }}>{entry.instrument||"—"}</div>
-                    <div style={{ fontSize: 11, color: C.muted }}>{entry.dateTime?.slice(0,10)} · {entry.session||"—"}</div>
+                    <div style={{ fontSize: 11, color: C.muted }}>{entry.dateTime?.slice(0,10)} · {entry.timeIsClose ? "closed " : ""}{entry.dateTime?.slice(11,16)} · {entry.session||"—"}</div>
                   </div>
 
                   <div style={{ fontFamily: "'DM Mono', monospace", fontSize: 13 }}>
@@ -3483,6 +3485,8 @@ const DEFAULT_FUTURES = [
   { sym: "MNQ", name: "Micro Nasdaq",     perPt: 2,    fee: 0 },
 ];
 let FUTURES_TABLE = DEFAULT_FUTURES;
+let CUSTOM_PIPS = {};   // your per-market dollar values from Settings, so every screen uses them
+function setCustomPips(m) { CUSTOM_PIPS = m || {}; }
 function setFuturesTable(t) { FUTURES_TABLE = Array.isArray(t) && t.length ? t : DEFAULT_FUTURES; }
 // "MNQZ6", "YMH27", "ES1!" and plain "YM" all resolve to the table row. Anything else returns null.
 function futureInfo(instrument) {
@@ -3533,12 +3537,12 @@ function detectTilt(entries, settings) {
 function pipValuePerLot(instrument, settings) {
   const fut = futureInfo(instrument);
   if (fut) return parseFloat(fut.perPt) || 0;
-  const cpv = settings && settings.customPipValues && parseFloat(settings.customPipValues[instrument]);
+  const cpv = parseFloat(((settings && settings.customPipValues) || CUSTOM_PIPS)[instrument]);
   if (INDICES.has(instrument))    return cpv > 0 ? cpv : 1;          // $1/pt/lot unless you set your broker's value in Settings
   if (COMMODITIES.has(instrument)) return cpv > 0 ? cpv : 100;        // $100/pt/lot unless set
   if (FOREX_CRYPTO.has(instrument)) {
     // Use custom pip value from settings if set
-    const custom = settings && settings.customPipValues && settings.customPipValues[instrument];
+    const custom = ((settings && settings.customPipValues) || CUSTOM_PIPS)[instrument];
     return custom ? parseFloat(custom) : 10; // default $10/pip/lot
   }
   return 1; // fallback
@@ -8063,6 +8067,7 @@ function App() {
   const saveSettingsRef = useRef(null);
   saveSettingsRef.current = saveSettings;
   setFuturesTable(settings.futuresContracts);
+  setCustomPips(settings.customPipValues);
   useEffect(() => {
     const h = ev => {
       const name = String(ev.detail || "").trim();
