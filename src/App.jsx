@@ -178,6 +178,26 @@ function calcTradeNumbers(entry, tp, sl, exit, direction) {
   return result;
 }
 
+// Default SL/TP (in points) for trades whose file had none. Marked tpIsDefault / slIsDefault so they are never mistaken for real orders.
+function defaultStopFor(settings, instrument) {
+  if (!settings || settings.defaultStopsOn === false) return null;
+  const sym = (futureInfo(instrument)?.sym || String(instrument || "")).toUpperCase();
+  const row = (settings.defaultStops || []).find(r => String(r.sym || "").toUpperCase() === sym);
+  if (!row) return null;
+  const sl = parseFloat(row.sl), tp = parseFloat(row.tp);
+  return { sl: sl > 0 ? sl : 0, tp: tp > 0 ? tp : 0 };
+}
+function applyDefaultStops(en, settings) {
+  const d = defaultStopFor(settings, en.instrument);
+  const e = parseFloat(en.entryPrice);
+  if (!d || isNaN(e) || !en.direction) return en;
+  const up = en.direction === "BUY" ? 1 : -1;
+  const out = { ...en };
+  if (!en.tpPrice && d.tp) { out.tpPrice = String(round2(e + up * d.tp)); out.tpIsDefault = true; }
+  if (!en.slPrice && d.sl) { out.slPrice = String(round2(e - up * d.sl)); out.slIsDefault = true; }
+  return { ...out, ...calcTradeNumbers(out.entryPrice, out.tpPrice, out.slPrice, out.exitPrice, out.direction) };
+}
+
 function fmt(n, d = 1) { return Number(n).toFixed(d); }
 function pct(a, b) { return b === 0 ? 0 : Math.round((a / b) * 100); }
 
@@ -787,10 +807,10 @@ function AddRuleInline({ onAdd }) {
 }
 
 // ── CSV IMPORT (any broker) ──────────────────────────────────────────────
-function importedToEntry(t, idx, accountId) {
+function importedToEntry(t, idx, accountId, settings) {
   const sym = futureInfo(t.contract)?.sym || t.contract;
   const base = blankEntry(sym, DEFAULT_SETTINGS);
-  return {
+  return applyDefaultStops({
     ...base,
     id: `imp_${Date.now()}_${idx}`,
     dateTime: t.entryTime, exitDateTime: t.exitTime,
@@ -804,7 +824,7 @@ function importedToEntry(t, idx, accountId) {
     importKey: t.importKey, importIds: t.orderIds, imported: true,
     ...(t.brokerPnl != null ? { brokerPnl: t.brokerPnl } : {}),
     ...(t.entryApprox ? { timeIsClose: true } : {}),
-  };
+  }, settings);
 }
 
 function ImportModal({ settings, entries, onClose, onImport }) {
@@ -891,7 +911,7 @@ function ImportModal({ settings, entries, onClose, onImport }) {
     });
     const list = chosen.map(({ t }, k) => {
       const key = hasAcctCol ? hashAccount(t.account || "") : "__all";
-      return importedToEntry(t, k, map[key] || "");
+      return importedToEntry(t, k, map[key] || "", settings);
     });
     const saveMap = {}; Object.keys(map).forEach(k => { if (map[k]) saveMap[k] = map[k]; });
     const pv = {}; suggestions.forEach(x => { pv[x.sym] = String(x.value); });
@@ -1409,11 +1429,13 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14, marginBottom: 14 }}>
                   <div>
                     <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 6, fontWeight: 600 }}>Take Profit (TP)</div>
-                    <input value={entry.tpPrice||""} onChange={e=>{const v=e.target.value;setEntry(p=>({...p,tpPrice:v,...calcTradeNumbers(p.entryPrice,v,p.slPrice,p.exitPrice,p.direction)}));}} placeholder="e.g. 2360.00" style={inputStyle} />
+                    <input value={entry.tpPrice||""} onChange={e=>{const v=e.target.value;setEntry(p=>({...p,tpPrice:v,tpIsDefault:false,...calcTradeNumbers(p.entryPrice,v,p.slPrice,p.exitPrice,p.direction)}));}} placeholder="e.g. 2360.00" style={{ ...inputStyle, ...(entry.tpIsDefault ? { fontStyle: "italic", color: C.muted } : {}) }} />
+                    {entry.tpIsDefault && <div style={{ fontSize: 11, color: C.yellow, marginTop: 4 }}>Default, not from your broker. Type the real one to replace it.</div>}
                   </div>
                   <div>
                     <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 6, fontWeight: 600 }}>Stop Loss (SL)</div>
-                    <input value={entry.slPrice||""} onChange={e=>{const v=e.target.value;setEntry(p=>({...p,slPrice:v,...calcTradeNumbers(p.entryPrice,p.tpPrice,v,p.exitPrice,p.direction)}));}} placeholder="e.g. 2295.00" style={inputStyle} />
+                    <input value={entry.slPrice||""} onChange={e=>{const v=e.target.value;setEntry(p=>({...p,slPrice:v,slIsDefault:false,...calcTradeNumbers(p.entryPrice,p.tpPrice,v,p.exitPrice,p.direction)}));}} placeholder="e.g. 2295.00" style={{ ...inputStyle, ...(entry.slIsDefault ? { fontStyle: "italic", color: C.muted } : {}) }} />
+                    {entry.slIsDefault && <div style={{ fontSize: 11, color: C.yellow, marginTop: 4 }}>Default, not from your broker. Type the real one to replace it.</div>}
                   </div>
                 </div>
                 <div style={{ marginBottom: 14 }}>
@@ -3888,6 +3910,36 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
         </div>
       </CollapsibleSection>
 
+      <CollapsibleSection title="🎚 Default SL and TP (when a file has none)" defaultOpen={false}>
+        <div style={{ fontSize: 12, color: C.muted, marginBottom: 12, lineHeight: 1.6 }}>
+          Broker files usually only show the stop or target that was actually hit. When a trade has no SL or TP, the journal fills in these distances (in points from your entry) and marks them <em>default</em> everywhere. They count in risk and R:R stats. Typing the real price replaces the default.
+        </div>
+        <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13, marginBottom: 12 }}>
+          <input type="checkbox" checked={local.defaultStopsOn !== false} onChange={e => set("defaultStopsOn", e.target.checked)} /> Use defaults on imported trades
+        </label>
+        {(local.defaultStops || []).map((r, i) => {
+          const upd = (k, v) => set("defaultStops", (local.defaultStops || []).map((x, j) => j === i ? { ...x, [k]: v } : x));
+          return (
+            <div key={i} style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8, flexWrap: "wrap" }}>
+              <input value={r.sym} onChange={e => upd("sym", e.target.value.toUpperCase())} placeholder="US30" style={{ ...inputStyle, width: 90, fontFamily: "'DM Mono',monospace" }} />
+              <span style={{ fontSize: 12, color: C.muted }}>SL</span>
+              <input type="number" value={r.sl} onChange={e => upd("sl", e.target.value)} style={{ ...inputStyle, width: 80, textAlign: "right", fontFamily: "'DM Mono',monospace" }} />
+              <span style={{ fontSize: 12, color: C.muted }}>pts   TP</span>
+              <input type="number" value={r.tp} onChange={e => upd("tp", e.target.value)} style={{ ...inputStyle, width: 80, textAlign: "right", fontFamily: "'DM Mono',monospace" }} />
+              <span style={{ fontSize: 12, color: C.muted }}>pts</span>
+              <button onClick={() => set("defaultStops", (local.defaultStops || []).filter((_, j) => j !== i))} style={{ background: "transparent", border: `1px solid ${C.border}`, color: C.muted, borderRadius: 6, padding: "4px 8px", cursor: "pointer" }}>✕</button>
+            </div>
+          );
+        })}
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 6 }}>
+          <button onClick={() => set("defaultStops", [...(local.defaultStops || []), { sym: "", sl: 50, tp: 100 }])}
+            style={{ background: "transparent", border: `1px solid ${C.accent}`, color: C.accent, borderRadius: 8, padding: "8px 14px", cursor: "pointer", fontFamily: "inherit", fontWeight: 600, fontSize: 12 }}>+ Add market</button>
+          <button onClick={() => window.dispatchEvent(new CustomEvent("tj-fill-defaults"))}
+            style={{ background: "transparent", border: `1px solid ${C.border}`, color: C.text, borderRadius: 8, padding: "8px 14px", cursor: "pointer", fontFamily: "inherit", fontSize: 12 }}>Fill missing SL/TP on trades I already imported</button>
+        </div>
+        <div style={{ fontSize: 11, color: C.muted, marginTop: 8 }}>The fill button only touches imported trades that have no SL or no TP, and only those fields. Press Save now first if you just changed the numbers.</div>
+      </CollapsibleSection>
+
       {/* Prop accounts */}
       <CollapsibleSection title="🏦 Prop Firm Accounts (optional)" defaultOpen={false}>
         <div style={{ fontSize: 12, color: C.muted, marginBottom: 12, lineHeight: 1.6 }}>
@@ -4788,8 +4840,8 @@ function DayModal({ dayKey, dayEntries, settings, onClose, onDelete }) {
 
                     <div style={{ fontFamily: "'DM Mono', monospace", fontSize: 13 }}>
                       <span style={{ color: C.muted }}>In </span>{e.entryPrice || "—"}
-                      {e.tpPrice && <><span style={{ color: C.muted }}> TP </span>{e.tpPrice}</>}
-                      {e.slPrice && <><span style={{ color: C.muted }}> SL </span>{e.slPrice}</>}
+                      {e.tpPrice && <><span style={{ color: C.muted }}> TP </span><span style={e.tpIsDefault ? { color: C.muted, fontStyle: "italic" } : undefined}>{e.tpPrice}{e.tpIsDefault ? " (default)" : ""}</span></>}
+                      {e.slPrice && <><span style={{ color: C.muted }}> SL </span><span style={e.slIsDefault ? { color: C.muted, fontStyle: "italic" } : undefined}>{e.slPrice}{e.slIsDefault ? " (default)" : ""}</span></>}
                       <span style={{ color: C.muted }}> → </span>{e.exitPrice || "—"}
                     </div>
                   </div>
@@ -6109,8 +6161,8 @@ TRADE:
                     </div>
                     <div style={{ fontFamily: "'DM Mono', monospace", fontSize: 12 }}>
                       <span style={{ color: C.muted }}>In </span>{e.entryPrice||"—"}
-                      {e.tpPrice && <><span style={{ color: C.muted }}> TP </span>{e.tpPrice}</>}
-                      {e.slPrice && <><span style={{ color: C.muted }}> SL </span>{e.slPrice}</>}
+                      {e.tpPrice && <><span style={{ color: C.muted }}> TP </span><span style={e.tpIsDefault ? { color: C.muted, fontStyle: "italic" } : undefined}>{e.tpPrice}{e.tpIsDefault ? " (default)" : ""}</span></>}
+                      {e.slPrice && <><span style={{ color: C.muted }}> SL </span><span style={e.slIsDefault ? { color: C.muted, fontStyle: "italic" } : undefined}>{e.slPrice}{e.slIsDefault ? " (default)" : ""}</span></>}
                       <span style={{ color: C.muted }}> → </span>{e.exitPrice||"—"}
                     </div>
                   </div>
@@ -7969,6 +8021,7 @@ const EMBEDDED_PLAN_TEXT = 'Trading Plan\n\nForex Session Times (EST)\n- Asian S
 const DEFAULT_SETTINGS = {
   defaultUS30Lots: 10, defaultXAULots: 0.20,
   futuresContracts: DEFAULT_FUTURES, defaultFuturesContracts: 1,
+  defaultStopsOn: true, defaultStops: [{ sym: "US30", sl: 50, tp: 100 }, { sym: "YM", sl: 50, tp: 100 }, { sym: "MYM", sl: 50, tp: 100 }],
   mistakeTags: WRONG_CHIPS, retiredTags: [],
   propAccounts: [], lastAccountId: "", startScreen: true,
   exitAfterOptions: EXIT_AFTER_DEFAULT, exitWhyOptions: EXIT_WHY_DEFAULT, debriefPicks: DEBRIEF_PICKS_DEFAULT,
@@ -8068,6 +8121,25 @@ function App() {
   saveSettingsRef.current = saveSettings;
   setFuturesTable(settings.futuresContracts);
   setCustomPips(settings.customPipValues);
+  const settingsLive = useRef(settings); settingsLive.current = settings;
+  const entriesLive = useRef([]); entriesLive.current = entries;
+  useEffect(() => {
+    const h = () => {
+      const changed = {};
+      entriesLive.current.forEach(e => {
+        if (!e.imported || (e.tpPrice && e.slPrice)) return;
+        const out = applyDefaultStops(e, settingsLive.current);
+        if (out !== e) changed[e.id] = out;
+      });
+      const ids = Object.keys(changed);
+      if (!ids.length) { showToast("Nothing to fill"); return; }
+      setEntries(prev => prev.map(e => changed[e.id] || e));
+      if (_supaSettings.url && _supaSettings.key) ids.forEach(id => sbUpsert(changed[id]).catch(err => logError("Supabase fill defaults", err)));
+      showToast(`✓ Filled defaults on ${ids.length} trade${ids.length === 1 ? "" : "s"}`);
+    };
+    window.addEventListener("tj-fill-defaults", h);
+    return () => window.removeEventListener("tj-fill-defaults", h);
+  }, []);
   useEffect(() => {
     const h = ev => {
       const name = String(ev.detail || "").trim();
