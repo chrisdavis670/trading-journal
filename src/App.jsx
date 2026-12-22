@@ -3431,6 +3431,26 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
         <div style={{ marginTop: 10, fontSize: 11, color: C.muted }}>Legacy: confluences 1–3 from old settings still work on existing trades.</div>
       </CollapsibleSection>
 
+      {/* Goals */}
+      <CollapsibleSection title="🎯 Daily & Weekly Goals" defaultOpen={false}>
+        <div style={{ fontSize: 12, color: C.muted, marginBottom: 12, lineHeight: 1.6 }}>
+          Optional. Days and weeks on the calendar get a 🎯 when you reach the point target and a 🛑 when you hit the loss limit. Leave a box empty to skip it.
+        </div>
+        {[
+          { k: "dailyLossLimit", label: "Daily loss limit", unit: "$", ph: "600" },
+          { k: "dailyPointTarget", label: "Daily point target", unit: "pts", ph: "100" },
+          { k: "weeklyLossLimit", label: "Weekly loss limit", unit: "$", ph: "" },
+          { k: "weeklyPointTarget", label: "Weekly point target", unit: "pts", ph: "" },
+        ].map(g => (
+          <div key={g.k} style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
+            <span style={{ flex: 1, fontSize: 13 }}>{g.label}</span>
+            <input type="number" min="0" value={local[g.k] ?? ""} placeholder={g.ph} onChange={e => set(g.k, e.target.value)}
+              style={{ ...inputStyle, width: 110, textAlign: "right", fontFamily: "'DM Mono',monospace" }} />
+            <span style={{ fontSize: 12, color: C.muted, width: 24 }}>{g.unit}</span>
+          </div>
+        ))}
+      </CollapsibleSection>
+
       {/* Mistake tags */}
       <CollapsibleSection title="🔴 Mistake Tags" defaultOpen={false}>
         <div style={{ fontSize: 12, color: C.muted, marginBottom: 12, lineHeight: 1.6 }}>
@@ -3772,6 +3792,13 @@ function CalendarView({ entries, settings, onSelectDay, onSelectWeek }) {
   const narrow = useMedia("(max-width: 900px)");
   const light = resolveTheme() === "light";
   const calCols = `repeat(7,minmax(0,1fr)) ${narrow ? "52px" : "80px"}`;
+  // Goals from Settings (all optional). Loss limits are dollars, targets are points.
+  const num = v => { const n = parseFloat(v); return isFinite(n) && n > 0 ? n : 0; };
+  const goals = { dLoss: num(settings?.dailyLossLimit), dPts: num(settings?.dailyPointTarget), wLoss: num(settings?.weeklyLossLimit), wPts: num(settings?.weeklyPointTarget) };
+  const hasGoals = goals.dLoss || goals.dPts || goals.wLoss || goals.wPts;
+  // "breach" beats "hit" if both happen
+  const goalFlag = (pnl, pts, lossLim, ptsTarget) =>
+    lossLim && pnl <= -lossLim ? "breach" : ptsTarget && pts >= ptsTarget ? "hit" : "";
 
   // Group entries by date string YYYY-MM-DD
   const byDay = {};
@@ -3860,6 +3887,12 @@ function CalendarView({ entries, settings, onSelectDay, onSelectWeek }) {
           style={{ background: "transparent", color: C.muted, border: `1px solid ${C.border}`, borderRadius: 6, padding: "6px 16px", cursor: "pointer", fontSize: 16 }}>→</button>
       </div>
 
+      {hasGoals ? (
+        <div style={{ fontSize: 11, color: C.muted, marginBottom: 10, textAlign: "center" }}>
+          🎯 target reached &nbsp;·&nbsp; 🛑 loss limit reached
+        </div>
+      ) : null}
+
       {/* Day headers */}
       <div style={{ display: "grid", gridTemplateColumns: calCols, gap: 4, marginBottom: 4 }}>
         {["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].map(d => (
@@ -3893,6 +3926,7 @@ function CalendarView({ entries, settings, onSelectDay, onSelectWeek }) {
                 return sum + pts;
               }, 0);
               const isToday = key === todayStr;
+              const flag = dayEntries.length ? goalFlag(pnl, netPts, goals.dLoss, goals.dPts) : "";
 
               return (
                 <div key={di}
@@ -3926,6 +3960,7 @@ function CalendarView({ entries, settings, onSelectDay, onSelectWeek }) {
                       <div style={{ fontSize: 10, fontFamily: "'DM Mono', monospace", color: light ? C.muted : "rgba(255,255,255,0.7)", marginTop: 2, display: narrow ? "none" : "block" }}>
                         {netPts >= 0 ? "+" : ""}{round2(netPts)} pts
                       </div>
+                      {flag && <div title={flag === "hit" ? "Daily point target reached" : "Daily loss limit reached"} style={{ fontSize: narrow ? 10 : 11, marginTop: 2 }}>{flag === "hit" ? "🎯" : "🛑"}</div>}
                     </div>
                   )}
                 </div>
@@ -3950,7 +3985,12 @@ function CalendarView({ entries, settings, onSelectDay, onSelectWeek }) {
                   onMouseEnter={e => { if(hasWeekTrades) e.currentTarget.style.opacity="0.75"; }}
                   onMouseLeave={e => { e.currentTarget.style.opacity="1"; }}
                 >
-                  <div style={{ fontSize: 9, color: C.muted, textTransform: "uppercase", letterSpacing: 1, marginBottom: 4 }}>Week</div>
+                  <div style={{ fontSize: 9, color: C.muted, textTransform: "uppercase", letterSpacing: 1, marginBottom: 4 }}>Week{(() => {
+                    if (!hasWeekTrades) return "";
+                    const wPts = wEntries.reduce((sum, e) => sum + (parseFloat(e.tradePipCount) || 0), 0);
+                    const f = goalFlag(weekPnL, wPts, goals.wLoss, goals.wPts);
+                    return f === "hit" ? " 🎯" : f === "breach" ? " 🛑" : "";
+                  })()}</div>
                   {hasWeekTrades ? (
                     <>
                       <div style={{ fontSize: narrow ? 9 : 12, fontWeight: 700, fontFamily: "'DM Mono', monospace", color: weekPnL >= 0 ? C.accent : C.loss, textAlign: "center", whiteSpace: "nowrap" }}>

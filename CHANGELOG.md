@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.6 (Dec 22, 2026)
+- Calendar goals. Settings, Your journal, Daily & Weekly Goals: set a daily loss limit ($), daily point target, weekly loss limit and weekly point target (all optional). Days and weeks on the calendar show 🎯 when the target is reached and 🛑 when the loss limit is reached.
+
 ## 1.3.5 (Dec 22, 2026)
 - Mistake tags are now your own list. "+ New tag" on a trade adds one. Settings, Your journal, Mistake Tags lets you delete tags (with a confirmation). Trades that already have a deleted tag keep it and it still counts in Analytics.
 - Analytics, Mistakes: new "What each mistake cost" (total and average P&L of the trades carrying each tag, tap a row to see them).
