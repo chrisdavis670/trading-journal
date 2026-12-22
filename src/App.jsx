@@ -4029,6 +4029,14 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
           <div style={{ fontSize:11, color:C.muted, marginTop:10 }}>
             Keys are stored locally on your machine only.
           </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 14, fontSize: 13 }}>
+            <span>AI weekly reviews allowed per month</span>
+            <input type="number" min="1" value={local.aiMonthlyCap ?? ""} placeholder="10" onChange={e => set("aiMonthlyCap", e.target.value)}
+              style={{ ...inputStyle, width: 80, textAlign: "right", fontFamily: "'DM Mono',monospace" }} />
+          </div>
+          <div style={{ fontSize: 11, color: C.muted, marginTop: 6 }}>
+            Each review is saved, so opening it again is free. Gemini has a free tier; Claude uses your API credits.
+          </div>
         </CollapsibleSection>
       )}
 
@@ -5598,11 +5606,27 @@ function WeekModal({ weekStart, weekEnd, weekEntries, settings, onClose, onDelet
   const startLabel = new Date(weekStart+"T12:00:00").toLocaleDateString("en-GB",{day:"numeric",month:"short"});
   const endLabel   = new Date(weekEnd  +"T12:00:00").toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"});
 
+  const CACHE_KEY = `wkreview_${weekStart}`;
+  const sig = weekSig(weekEntries);
+  const cached = (() => { try { return JSON.parse(localStorage.getItem(CACHE_KEY) || "null"); } catch { return null; } })();
+  const [cacheInfo, setCacheInfo] = useState(cached);
+  useEffect(() => { if (cached?.text && !reviewText) setReviewText(cached.text); }, []);
+  const stale = cacheInfo && cacheInfo.sig !== sig;
+  const used = aiUsed(), cap = aiCap(settings);
+  const weekFacts = buildWeekFacts(weekEntries, settings);
+
   async function handleWeekReview() {
+    if (aiUsed() >= cap) { notify(`You have used your ${cap} AI reviews for this month. You can raise the limit in Settings, Connections, AI Provider.`); return; }
     setReviewing(true); setReviewText("");
     try {
       const text = await getWeeklyReview(weekEntries, settings.tradingPlanText || null, settings.anthropicApiKey, settings.aiProvider, settings.geminiApiKey, settings);
       setReviewText(text);
+      if (text && !/^Error/i.test(text)) {
+        aiBump();
+        const info = { text, sig, at: new Date().toISOString() };
+        try { localStorage.setItem(CACHE_KEY, JSON.stringify(info)); } catch {}
+        setCacheInfo(info);
+      }
     } catch(err) { setReviewText("Error: " + (err.message || String(err))); }
     setReviewing(false);
   }
@@ -5757,6 +5781,19 @@ TRADE:
           ))}
         </div>
 
+        {/* Counted facts (free, no AI) */}
+        {weekFacts.length > 0 && (
+          <div style={{ marginBottom: 20, background: C.bg, border: `1px solid ${C.border}`, borderRadius: 10, padding: "14px 16px" }}>
+            <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 10, fontWeight: 600 }}>This week, counted (no AI)</div>
+            {weekFacts.map(f => (
+              <div key={f.title} style={{ marginBottom: 10 }}>
+                <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 3 }}>{f.title}</div>
+                {f.lines.map((l, i) => <div key={i} style={{ fontSize: 12, color: C.muted, lineHeight: 1.6 }}>· {l}</div>)}
+              </div>
+            ))}
+          </div>
+        )}
+
         {/* AI Weekly Review button */}
         <div style={{ marginBottom: 20 }}>
           <button onClick={handleWeekReview} disabled={reviewing} style={{
@@ -5765,8 +5802,11 @@ TRADE:
             cursor: reviewing ? "not-allowed" : "pointer", fontFamily: "inherit",
             boxShadow: reviewing ? "none" : "0 2px 12px rgba(0,229,160,0.3)",
           }}>
-            {reviewing ? "Reviewing week…" : `⚡ AI Weekly Review${settings.tradingPlanText ? " (vs Your Plan)" : ""}`}
+            {reviewing ? "Reviewing week…" : cacheInfo ? "⚡ Run the AI review again" : `⚡ AI Weekly Review${settings.tradingPlanText ? " (vs Your Plan)" : ""}`}
           </button>
+          <div style={{ fontSize: 11, color: C.muted, marginTop: 8 }}>
+            Optional. Uses your AI key (Claude credits or Gemini). {used} of {cap} used this month. {cacheInfo ? `Saved review from ${(cacheInfo.at || "").slice(0, 10)}${stale ? ". Your trades changed since then." : ". Showing it again costs nothing."}` : ""}
+          </div>
           {!settings.tradingPlanText && (
             <span style={{ fontSize: 11, color: C.muted, marginLeft: 12, fontStyle: "italic" }}>Upload your plan in Settings for plan-specific feedback</span>
           )}
@@ -6262,7 +6302,48 @@ ${historyContext ? historyContext + "\n\n" : ""}TRADE: ${tradeContext}
   return callAI(CLAUDE_MODEL, 300, [{ role: "user", content: prompt }], apiKey, provider, geminiKey);
 }
 
+// Facts for a week, counted without AI. Shown in the week window and sent along with the AI review.
+function buildWeekFacts(weekEntries, settings) {
+  const money = e => pointsToDollars(parseFloat(e.tradePipCount) || 0, e.instrument, e.lotSize, settings);
+  const out = [];
+  const tagMap = new Map();
+  weekEntries.forEach(e => (e.whatWentWrong || "").split(",").map(x => x.trim()).filter(Boolean).forEach(t => {
+    const known = new Set([...WRONG_CHIPS, ...(settings?.mistakeTags || []), ...(settings?.retiredTags || [])]);
+    if (!known.has(t)) return;
+    if (!tagMap.has(t)) tagMap.set(t, { n: 0, pnl: 0 }); const r = tagMap.get(t); r.n++; r.pnl += money(e);
+  }));
+  if (tagMap.size) out.push({ title: "Mistakes this week", lines: [...tagMap.entries()].sort((a, b) => a[1].pnl - b[1].pnl).map(([t, r]) => `${t}: ${r.n}× (${fmtDollar(r.pnl)})`) });
+  const broken = new Map();
+  weekEntries.forEach(e => {
+    const rules = e.snapshotRules?.length ? e.snapshotRules : (settings?.disciplineRules || []);
+    rules.forEach(r => { if ((e.tradeRules || {})[r.id] === false && r.label) broken.set(r.label, (broken.get(r.label) || 0) + 1); });
+  });
+  if (broken.size) out.push({ title: "Rules broken", lines: [...broken.entries()].sort((a, b) => b[1] - a[1]).map(([l, n]) => `${l}: ${n}×`) });
+  const tilt = detectTilt(weekEntries, settings).filter(d => d.flags.length);
+  if (tilt.length) out.push({ title: "Tilt / overtrading", lines: tilt.flatMap(d => d.flags.map(f => `${d.day}: ${f.text}`)).slice(0, 8) });
+  const cnt = key => { const m = {}; weekEntries.forEach(e => { if (e[key]) m[e[key]] = (m[e[key]] || 0) + 1; }); return Object.entries(m).map(([k, n]) => `${k}: ${n}×`); };
+  const ex = [...cnt("exitAfter").map(x => "After exit, price… " + x), ...cnt("exitWhy").map(x => "Exited because: " + x)];
+  if (ex.length) out.push({ title: "How you exited", lines: ex });
+  const dLoss = parseFloat(settings?.dailyLossLimit) > 0 ? parseFloat(settings.dailyLossLimit) : 0;
+  const dPts = parseFloat(settings?.dailyPointTarget) > 0 ? parseFloat(settings.dailyPointTarget) : 0;
+  if (dLoss || dPts) {
+    const days = {}; weekEntries.forEach(e => { const d = (e.dateTime || "").slice(0, 10); days[d] = days[d] || { pnl: 0, pts: 0 }; days[d].pnl += money(e); days[d].pts += parseFloat(e.tradePipCount) || 0; });
+    const hit = Object.values(days).filter(d => dPts && d.pts >= dPts).length, lim = Object.values(days).filter(d => dLoss && d.pnl <= -dLoss).length;
+    out.push({ title: "Goals", lines: [`${Object.keys(days).length} trading days`, dPts ? `Reached the ${dPts} pt target: ${hit} day${hit === 1 ? "" : "s"}` : null, dLoss ? `Hit the $${dLoss} loss limit: ${lim} day${lim === 1 ? "" : "s"}` : null].filter(Boolean) });
+  }
+  return out;
+}
+const factsToText = facts => facts.map(f => f.title + ":\n" + f.lines.map(l => "- " + l).join("\n")).join("\n");
+
+// Cap and cache for the paid AI review
+const aiMonthKey = () => "ai_usage_" + new Date().toISOString().slice(0, 7);
+const aiUsed = () => { try { return parseInt(localStorage.getItem(aiMonthKey()) || "0", 10) || 0; } catch { return 0; } };
+const aiBump = () => { try { localStorage.setItem(aiMonthKey(), String(aiUsed() + 1)); } catch {} };
+const aiCap = settings => { const n = parseInt(settings?.aiMonthlyCap, 10); return n > 0 ? n : 10; };
+const weekSig = entries => entries.map(e => `${e.id}:${e.tradePipCount}:${e.whatWentWrong || ""}:${e.exitWhy || ""}`).join("|");
+
 async function getWeeklyReview(weekEntries, planPDF, apiKey, provider, geminiKey, settings) {
+  const factsText = factsToText(buildWeekFacts(weekEntries, settings));
   const wins = weekEntries.filter(e => e.result === "WIN");
   const losses = weekEntries.filter(e => e.result === "LOSS");
   const winRate = weekEntries.length ? Math.round(wins.length/weekEntries.length*100) : 0;
@@ -6283,7 +6364,7 @@ PLAN: ${planPDF}
 
 WEEK: ${weekEntries.length} trades | ${wins.length}W ${losses.length}L | ${winRate}% WR | ${fmtDollar(totalPnL)} | Avg discipline ${avgDisc}/6
 ${tradeSummary}
-
+${factsText ? "\nCOUNTED FACTS (not guesses):\n" + factsText + "\n" : ""}
 Format:
 📊 [1 sentence summary]
 ✓ [what worked]
@@ -6293,7 +6374,7 @@ Format:
 
 WEEK: ${weekEntries.length} trades | ${wins.length}W ${losses.length}L | ${winRate}% WR | ${fmtDollar(totalPnL)}
 ${tradeSummary}
-
+${factsText ? "\nCOUNTED FACTS (not guesses):\n" + factsText + "\n" : ""}
 📊 Summary ✓ Worked ✗ Didn't work 🎯 Next week focus`;
 
   return callAI(CLAUDE_MODEL, 400, [{ role: "user", content: prompt }], apiKey, provider, geminiKey);

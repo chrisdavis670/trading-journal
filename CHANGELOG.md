@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.10 (Dec 22, 2026)
+- Weekly review: a free "This week, counted (no AI)" block with your mistake tags and what they cost, rules you broke, tilt or overtrading flags, how you exited, and goal days.
+- The AI weekly review now gets those counted facts too, saves each review so opening it again is free, and stops at a monthly limit (default 10, change it in Settings, Connections, AI Provider). It shows how many you have used.
+
 ## 1.3.9 (Dec 22, 2026)
 - Start screen when you open the app: "Pre-trade reminder" or "Open journal". The reminder shows your limits, your rules as a checklist (not saved), your Psychology focus points and mantras, and your trading plan. Turn the screen off in Settings, This app, Start Screen.
 - Optional prop firm accounts (Settings, Your trading, Prop Firm Accounts): nickname, daily loss limit, max drawdown, profit target, max contracts. Never the account number. New trades get an account picker (it remembers the last one you used).
