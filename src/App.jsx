@@ -1084,7 +1084,7 @@ function ImportModal({ settings, entries, onClose, onImport }) {
 }
 
 // ── START SCREEN + PRE-TRADE REMINDER ────────────────────────────────────────
-function StartScreen({ settings, onOpen }) {
+function StartScreen({ settings, entries, onOpen }) {
   const [mode, setMode] = useState("choose"); // choose | reminder
   const accounts = settings.propAccounts || [];
   const [acct, setAcct] = useState(settings.lastAccountId || accounts[0]?.id || "");
@@ -1100,7 +1100,7 @@ function StartScreen({ settings, onOpen }) {
     ["Max trades today", num(settings.maxTradesPerDay) ? String(num(settings.maxTradesPerDay)) : "4"],
     ["Default contracts", settings.defaultFuturesContracts ? String(settings.defaultFuturesContracts) : null],
     ...(account ? [
-      [`${account.nickname}: daily loss limit`, num(account.dailyLossLimit) && `$${num(account.dailyLossLimit)}`],
+      [`${account.nickname}: daily loss limit`, num(account.dailyLossLimit) && (() => { const tk = new Date(); const k = `${tk.getFullYear()}-${String(tk.getMonth() + 1).padStart(2, "0")}-${String(tk.getDate()).padStart(2, "0")}`; const v = dailyLimitFor(account, entries || [], k); return v ? `$${Math.round(v * 100) / 100}${(account.dllMode || "usd") !== "usd" ? ` (${account.dailyLossLimit}%)` : ""}` : null; })()],
       [`${account.nickname}: max drawdown`, num(account.maxDrawdown) && `$${num(account.maxDrawdown)}`],
       [`${account.nickname}: max contracts`, (() => { const l = accountLimits(account); return l.mini ? `${l.mini} mini or ${l.micro} micro` : null; })()],
       [`${account.nickname}: account size`, num(account.size) && `$${Number(num(account.size)).toLocaleString("en-US")}`],
@@ -2287,10 +2287,10 @@ function Analytics({ entries: allEntries, settings, onDrillDown }) {
     const best = days.length ? Math.max(...days.map(x => x[1])) : 0;
     const tk = new Date(); const todayKey = `${tk.getFullYear()}-${String(tk.getMonth() + 1).padStart(2, "0")}-${String(tk.getDate()).padStart(2, "0")}`;
     const today = perDay[todayKey] || 0;
-    return { a, best, today, n: ts.length, net: cum, dd, worst: days.length ? Math.min(...days.map(x => x[1])) : 0, overLimitDays: lim ? days.filter(x => x[1] <= -lim).map(x => x[0]) : [], overContracts };
+    return { a, best, today, n: ts.length, net: cum, dd, worst: days.length ? Math.min(...days.map(x => x[1])) : 0, overLimitDays: lim ? days.filter(x => { const l = dailyLimitFor(a, allEntries, x[0]); return l && x[1] <= -l; }).map(x => x[0]) : [], overContracts };
   });
   // Tilt / overtrading
-  const tiltDays = detectTilt(entries, settingsForAccount(settings, acctList.find(x => x.id === acct)));
+  const tiltDays = detectTilt(entries, settingsForAccount(settings, acctList.find(x => x.id === acct), allEntries));
   const tiltFlagged = tiltDays.filter(d => d.flags.length > 0);
   const tiltCounts = {};
   tiltFlagged.forEach(d => new Set(d.flags.map(f => f.code)).forEach(c => { tiltCounts[c] = (tiltCounts[c] || 0) + 1; }));
@@ -2981,7 +2981,7 @@ function Analytics({ entries: allEntries, settings, onDrillDown }) {
 }
 
 // ── TRADE LOG ─────────────────────────────────────────────────────────────────
-function TradeLog({ entries, onDelete, onEditEntry, settings, filterDay, onClearFilter, onViewPlan, analyticsFilter, onClearAnalyticsFilter }) {
+function TradeLog({ entries: allLogEntries, onDelete, onEditEntry, settings, filterDay, onClearFilter, onViewPlan, analyticsFilter, onClearAnalyticsFilter }) {
   const [lightbox, setLightbox] = useState(null);
   const [suggestionModal, setSuggestionModal] = useState(null);
   const [replayEntry, setReplayEntry] = useState(null);
@@ -2989,6 +2989,9 @@ function TradeLog({ entries, onDelete, onEditEntry, settings, filterDay, onClear
   const [dateTo, setDateTo] = useState("");
   const [deleteConfirm, setDeleteConfirm] = useState(null);
   const [showDebrief, setShowDebrief] = useState(false);
+  const [logAcct, setLogAcct] = useState("all");
+  const logAccounts = settings?.propAccounts || [];
+  const entries = logAcct === "all" ? allLogEntries : allLogEntries.filter(e => (logAcct === "none" ? !e.accountId : e.accountId === logAcct));
 
   async function handleSuggest(entry) {
     setSuggestionModal({ entry, text: "", loading: true });
@@ -3127,6 +3130,13 @@ TRADE:
       {!filterDay && (
         <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 20, flexWrap: "wrap" }}>
           <span style={{ fontSize: 12, color: C.muted, fontWeight: 600 }}>Filter:</span>
+          {logAccounts.length > 0 && (
+            <select value={logAcct} onChange={e => setLogAcct(e.target.value)} style={{ background: C.panel, border: `1px solid ${C.border}`, color: C.text, borderRadius: 6, padding: "6px 10px", fontSize: 12, fontFamily: "inherit" }}>
+              <option value="all">All accounts</option>
+              {logAccounts.map(a => <option key={a.id} value={a.id}>{(a.nickname || "Account") + (a.closed ? " (closed)" : "")}</option>)}
+              <option value="none">No account</option>
+            </select>
+          )}
           <input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)} style={{
             background: C.panel, border: `1px solid ${C.border}`, color: dateFrom ? C.text : C.muted,
             borderRadius: 6, padding: "6px 10px", fontSize: 12, fontFamily: "inherit", cursor: "pointer",
@@ -3601,11 +3611,27 @@ function drawdownStatus(a, sortedTrades) {
   }
   return { type, floor, locked, bal, peak, room: bal - floor };
 }
+// Daily loss limit in dollars for one day. The account can set it as $, as % of the starting balance,
+// or as % of the balance at the start of that day (so it shrinks and grows with the account).
+function dailyLimitFor(a, allEntries, day) {
+  const v = parseFloat(a?.dailyLossLimit);
+  if (!(v > 0)) return 0;
+  const mode = a.dllMode || "usd";
+  if (mode === "usd") return v;
+  const start = parseFloat(a.startBalance);
+  if (!isFinite(start)) return 0;
+  if (mode === "pctStart") return start * v / 100;
+  const from = a.startDate || "";
+  const cash = (a.cashflows || []).filter(c => !c.date || c.date < day).reduce((x, c) => x + (parseFloat(c.amount) || 0), 0);
+  const pnl = allEntries.filter(e => e.accountId === a.id && (e.dateTime || "").slice(0, 10) < day && (!from || (e.dateTime || "").slice(0, 10) >= from))
+    .reduce((x, e) => x + entryDollars(e, parseFloat(e.tradePipCount) || 0), 0);
+  return Math.max(0, (start + cash + pnl) * v / 100);
+}
+const DLL_MODES = { usd: "$", pctStart: "% of starting balance", pctDay: "% of the balance at the start of each day" };
 // Settings as seen through one account: its own daily loss limit replaces the general one.
-function settingsForAccount(settings, a) {
-  if (!a) return settings;
-  const l = parseFloat(a.dailyLossLimit);
-  return l > 0 ? { ...settings, dailyLossLimit: l } : settings;
+function settingsForAccount(settings, a, allEntries) {
+  if (!a || !(parseFloat(a.dailyLossLimit) > 0)) return settings;
+  return { ...settings, dailyLossLimit: dailyLimitFor(a, allEntries || [], "9999-12-31"), dllForDay: day => dailyLimitFor(a, allEntries || [], day) };
 }
 // Account trades in time order, from its start date.
 function accountTrades(a, entries) {
@@ -3663,7 +3689,8 @@ function detectTilt(entries, settings) {
       if (prevLoss && t - pt >= 0 && (t - pt) / 60000 <= reMin) flags.push({ code: "quick", text: `Re-entered within ${reMin} min of a losing trade (${(e.dateTime || "").slice(11, 16)})`, tradeId: e.id });
       if (prevLoss && (parseFloat(e.lotSize) || 0) > (parseFloat(prev.lotSize) || 0)) flags.push({ code: "size", text: `Bigger size right after a loss (${prev.lotSize} to ${e.lotSize}) at ${(e.dateTime || "").slice(11, 16)}`, tradeId: e.id });
       if (streak >= 2) flags.push({ code: "streak", text: `Traded again after ${streak} losses in a row (${(e.dateTime || "").slice(11, 16)})`, tradeId: e.id });
-      if (dLoss && running <= -dLoss) flags.push({ code: "limit", text: `Traded after hitting the daily loss limit (${(e.dateTime || "").slice(11, 16)})`, tradeId: e.id });
+      const dl = settings?.dllForDay ? settings.dllForDay(day) : dLoss;
+      if (dl && running <= -dl) flags.push({ code: "limit", text: `Traded after hitting the daily loss limit (${(e.dateTime || "").slice(11, 16)})`, tradeId: e.id });
       const m = money(e); running += m; streak = m < 0 ? streak + 1 : 0;
     });
     days.push({ day, trades: list, flags, pnl: running });
@@ -3743,7 +3770,7 @@ function AccountsView({ entries, settings }) {
           const best = days.length ? Math.max(...days.map(x => x.v)) : 0;
           const today = perDay[todayKey] || 0;
           const bal = accountBalance(a, entries);
-          const target = pos(a.profitTarget), dll = pos(a.dailyLossLimit), mdd = pos(a.maxDrawdown), cons = pos(a.consistencyPct);
+          const target = pos(a.profitTarget), dll = dailyLimitFor(a, entries, todayKey), mdd = pos(a.maxDrawdown), cons = pos(a.consistencyPct);
           const cap = target && cons ? target * cons / 100 : 0;
           const pct = cum > 0 ? best / cum * 100 : 0;
           const checked = target ? cum >= target : cum > 0;
@@ -3766,7 +3793,7 @@ function AccountsView({ entries, settings }) {
                   <Bar frac={cum / target} />
                 </div>
               )}
-              {dll > 0 && <Row label="Daily loss limit" val={`${fmtDollar(Math.min(0, today))} of -$${dll.toLocaleString("en-US")}`} color={today <= -dll ? C.loss : C.text} />}
+              {dll > 0 && <Row label="Daily loss limit" val={`${fmtDollar(Math.min(0, today))} of -$${dll.toLocaleString("en-US", { maximumFractionDigits: 2 })}`} color={today <= -dll ? C.loss : C.text} note={(a.dllMode || "usd") !== "usd" ? `${a.dailyLossLimit}% of ${a.dllMode === "pctDay" ? "the balance at the start of today" : "the starting balance"}` : undefined} />}
               {ddS && <Row label={`Drawdown floor (${{ static: "fixed", trailing: "trailing", trailLock: ddS.locked ? "trailing, now locked" : "trailing until it locks" }[ddS.type]})`} val={money(ddS.floor)} color={ddS.room <= 0 ? C.loss : C.text}
                 note={`Balance ${money(ddS.bal)}. Room before the floor: ${money(Math.max(0, ddS.room))}${ddS.room <= 0 ? ". The floor is hit." : ""}${ddS.type !== "static" && !ddS.locked ? ` Highest balance so far ${money(ddS.peak)}.` : ""} Updates when a trade closes; open trades are not counted.`} />}
               {mdd > 0 && !ddS && <Row label="Biggest drop from a peak" val={`${fmtDollar(-dd)} of -$${mdd.toLocaleString("en-US")}`} color={dd >= mdd ? C.loss : C.text} note="Measured from your best point in this journal. The firm's own drawdown rule may differ." />}
@@ -4166,13 +4193,22 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
                   style={{ background: "transparent", border: `1px solid ${C.border}`, color: C.muted, borderRadius: 6, padding: "6px 10px", cursor: "pointer", fontFamily: "inherit" }}>✕</button>
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-                {[["size", "Account size $ (for example 50000)"], ["dailyLossLimit", "Daily loss limit $"], ["maxDrawdown", "Max drawdown $"], ["profitTarget", "Profit target $"], ["consistencyPct", "Consistency rule: best day at most this % of total profit (blank = off)"], ["winDaysCount", "Winning days needed (blank = off)"], ["winDayMin", "A winning day = at least $"], ["maxMini", "Max contracts: minis (YM, ES, NQ)"], ["maxMicro", "Max contracts: micros (MYM, MES, MNQ). Blank = 10 × minis"]].map(([k, label]) => (
+                {[["size", "Account size $ (for example 50000)"], ["maxDrawdown", "Max drawdown $"], ["profitTarget", "Profit target $"], ["consistencyPct", "Consistency rule: best day at most this % of total profit (blank = off)"], ["winDaysCount", "Winning days needed (blank = off)"], ["winDayMin", "A winning day = at least $"], ["maxMini", "Max contracts: minis (YM, ES, NQ)"], ["maxMicro", "Max contracts: micros (MYM, MES, MNQ). Blank = 10 × minis"]].map(([k, label]) => (
                   <label key={k} style={{ fontSize: 11, color: C.muted }}>{label}
                     <input type="number" min="0" value={a[k] ?? ""} onChange={e => upd(k, e.target.value)} style={{ ...inputStyle, marginTop: 4, fontFamily: "'DM Mono',monospace" }} />
                   </label>
                 ))}
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 8 }}>
+                <label style={{ fontSize: 11, color: C.muted, gridColumn: "1 / -1" }}>Daily loss limit (blank = none)
+                  <div style={{ display: "flex", gap: 8, marginTop: 4, flexWrap: "wrap" }}>
+                    <input type="number" min="0" value={a.dailyLossLimit ?? ""} onChange={e => upd("dailyLossLimit", e.target.value)} style={{ ...inputStyle, width: 110, fontFamily: "'DM Mono',monospace" }} />
+                    <select value={a.dllMode || "usd"} onChange={e => upd("dllMode", e.target.value)} style={{ ...inputStyle, flex: 1, minWidth: 200 }}>
+                      {Object.entries(DLL_MODES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                    </select>
+                  </div>
+                  {(a.dllMode === "pctDay" || a.dllMode === "pctStart") && parseFloat(a.dailyLossLimit) > 0 && parseFloat(a.startBalance) > 0 && <div style={{ marginTop: 4 }}>Today that is about ${Math.round(dailyLimitFor(a, (entries || []), "9999-12-31") * 100) / 100}. It needs a starting balance below.</div>}
+                </label>
                 <label style={{ fontSize: 11, color: C.muted }}>Type
                   <select value={a.kind || ""} onChange={e => upd("kind", e.target.value)} style={{ ...inputStyle, marginTop: 4 }}>
                     <option value="">Not set</option><option value="eval">Prop, evaluation</option><option value="funded">Prop, funded</option><option value="live">Live (own money)</option>
@@ -4825,11 +4861,11 @@ function CalendarView({ entries: allEntries, settings, onSelectDay, onSelectWeek
   const calCols = `repeat(7,minmax(0,1fr)) ${narrow ? "52px" : "80px"}`;
   // Goals from Settings (all optional). Loss limits are dollars, targets are points.
   const num = v => { const n = parseFloat(v); return isFinite(n) && n > 0 ? n : 0; };
-  const effSettings = settingsForAccount(settings, selAcct);
+  const effSettings = settingsForAccount(settings, selAcct, allEntries);
   const goals = { dLoss: num(effSettings?.dailyLossLimit), dPts: num(settings?.dailyPointTarget), wLoss: num(settings?.weeklyLossLimit), wPts: num(settings?.weeklyPointTarget) };
   const tiltByDay = {};
   detectTilt(entries, effSettings).forEach(d => { if (d.flags.length) tiltByDay[d.day] = d.flags.map(f => f.text).join("; "); });
-  const hasGoals = goals.dLoss || goals.dPts || goals.wLoss || goals.wPts;
+  const hasGoals = goals.dLoss || effSettings.dllForDay || goals.dPts || goals.wLoss || goals.wPts;
   // "breach" beats "hit" if both happen
   const goalFlag = (pnl, pts, lossLim, ptsTarget) =>
     lossLim && pnl <= -lossLim ? "breach" : ptsTarget && pts >= ptsTarget ? "hit" : "";
@@ -4922,8 +4958,8 @@ function CalendarView({ entries: allEntries, settings, onSelectDay, onSelectWeek
             const bits = [];
             if (dd) bits.push(<span key="f" style={{ color: dd.room <= 0 ? C.loss : C.text }}>Drawdown floor <strong>${dd.floor.toLocaleString("en-US", { maximumFractionDigits: 2 })}</strong> ({dd.room > 0 ? "$" + dd.room.toLocaleString("en-US", { maximumFractionDigits: 2 }) + " room" : "hit"})</span>);
             if (cap) bits.push(<span key="c">Most in one day <strong>${cap.toLocaleString("en-US")}</strong> (${Math.max(0, cap - Math.max(0, today)).toLocaleString("en-US", { maximumFractionDigits: 2 })} left today)</span>);
-            const dl = parseFloat(selAcct.dailyLossLimit);
-            if (dl > 0) bits.push(<span key="d">Daily loss limit <strong>${dl.toLocaleString("en-US")}</strong></span>);
+            const dl = dailyLimitFor(selAcct, allEntries, "9999-12-31");
+            if (dl > 0) bits.push(<span key="d">Daily loss limit <strong>${dl.toLocaleString("en-US", { maximumFractionDigits: 2 })}</strong>{(selAcct.dllMode || "usd") !== "usd" ? ` (${selAcct.dailyLossLimit}% of ${selAcct.dllMode === "pctDay" ? "balance, set each morning" : "starting balance"})` : ""}</span>);
             return bits.length ? <div style={{ width: "100%", fontSize: 12, color: C.muted, display: "flex", gap: 16, flexWrap: "wrap", fontFamily: "'DM Mono', monospace" }}>{bits}</div> : null;
           })()}
         </div>
@@ -4991,7 +5027,7 @@ function CalendarView({ entries: allEntries, settings, onSelectDay, onSelectWeek
                 return sum + pts;
               }, 0);
               const isToday = key === todayStr;
-              const flag = dayEntries.length ? goalFlag(pnl, netPts, goals.dLoss, goals.dPts) : "";
+              const flag = dayEntries.length ? goalFlag(pnl, netPts, effSettings.dllForDay ? effSettings.dllForDay(key) : goals.dLoss, goals.dPts) : "";
               const tilted = tiltByDay[key];
 
               return (
@@ -8813,7 +8849,7 @@ function App() {
       fontFamily: "'DM Sans', 'Segoe UI', sans-serif",
       paddingBottom: phone && view !== "new" ? 72 : 0, // room for the bottom tab bar
     }}>
-      {showStart && loaded && settings.startScreen !== false && <StartScreen settings={settings} onOpen={() => setShowStart(false)} />}
+      {showStart && loaded && settings.startScreen !== false && <StartScreen settings={settings} entries={entries} onOpen={() => setShowStart(false)} />}
       <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;600;700&display=swap" rel="stylesheet"/>
       <style>{`
         *, *::before, *::after { box-sizing: border-box; }

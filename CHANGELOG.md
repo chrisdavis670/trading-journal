@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.30 (Dec 22, 2026)
+- The Log has an Account filter next to the date filter.
+- Daily loss limit per account can be $, % of the starting balance, or % of the balance at the start of each day. With the last one a $968 account at 10% starts at $96.80 and shrinks or grows with the account. Past days are judged against the limit they had that day. It drives the 🛑 on the calendar, the tilt warnings, the Accounts tab and the pre-trade reminder, and the calendar header shows today's limit in dollars.
+
 ## 1.3.29 (Dec 22, 2026)
 - With "All accounts" the calendar and Analytics use your general rules. With one account picked they use that account's own: its daily loss limit drives the 🛑 and the tilt warnings (Calendar and Analytics, Tilt), and the calendar header shows its drawdown floor with the room left, the most you can make in one day (consistency) with what is left today, and its daily loss limit. An account without its own limit falls back to the general one.
 
