@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { analyze, buildTrades, missingFields, shiftTrades, FIELD_LABELS, FIELDS_BY_MODE, hashAccount } from "./importer.js";
+import { analyze, buildTrades, missingFields, toNewYork, resolvedZone, FIELD_LABELS, FIELDS_BY_MODE, hashAccount } from "./importer.js";
 import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, LineChart, Line, CartesianGrid } from "recharts";
 
 const STORAGE_KEY = "trading_journal_entries";
@@ -803,6 +803,7 @@ function importedToEntry(t, idx, accountId) {
     orderEntry: t.orderEntry, exitType: t.exitType,
     importKey: t.importKey, importIds: t.orderIds, imported: true,
     ...(t.brokerPnl != null ? { brokerPnl: t.brokerPnl } : {}),
+    ...(t.entryApprox ? { timeIsClose: true } : {}),
   };
 }
 
@@ -815,6 +816,7 @@ function ImportModal({ settings, entries, onClose, onImport }) {
   const [newNames, setNewNames] = useState({});
   const [showCols, setShowCols] = useState(false);
   const [shift, setShift] = useState(0);
+  const [tzMode, setTzMode] = useState("auto");
   const accounts = settings.propAccounts || [];
   const existingKeys = new Set(entries.map(e => e.importKey).filter(Boolean));
   const existingOrders = new Set(entries.flatMap(e => e.importIds || []).filter(id => !String(id).startsWith("row")));
@@ -826,7 +828,8 @@ function ImportModal({ settings, entries, onClose, onImport }) {
     if (nextInfo.missing.length) { setRes(null); setPicked({}); return; }
     try {
       const out0 = buildTrades(nextInfo.rows, nextInfo.mode, nextInfo.mapping);
-      const out = { ...out0, trades: shiftTrades(out0.trades, nextInfo.shift ?? 0) };
+      const out = { ...out0, trades: toNewYork(out0.trades, nextInfo.tzMode ?? "auto", nextInfo.shift ?? 0) };
+      out.zone = resolvedZone(out0.trades, nextInfo.tzMode ?? "auto");
       setRes(out);
       const sel = {}; out.trades.forEach((t, i) => { sel[i] = !isDup(t); }); setPicked(sel);
     } catch (err) { logError("CSV import", err); setRes({ trades: [], warnings: ["That file could not be read."] }); }
@@ -841,18 +844,19 @@ function ImportModal({ settings, entries, onClose, onImport }) {
         const saved = (settings.csvMappings || {})[first.signature];
         const a = saved ? analyze(String(r.result || ""), saved) : first;
         setShowCols(a.missing.length > 0);
-        setShift(saved?.shift ?? 0);
-        run({ ...a, shift: saved?.shift ?? 0 });
+        setShift(saved?.shift ?? 0); setTzMode(saved?.tzMode ?? "auto");
+        run({ ...a, shift: saved?.shift ?? 0, tzMode: saved?.tzMode ?? "auto" });
       } catch (err) { logError("CSV import", err); setInfo(null); setRes({ trades: [], warnings: ["That file could not be read."] }); }
     };
     r.readAsText(f);
   }
   function changeMapping(key, val) {
     const mapping = { ...info.mapping, [key]: val === "" ? undefined : Number(val) };
-    run({ ...info, mapping, missing: missingFields(info.mode, mapping) });
+    run({ ...info, tzMode, shift, mapping, missing: missingFields(info.mode, mapping) });
   }
-  function changeShift(v) { setShift(v); run({ ...info, shift: v }); }
-  function changeMode(mode) { run({ ...info, mode, missing: missingFields(mode, info.mapping) }); }
+  function changeShift(v) { setShift(v); run({ ...info, shift: v, tzMode }); }
+  function changeTz(v) { setTzMode(v); run({ ...info, tzMode: v, shift }); }
+  function changeMode(mode) { run({ ...info, tzMode, shift, mode, missing: missingFields(mode, info.mapping) }); }
 
   const hasAcctCol = !!info && info.mapping.account !== undefined && info.mapping.account >= 0;
   const accountsInFile = res && hasAcctCol ? [...new Set(res.trades.map(t => t.account).filter(Boolean))] : [];
@@ -870,9 +874,9 @@ function ImportModal({ settings, entries, onClose, onImport }) {
   });
   const suggestions = Object.entries(implied).map(([sym, vs]) => {
     vs.sort((a, b) => a - b); const med = Math.round(vs[Math.floor(vs.length / 2)] * 100) / 100;
-    return { sym, value: med, current: pipValuePerLot(sym, settings) };
-  }).filter(x => Math.abs(x.value - x.current) / x.current > 0.02);
-  const [applyPv, setApplyPv] = useState(true);
+    const steady = vs.every(v => Math.abs(v - med) / med < 0.03);   // every trade gives the same value, so the math is trustworthy
+    return { sym, value: med, current: pipValuePerLot(sym, settings), steady };
+  }).filter(x => x.steady && Math.abs(x.value - x.current) / x.current > 0.02);
 
   function doImport() {
     // make any new accounts the user asked for, then give every trade its own account
@@ -890,8 +894,8 @@ function ImportModal({ settings, entries, onClose, onImport }) {
       return importedToEntry(t, k, map[key] || "");
     });
     const saveMap = {}; Object.keys(map).forEach(k => { if (map[k]) saveMap[k] = map[k]; });
-    const pv = {}; if (applyPv) suggestions.forEach(x => { pv[x.sym] = String(x.value); });
-    onImport(list, saveMap, made, pv, info ? { [info.signature]: { mode: info.mode, mapping: info.mapping, shift } } : {});
+    const pv = {}; suggestions.forEach(x => { pv[x.sym] = String(x.value); });
+    onImport(list, saveMap, made, pv, info ? { [info.signature]: { mode: info.mode, mapping: info.mapping, shift, tzMode } } : {});
   }
   const selectStyle = { ...inputStyle, width: "auto", minWidth: 160 };
 
@@ -946,13 +950,21 @@ function ImportModal({ settings, entries, onClose, onImport }) {
                 <div style={{ fontSize: 11, color: C.muted, marginTop: 8 }}>Your choices are remembered for files with the same columns.</div>
               </div>
             )}
-            {info.missing.length === 0 && (
+            {info.missing.length === 0 && res && (
               <div style={{ display: "flex", gap: 10, alignItems: "center", marginTop: 12, flexWrap: "wrap" }}>
-                <span style={{ fontSize: 13 }}>Times in this file need to move by</span>
-                <select value={shift} onChange={e => changeShift(Number(e.target.value))} style={{ ...inputStyle, width: "auto" }}>
-                  {Array.from({ length: 25 }, (_, i) => i - 12).map(h => <option key={h} value={h}>{h === 0 ? "0 hours (as shown in file)" : `${h > 0 ? "+" : "−"}${Math.abs(h)} hours${h === -5 ? " (UTC → New York winter)" : h === -4 ? " (UTC → New York summer)" : ""}`}</option>)}
+                <span style={{ fontSize: 13 }}>Times in this file are</span>
+                <select value={tzMode} onChange={e => changeTz(e.target.value)} style={{ ...inputStyle, width: "auto" }}>
+                  <option value="auto">Worked out for me{tzMode === "auto" ? (res.zone === "utc" ? " (looks like UTC)" : " (looks like New York)") : ""}</option>
+                  <option value="ny">Already New York time</option>
+                  <option value="utc">UTC (converted to New York)</option>
+                  <option value="hours">Broker server time (shift by hours)</option>
                 </select>
-                <span style={{ fontSize: 11, color: C.muted }}>Many brokers save times in UTC. Check one trade against your platform.</span>
+                {tzMode === "hours" && (
+                  <select value={shift} onChange={e => changeShift(Number(e.target.value))} style={{ ...inputStyle, width: "auto" }}>
+                    {Array.from({ length: 25 }, (_, i) => i - 12).map(h => <option key={h} value={h}>{h === 0 ? "0 hours" : `${h > 0 ? "+" : "−"}${Math.abs(h)} hours`}</option>)}
+                  </select>
+                )}
+                <span style={{ fontSize: 11, color: C.muted }}>The journal always shows New York time. Check one trade against your platform.</span>
               </div>
             )}
           </div>
@@ -985,10 +997,9 @@ function ImportModal({ settings, entries, onClose, onImport }) {
               <div style={{ fontSize: 11, color: C.muted, marginTop: 4 }}>Only a nickname is stored. The real account number is never saved.</div>
             </div>
             {suggestions.length > 0 && (
-              <label style={{ display: "flex", gap: 10, alignItems: "flex-start", marginTop: 14, border: `1px solid ${C.yellow}88`, borderRadius: 10, padding: 12, fontSize: 13, lineHeight: 1.6, cursor: "pointer" }}>
-                <input type="checkbox" checked={applyPv} onChange={e => setApplyPv(e.target.checked)} style={{ marginTop: 4 }} />
-                <span>Your file's own profit works out to {suggestions.map(x => `$${x.value} per point per lot for ${x.sym}`).join(" and ")}, but the journal is using ${suggestions.map(x => "$" + x.current).join(" and ")}. Tick to set it in Settings so dollars match your broker. <strong>This also changes the dollars on your older {suggestions.map(x => x.sym).join("/")} trades.</strong> Untick to leave Settings alone.</span>
-              </label>
+              <div style={{ marginTop: 14, border: `1px solid ${C.border}`, borderRadius: 10, padding: 12, fontSize: 13, lineHeight: 1.6 }}>
+                Your file's profit works out to {suggestions.map(x => `$${x.value} per point per lot for ${x.sym}`).join(" and ")}. I will use that, so dollars match your broker. You can change it later in Settings.
+              </div>
             )}
             <div style={{ marginTop: 16, overflowX: "auto" }}>
               <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
@@ -1264,7 +1275,8 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
                 {/* Date & Time */}
                 <div style={{ marginBottom: 16 }}>
                   <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 6, fontWeight: 600 }}>Date & Time</div>
-                  <input type="datetime-local" value={entry.dateTime} onChange={e => { set("dateTime", e.target.value); const s = sessionFromTime(e.target.value); if (s) set("session", s); }} style={inputStyle} />
+                  {entry.timeIsClose && <div style={{ fontSize: 11, color: C.yellow, marginBottom: 6 }}>⚠ This time is when the trade <strong>closed</strong>. The broker file had no open time. Change it if you know when you entered, and the warning goes away.</div>}
+                  <input type="datetime-local" value={entry.dateTime} onChange={e => { set("dateTime", e.target.value); if (entry.timeIsClose) set("timeIsClose", false); const s = sessionFromTime(e.target.value); if (s) set("session", s); }} style={inputStyle} />
                 </div>
 
                 {/* Instrument */}
@@ -4760,7 +4772,7 @@ function DayModal({ dayKey, dayEntries, settings, onClose, onDelete }) {
                     <div>
                       <div style={{ fontWeight: 600, fontSize: 14 }}>{e.instrument} {e.direction && <span style={{ color: e.direction === "BUY" ? C.accent : C.loss, fontSize: 12 }}>{e.direction === "BUY" ? "▲" : "▼"} {e.direction}</span>}</div>
                       <div style={{ fontSize: 11, color: C.muted, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-              <span>{e.session || "—"}{e.entryType ? " · " + e.entryType : ""}{e.orderEntry ? " · " + e.orderEntry : ""}{e.exitType ? " · " + e.exitType : ""} · {e.dateTime?.slice(11, 16) || ""}</span>
+              <span>{e.session || "—"}{e.entryType ? " · " + e.entryType : ""}{e.orderEntry ? " · " + e.orderEntry : ""}{e.exitType ? " · " + e.exitType : ""} · {e.timeIsClose ? "closed " : ""}{e.dateTime?.slice(11, 16) || ""}</span>
               {(() => {
                 const grade = getEntryGrade(e);
                 if (!grade || grade === "F") return null;
@@ -6089,7 +6101,7 @@ TRADE:
                     <div style={{ background: e.result==="WIN"?C.accentDim:C.lossDim, color: e.result==="WIN"?C.accent:C.loss, border: `1px solid ${e.result==="WIN"?C.accent:C.loss}`, borderRadius: 4, padding: "2px 8px", fontSize: 11, fontWeight: 700, fontFamily: "'DM Mono', monospace" }}>{e.result||"—"}</div>
                     <div>
                       <div style={{ fontWeight: 600, fontSize: 14 }}>{e.instrument} {e.direction && <span style={{ color: e.direction==="BUY"?C.accent:C.loss, fontSize: 12 }}>{e.direction==="BUY"?"▲":"▼"} {e.direction}</span>}</div>
-                      <div style={{ fontSize: 11, color: C.muted }}>{e.session||"—"}{e.entryType ? " · " + e.entryType : ""}{e.orderEntry ? " · " + e.orderEntry : ""}{e.exitType ? " · " + e.exitType : ""} · {e.dateTime?.slice(0,10)} {e.dateTime?.slice(11,16)}</div>
+                      <div style={{ fontSize: 11, color: C.muted }}>{e.session||"—"}{e.entryType ? " · " + e.entryType : ""}{e.orderEntry ? " · " + e.orderEntry : ""}{e.exitType ? " · " + e.exitType : ""} · {e.dateTime?.slice(0,10)} {e.timeIsClose ? "closed " : ""}{e.dateTime?.slice(11,16)}</div>
                     </div>
                     <div style={{ fontFamily: "'DM Mono', monospace", fontSize: 12 }}>
                       <span style={{ color: C.muted }}>In </span>{e.entryPrice||"—"}

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.14 (Dec 22, 2026)
+- Import sets the dollars per point by itself when your file's own profit gives one steady value (for example US30 at $5 per lot). No box to tick. You can still change it in Settings.
+- Times are always shown in New York time. The import works out whether the file is already New York time or UTC (and handles daylight saving), shows its guess, and lets you correct it. The choice is remembered for files with the same columns.
+- Trades from files with no open time are marked "closed 09:46" in the log and carry a warning on the trade form until you edit the time, so a close time is never mistaken for your entry.
+
 ## 1.3.13 (Dec 22, 2026)
 - Import now accepts files with only a close time (like the Plexy trade_history file). Each trade is dated by when it closed, with a note.
 - New "Times in this file need to move by" choice (for example -5 hours for UTC to New York). It is remembered with the column choices.

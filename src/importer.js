@@ -254,3 +254,33 @@ export function shiftTrades(trades, hours) {
   const shift = iso => { const d = new Date(Date.parse(iso + ":00Z") + h * 3600000); return d.toISOString().slice(0, 16); };
   return trades.map(t => ({ ...t, entryTime: shift(t.entryTime), exitTime: shift(t.exitTime), entryMs: t.entryMs + h * 3600000 }));
 }
+
+// UTC clock time "YYYY-MM-DDTHH:MM" -> New York clock time, with daylight saving handled.
+const NYF = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+export function utcToNewYork(iso) {
+  const ms = Date.parse(iso + ":00Z");
+  const p = Object.fromEntries(NYF.formatToParts(new Date(ms)).map(x => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
+}
+// Which clock is the file on? Most trades happen near the New York open (9:00 to 12:00), so count how many
+// trades land there if the file is already New York time versus if it is UTC. Only a guess: the screen shows it
+// and the choice is remembered per file layout.
+export function guessTimeZone(trades) {
+  if (!trades.length) return "ny";
+  const hr = iso => parseInt(iso.slice(11, 13), 10);
+  const open = h => h >= 9 && h < 12;
+  const asIs = trades.filter(t => open(hr(t.entryTime))).length;
+  const utc = trades.filter(t => open(hr(utcToNewYork(t.entryTime)))).length;
+  return utc > asIs ? "utc" : "ny";
+}
+// mode: "ny" (already New York), "utc", or "hours" (shift by a fixed number of hours). "auto" picks ny or utc.
+export function toNewYork(trades, mode, hours) {
+  const m = mode === "auto" ? guessTimeZone(trades) : mode;
+  if (m === "utc") return trades.map(t => {
+    const a = utcToNewYork(t.entryTime), b = utcToNewYork(t.exitTime);
+    return { ...t, entryTime: a, exitTime: b, entryMs: Date.parse(a + ":00Z") };
+  });
+  if (m === "hours") return shiftTrades(trades, hours);
+  return trades;
+}
+export function resolvedZone(trades, mode) { return mode === "auto" ? guessTimeZone(trades) : mode; }
