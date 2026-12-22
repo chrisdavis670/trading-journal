@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.12 (Dec 22, 2026)
+- The CSV import now works with any broker's file, not only Tradovate (menu: Import, Broker CSV). It finds the columns by name and works out whether each row is an order (joined into trades, flat to flat) or a finished trade (NinjaTrader and many others). "Check how I read your columns" lets you pick any column yourself, and your choice is remembered for files with the same columns.
+- Every trade goes under its own account. If the file has an account column, each account in it is matched to one of your accounts or a new one (you type a nickname). If not, you pick one account for the whole file. The real account number is never saved.
+- Prices keep up to 5 decimals, so forex files work (points only, no dollar value unless the symbol is a futures contract in Settings).
+- Tested with Tradovate-style orders (two accounts), NinjaTrader-style trades, and a file with odd column names. Still not tried on a real export.
+
 ## 1.3.11 (Dec 22, 2026)
 - Import from Tradovate: Import, Tradovate Orders CSV. Choose the Orders export, see every trade before it is added, untick any you don't want. A trade runs from flat back to flat, so scaling in or out is one trade. Entries are named Market / Limit / Stop entry. Exits are TP (limit), SL (stop at a loss), Stop in profit (stop at a gain) or Manual exit (market). Trades you already imported are skipped, and the account in the file is matched to your nickname once and remembered (the account number itself is never saved). This was built and tested with sample files that follow Tradovate's published layout. It has not been tried on a real export yet. If a column is not recognised it lists the column names it found.
 - Log rows show the entry and exit names for imported trades.

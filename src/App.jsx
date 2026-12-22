@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { buildTrades, hashAccount } from "./importer.js";
+import { analyze, buildTrades, missingFields, FIELD_LABELS, FIELDS_BY_MODE, hashAccount } from "./importer.js";
 import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, LineChart, Line, CartesianGrid } from "recharts";
 
 const STORAGE_KEY = "trading_journal_entries";
@@ -786,7 +786,7 @@ function AddRuleInline({ onAdd }) {
   );
 }
 
-// ── TRADOVATE ORDERS CSV IMPORT ──────────────────────────────────────────────
+// ── CSV IMPORT (any broker) ──────────────────────────────────────────────
 function importedToEntry(t, idx, accountId) {
   const sym = futureInfo(t.contract)?.sym || t.contract;
   const base = blankEntry(sym, DEFAULT_SETTINGS);
@@ -805,47 +805,87 @@ function importedToEntry(t, idx, accountId) {
   };
 }
 
-function TradovateImportModal({ settings, entries, onClose, onImport }) {
-  const [res, setRes] = useState(null);
+function ImportModal({ settings, entries, onClose, onImport }) {
+  const [info, setInfo] = useState(null);        // { rows, header, mode, mapping, missing, signature }
+  const [res, setRes] = useState(null);          // { trades, warnings }
   const [fileName, setFileName] = useState("");
   const [picked, setPicked] = useState({});
   const [accMap, setAccMap] = useState(settings.accountMap || {});
+  const [newNames, setNewNames] = useState({});
+  const [showCols, setShowCols] = useState(false);
   const accounts = settings.propAccounts || [];
   const existingKeys = new Set(entries.map(e => e.importKey).filter(Boolean));
   const existingOrders = new Set(entries.flatMap(e => e.importIds || []).filter(id => !String(id).startsWith("row")));
   const isDup = t => existingKeys.has(t.importKey) || t.orderIds.some(id => existingOrders.has(id));
+  const maskAcct = a => a.length > 4 ? "••••" + a.slice(-3) : a;
 
+  function run(nextInfo) {
+    setInfo(nextInfo);
+    if (nextInfo.missing.length) { setRes(null); setPicked({}); return; }
+    try {
+      const out = buildTrades(nextInfo.rows, nextInfo.mode, nextInfo.mapping);
+      setRes(out);
+      const sel = {}; out.trades.forEach((t, i) => { sel[i] = !isDup(t); }); setPicked(sel);
+    } catch (err) { logError("CSV import", err); setRes({ trades: [], warnings: ["That file could not be read."] }); }
+  }
   function onFile(ev) {
     const f = ev.target.files?.[0]; if (!f) return;
     setFileName(f.name);
     const r = new FileReader();
     r.onload = () => {
       try {
-        const out = buildTrades(String(r.result || ""));
-        setRes(out);
-        const sel = {}; out.trades.forEach((t, i) => { sel[i] = !isDup(t); }); setPicked(sel);
-      } catch (err) { logError("Tradovate import", err); setRes({ trades: [], warnings: [], missing: ["a readable CSV file"], headers: [] }); }
+        const first = analyze(String(r.result || ""));
+        const saved = (settings.csvMappings || {})[first.signature];
+        const a = saved ? analyze(String(r.result || ""), saved) : first;
+        setShowCols(a.missing.length > 0);
+        run(a);
+      } catch (err) { logError("CSV import", err); setInfo(null); setRes({ trades: [], warnings: ["That file could not be read."] }); }
     };
     r.readAsText(f);
   }
-  const accountsInFile = res ? [...new Set(res.trades.map(t => t.account).filter(Boolean))] : [];
+  function changeMapping(key, val) {
+    const mapping = { ...info.mapping, [key]: val === "" ? undefined : Number(val) };
+    run({ ...info, mapping, missing: missingFields(info.mode, mapping) });
+  }
+  function changeMode(mode) { run({ ...info, mode, missing: missingFields(mode, info.mapping) }); }
+
+  const hasAcctCol = !!info && info.mapping.account !== undefined && info.mapping.account >= 0;
+  const accountsInFile = res && hasAcctCol ? [...new Set(res.trades.map(t => t.account).filter(Boolean))] : [];
+  const accKey = a => (hasAcctCol ? hashAccount(a) : "__all");
+  const accChoice = a => accMap[accKey(a)] || "";
   const chosen = res ? res.trades.map((t, i) => ({ t, i })).filter(x => picked[x.i]) : [];
   const btn = { borderRadius: 8, padding: "10px 18px", fontWeight: 700, fontSize: 13, cursor: "pointer", fontFamily: "inherit" };
+  const keysNeeded = hasAcctCol ? accountsInFile : ["__all"];
 
   function doImport() {
-    const list = chosen.map(({ t }, k) => importedToEntry(t, k, accounts.length ? (accMap[hashAccount(t.account)] || "") : ""));
-    onImport(list, accMap);
+    // make any new accounts the user asked for, then give every trade its own account
+    const made = []; const map = { ...accMap };
+    keysNeeded.forEach((a, k) => {
+      const key = hasAcctCol ? hashAccount(a) : "__all";
+      if (map[key] === "__new") {
+        const id = "a" + Date.now() + "_" + k;
+        made.push({ id, nickname: (newNames[key] || "").trim() || `Account ${accounts.length + made.length + 1}`, dailyLossLimit: "", maxDrawdown: "", profitTarget: "", maxContracts: "" });
+        map[key] = id;
+      }
+    });
+    const list = chosen.map(({ t }, k) => {
+      const key = hasAcctCol ? hashAccount(t.account || "") : "__all";
+      return importedToEntry(t, k, map[key] || "");
+    });
+    const saveMap = {}; Object.keys(map).forEach(k => { if (map[k]) saveMap[k] = map[k]; });
+    onImport(list, saveMap, made, info ? { [info.signature]: { mode: info.mode, mapping: info.mapping } } : {});
   }
+  const selectStyle = { ...inputStyle, width: "auto", minWidth: 160 };
 
   return (
     <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.75)", zIndex: 300, display: "flex", alignItems: "center", justifyContent: "center", padding: 12 }}>
       <div onClick={e => e.stopPropagation()} style={{ background: C.panel, border: `1px solid ${C.border}`, borderRadius: 14, width: "100%", maxWidth: 860, maxHeight: "92vh", overflow: "auto", padding: 22 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-          <div style={{ fontSize: 18, fontWeight: 700 }}>📊 Import from Tradovate</div>
+          <div style={{ fontSize: 18, fontWeight: 700 }}>📊 Import trades from a CSV</div>
           <button onClick={onClose} style={{ ...btn, background: "transparent", color: C.muted, border: `1px solid ${C.border}`, padding: "6px 12px" }}>✕</button>
         </div>
         <div style={{ fontSize: 12, color: C.muted, lineHeight: 1.7, marginBottom: 14 }}>
-          In Tradovate, export your <strong>Orders</strong> as a CSV, then choose it here. Nothing leaves your computer. A trade runs from flat back to flat, so scaling in or out is one trade. You see everything before it is added, and trades you already imported are unticked.
+          Works with a CSV from any broker or platform (Tradovate, NinjaTrader, others). Export your <strong>orders / fills</strong> or your <strong>closed trades</strong>, then choose the file here. Nothing leaves your computer. You see everything before it is added, and trades you already imported are unticked.
         </div>
         <label style={{ ...btn, display: "inline-block", background: "transparent", color: C.accent, border: `1px solid ${C.accent}` }}>
           {fileName ? "Choose a different file" : "Choose the CSV file"}
@@ -853,39 +893,76 @@ function TradovateImportModal({ settings, entries, onClose, onImport }) {
         </label>
         {fileName && <span style={{ fontSize: 12, color: C.muted, marginLeft: 10 }}>{fileName}</span>}
 
-        {res && res.missing.length > 0 && (
-          <div style={{ marginTop: 16, border: `1px solid ${C.loss}55`, background: C.loss + "12", borderRadius: 10, padding: 14, fontSize: 13, lineHeight: 1.7 }}>
-            I could not find these columns: <strong>{res.missing.join(", ")}</strong>.<br />
-            Columns in your file: <span style={{ color: C.muted }}>{(res.headers || []).join(", ") || "none"}</span><br />
-            Tell Claude these column names and the importer gets fixed. Do not send account numbers.
+        {info && info.header.length > 0 && (
+          <div style={{ marginTop: 14, border: `1px solid ${info.missing.length ? C.loss + "88" : C.border}`, borderRadius: 10, padding: 12 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+              <div style={{ fontSize: 13 }}>
+                {info.missing.length
+                  ? <>I could not tell which column is: <strong>{info.missing.join(", ")}</strong>. Pick them below.</>
+                  : <>I read this as <strong>{info.mode === "trades" ? "one row per finished trade" : "one row per order (fill)"}</strong>.</>}
+              </div>
+              <button onClick={() => setShowCols(s => !s)} style={{ ...btn, padding: "6px 12px", fontSize: 12, background: "transparent", color: C.accent, border: `1px solid ${C.accent}` }}>
+                {showCols ? "Hide" : "Check how I read your columns"}
+              </button>
+            </div>
+            {showCols && (
+              <div style={{ marginTop: 12 }}>
+                <div style={{ display: "flex", gap: 10, alignItems: "center", marginBottom: 10, flexWrap: "wrap" }}>
+                  <span style={{ fontSize: 13 }}>Each row is</span>
+                  <select value={info.mode} onChange={e => changeMode(e.target.value)} style={selectStyle}>
+                    <option value="fills">one order or fill (I join them into trades)</option>
+                    <option value="trades">one finished trade</option>
+                  </select>
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 8 }}>
+                  {[...FIELDS_BY_MODE[info.mode].required, ...FIELDS_BY_MODE[info.mode].optional].map(k => (
+                    <div key={k} style={{ display: "flex", gap: 8, alignItems: "center", justifyContent: "space-between" }}>
+                      <span style={{ fontSize: 12, color: FIELDS_BY_MODE[info.mode].required.includes(k) && (info.mapping[k] === undefined) ? C.loss : C.text }}>{FIELD_LABELS[k]}</span>
+                      <select value={info.mapping[k] === undefined ? "" : info.mapping[k]} onChange={e => changeMapping(k, e.target.value)} style={{ ...inputStyle, width: 150 }}>
+                        <option value="">— none —</option>
+                        {info.header.map((h, i) => <option key={i} value={i}>{h || `Column ${i + 1}`}</option>)}
+                      </select>
+                    </div>
+                  ))}
+                </div>
+                <div style={{ fontSize: 11, color: C.muted, marginTop: 8 }}>Your choices are remembered for files with the same columns.</div>
+              </div>
+            )}
           </div>
         )}
         {res && res.warnings.map((w, i) => <div key={i} style={{ marginTop: 10, fontSize: 12, color: C.yellow }}>⚠ {w}</div>)}
-
-        {res && res.missing.length === 0 && res.trades.length === 0 && <div style={{ marginTop: 16, color: C.muted, fontSize: 13 }}>No complete trades found in this file.</div>}
+        {res && res.trades.length === 0 && !(info && info.missing.length) && <div style={{ marginTop: 16, color: C.muted, fontSize: 13 }}>No complete trades found in this file.</div>}
 
         {res && res.trades.length > 0 && (
           <>
-            {accounts.length > 0 && accountsInFile.length > 0 && (
-              <div style={{ marginTop: 16, border: `1px solid ${C.border}`, borderRadius: 10, padding: 12 }}>
-                <div style={{ fontSize: 11, color: C.muted, textTransform: "uppercase", letterSpacing: 1, marginBottom: 8 }}>Which of your accounts is each one? (asked once, remembered)</div>
-                {accountsInFile.map((a, k) => (
-                  <div key={a} style={{ display: "flex", gap: 10, alignItems: "center", marginBottom: 6, flexWrap: "wrap" }}>
-                    <span style={{ fontSize: 13 }}>Account {k + 1} in this file</span>
-                    <select value={accMap[hashAccount(a)] || ""} onChange={e => setAccMap(p => ({ ...p, [hashAccount(a)]: e.target.value }))} style={{ ...inputStyle, width: "auto", minWidth: 160 }}>
+            <div style={{ marginTop: 16, border: `1px solid ${C.border}`, borderRadius: 10, padding: 12 }}>
+              <div style={{ fontSize: 11, color: C.muted, textTransform: "uppercase", letterSpacing: 1, marginBottom: 8 }}>
+                {hasAcctCol ? "Which of your accounts is each one? (remembered next time)" : "This file has no account column. Put all trades under:"}
+              </div>
+              {keysNeeded.map((a, k) => {
+                const key = hasAcctCol ? hashAccount(a) : "__all";
+                return (
+                  <div key={key} style={{ display: "flex", gap: 10, alignItems: "center", marginBottom: 6, flexWrap: "wrap" }}>
+                    {hasAcctCol && <span style={{ fontSize: 13 }}>File account <span style={{ fontFamily: "'DM Mono', monospace" }}>{maskAcct(a)}</span> ({res.trades.filter(t => t.account === a).length} trades)</span>}
+                    <select value={accChoice(a)} onChange={e => setAccMap(p => ({ ...p, [key]: e.target.value }))} style={selectStyle}>
                       <option value="">No account</option>
                       {accounts.map(x => <option key={x.id} value={x.id}>{x.nickname || "Account"}</option>)}
+                      <option value="__new">+ New account…</option>
                     </select>
+                    {accChoice(a) === "__new" && (
+                      <input placeholder="Nickname, e.g. Funded 50K" value={newNames[key] || ""} onChange={e => setNewNames(p => ({ ...p, [key]: e.target.value }))} style={{ ...inputStyle, width: 190 }} />
+                    )}
                   </div>
-                ))}
-              </div>
-            )}
+                );
+              })}
+              <div style={{ fontSize: 11, color: C.muted, marginTop: 4 }}>Only a nickname is stored. The real account number is never saved.</div>
+            </div>
             <div style={{ marginTop: 16, overflowX: "auto" }}>
               <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
                 <thead>
                   <tr style={{ color: C.muted, textAlign: "left" }}>
                     <th style={{ padding: "6px 8px" }}></th><th style={{ padding: "6px 8px" }}>When</th><th style={{ padding: "6px 8px" }}>Trade</th>
-                    <th style={{ padding: "6px 8px" }}>In → Out</th><th style={{ padding: "6px 8px" }}>Pts</th><th style={{ padding: "6px 8px" }}>P&amp;L</th><th style={{ padding: "6px 8px" }}>How</th>
+                    <th style={{ padding: "6px 8px" }}>In → Out</th><th style={{ padding: "6px 8px" }}>Pts</th><th style={{ padding: "6px 8px" }}>P&amp;L</th><th style={{ padding: "6px 8px" }}>Account</th><th style={{ padding: "6px 8px" }}>How</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -893,6 +970,8 @@ function TradovateImportModal({ settings, entries, onClose, onImport }) {
                     const dup = isDup(t);
                     const sym = futureInfo(t.contract)?.sym || t.contract;
                     const d = pointsToDollars(t.points, sym, t.contracts);
+                    const ch = accMap[hasAcctCol ? hashAccount(t.account || "") : "__all"] || "";
+                    const acctLabel = ch === "__new" ? (newNames[hasAcctCol ? hashAccount(t.account || "") : "__all"] || "New account") : (accounts.find(x => x.id === ch)?.nickname || (ch ? "Account" : "—"));
                     return (
                       <tr key={i} style={{ borderTop: `1px solid ${C.border}`, opacity: dup ? 0.5 : 1 }}>
                         <td style={{ padding: "7px 8px" }}><input type="checkbox" checked={!!picked[i]} onChange={() => setPicked(p => ({ ...p, [i]: !p[i] }))} /></td>
@@ -901,6 +980,7 @@ function TradovateImportModal({ settings, entries, onClose, onImport }) {
                         <td style={{ padding: "7px 8px", fontFamily: "'DM Mono', monospace", whiteSpace: "nowrap" }}>{t.avgEntry} → {t.avgExit}</td>
                         <td style={{ padding: "7px 8px", fontFamily: "'DM Mono', monospace", color: t.points >= 0 ? C.accent : C.loss }}>{t.points >= 0 ? "+" : ""}{t.points}</td>
                         <td style={{ padding: "7px 8px", fontFamily: "'DM Mono', monospace", color: d >= 0 ? C.accent : C.loss }}>{fmtDollar(d)}</td>
+                        <td style={{ padding: "7px 8px", whiteSpace: "nowrap" }}>{acctLabel}</td>
                         <td style={{ padding: "7px 8px", color: C.muted }}>{t.orderEntry}{t.orderEntry && t.exitType ? " · " : ""}{t.exitType}{(t.entryFills > 1 || t.exitFills > 1) ? ` · ${t.entryFills} in / ${t.exitFills} out` : ""}</td>
                       </tr>
                     );
@@ -909,7 +989,7 @@ function TradovateImportModal({ settings, entries, onClose, onImport }) {
               </table>
             </div>
             <div style={{ fontSize: 11, color: C.muted, marginTop: 10, lineHeight: 1.6 }}>
-              P&amp;L is after the fee you set for each contract in Settings. The export has no fees, so the fee comes from your Settings. Times are shown as Tradovate gave them.
+              P&amp;L uses the dollars-per-point and fee you set for each futures contract in Settings. Other markets show points only. Times are shown as your file gave them.
             </div>
             <div style={{ display: "flex", gap: 10, marginTop: 16 }}>
               <button disabled={!chosen.length} onClick={doImport} style={{ ...btn, background: chosen.length ? C.accent : C.border, color: C.onAccent, border: "none" }}>Import {chosen.length} trade{chosen.length === 1 ? "" : "s"}</button>
@@ -8373,7 +8453,7 @@ function App() {
                 }}
                   onMouseEnter={e => e.currentTarget.style.background = C.border}
                   onMouseLeave={e => e.currentTarget.style.background = "transparent"}>
-                  📊 Tradovate Orders CSV
+                  📊 Broker CSV (any platform)
                 </button>
                 <button onClick={() => { setShowImportMenu(false); setShowPasteModal(true); }} style={{
                   display: "flex", alignItems: "center", gap: 10, width: "100%",
@@ -8416,10 +8496,10 @@ function App() {
 
       {/* Paste JSON Modal */}
       {showTvImport && (
-        <TradovateImportModal settings={settings} entries={entries} onClose={() => setShowTvImport(false)} onImport={(list, accMap) => {
+        <ImportModal settings={settings} entries={entries} onClose={() => setShowTvImport(false)} onImport={(list, accMap, newAccts, maps) => {
           const withRules = list.map(e => ({ ...e, snapshotRules: settings.disciplineRules ? [...settings.disciplineRules] : [] }));
           setEntries(p => [...p, ...withRules]);
-          saveSettings({ ...settings, accountMap: { ...(settings.accountMap || {}), ...accMap } });
+          saveSettings({ ...settings, accountMap: { ...(settings.accountMap || {}), ...accMap }, csvMappings: { ...(settings.csvMappings || {}), ...maps }, propAccounts: [...(settings.propAccounts || []), ...newAccts] });
           if (_supaSettings.url && _supaSettings.key) {
             setSyncStatus("syncing");
             Promise.all(withRules.map(e => sbUpsert(e))).then(() => setSyncStatus("ok")).catch(err => { logError("Supabase Import", err); setSyncStatus("error"); });

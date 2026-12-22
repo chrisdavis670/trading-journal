@@ -25,19 +25,34 @@ export function parseCsv(text) {
 }
 
 const norm = h => String(h || "").toLowerCase().replace(/[^a-z0-9/ ]/g, " ").replace(/\s+/g, " ").trim();
+
+// What each column could be called. Tradovate, NinjaTrader and generic broker exports.
 const SYN = {
-  orderId:  ["order id", "orderid", "order #", "order no", "id"],
-  account:  ["account", "acct", "account name", "account id"],
-  contract: ["contract", "symbol", "instrument", "product"],
-  side:     ["b/s", "buy/sell", "side", "action"],
-  type:     ["type", "order type", "ord type"],
-  limit:    ["limit price", "limit"],
-  stop:     ["stop price", "stop"],
-  avg:      ["avg fill price", "avg  fill price", "average fill price", "avg price", "fill price", "avg fill"],
-  qty:      ["filled qty", "fill qty", "filled quantity", "qty filled", "quantity filled", "filled"],
-  qtyAll:   ["qty", "quantity", "order qty"],
-  time:     ["fill time", "filled time", "timestamp", "time", "date"],
-  status:   ["status", "order status"],
+  orderId:    ["order id", "orderid", "order #", "order no", "trade id", "id"],
+  account:    ["account", "acct", "account name", "account id", "account number"],
+  contract:   ["contract", "symbol", "instrument", "product", "market", "ticker"],
+  side:       ["b/s", "buy/sell", "side", "action", "market pos", "direction", "position", "long/short"],
+  type:       ["type", "order type", "ord type"],
+  limit:      ["limit price", "limit"],
+  stop:       ["stop price", "stop"],
+  avg:        ["avg fill price", "average fill price", "avg price", "fill price", "executed price", "exec price", "price"],
+  qty:        ["filled qty", "fill qty", "filled quantity", "qty filled", "qty", "quantity", "size", "contracts", "lots", "volume", "filled"],
+  time:       ["fill time", "filled time", "timestamp", "time", "date/time", "datetime", "execution time", "date"],
+  status:     ["status", "order status"],
+  entryPrice: ["entry price", "avg entry price", "open price", "entry", "avg. entry price"],
+  exitPrice:  ["exit price", "avg exit price", "close price", "exit", "avg. exit price"],
+  entryTime:  ["entry time", "open time", "entry date", "opened", "open date", "entry date/time"],
+  exitTime:   ["exit time", "close time", "exit date", "closed", "close date", "exit date/time"],
+};
+export const FIELD_LABELS = {
+  contract: "Contract / symbol", side: "Buy or sell (or long / short)", qty: "Quantity (contracts or lots)", account: "Account (optional)",
+  avg: "Fill price", time: "Fill time", type: "Order type: market / limit / stop (optional)", limit: "Limit price (optional)",
+  stop: "Stop price (optional)", status: "Status (optional)", orderId: "Order ID (optional)",
+  entryPrice: "Entry price", exitPrice: "Exit price", entryTime: "Entry time", exitTime: "Exit time (optional)",
+};
+export const FIELDS_BY_MODE = {
+  fills:  { required: ["contract", "side", "avg", "qty", "time"], optional: ["account", "type", "limit", "stop", "status", "orderId"] },
+  trades: { required: ["contract", "side", "qty", "entryPrice", "exitPrice", "entryTime"], optional: ["exitTime", "account", "orderId"] },
 };
 export function mapHeaders(headerRow) {
   const h = headerRow.map(norm);
@@ -46,6 +61,30 @@ export function mapHeaders(headerRow) {
     for (const n of names) { const i = h.indexOf(norm(n)); if (i >= 0) { idx[k] = i; break; } }
   }
   return idx;
+}
+export function headerSignature(headerRow) {
+  let h = 5381; const s = headerRow.map(norm).join("|");
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+  return "sig_" + (h >>> 0).toString(16);
+}
+
+// Read a file: find the columns and decide whether each row is a fill (one order) or a finished trade.
+// Pass `saved` ({ mode, mapping }) to reuse what the user chose last time for this kind of file.
+export function analyze(csvText, saved) {
+  const rows = parseCsv(csvText);
+  if (rows.length < 2) return { rows, header: rows[0] || [], mode: "fills", mapping: {}, missing: ["a header row and at least one row of trades"], signature: "" };
+  const header = rows[0];
+  const signature = headerSignature(header);
+  let mode, mapping;
+  if (saved && saved.mapping) { mode = saved.mode || "fills"; mapping = { ...saved.mapping }; }
+  else {
+    mapping = mapHeaders(header);
+    mode = mapping.entryPrice !== undefined && mapping.exitPrice !== undefined ? "trades" : "fills";
+  }
+  return { rows, header, mode, mapping, missing: missingFields(mode, mapping), signature };
+}
+export function missingFields(mode, mapping) {
+  return FIELDS_BY_MODE[mode].required.filter(k => mapping[k] === undefined || mapping[k] === null || mapping[k] < 0).map(k => FIELD_LABELS[k]);
 }
 
 // "12/19/25 9:35:12 AM", "12/19/2025 09:35:12", "2025-12-19 09:35:12", "2025-12-19T09:35:12Z"
@@ -56,7 +95,12 @@ export function parseTime(str) {
   if (m) { [, y, mo, d, h, mi, se] = m; }
   else {
     m = t.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})[ ,]+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?/i);
-    if (!m) return null;
+    if (!m) {
+      const dt = new Date(t);                         // last try: "Dec 19, 2025 9:35 AM" and similar
+      if (isNaN(dt)) return null;
+      const p2 = n => String(n).padStart(2, "0");
+      return { ms: Date.UTC(dt.getFullYear(), dt.getMonth(), dt.getDate(), dt.getHours(), dt.getMinutes(), dt.getSeconds()), iso: `${dt.getFullYear()}-${p2(dt.getMonth() + 1)}-${p2(dt.getDate())}T${p2(dt.getHours())}:${p2(dt.getMinutes())}` };
+    }
     mo = m[1]; d = m[2]; y = m[3]; h = m[4]; mi = m[5]; se = m[6];
     if (y.length === 2) y = "20" + y;
     if (m[7]) { h = parseInt(h, 10) % 12 + (/pm/i.test(m[7]) ? 12 : 0); }
@@ -75,7 +119,7 @@ const kindOf = type => {
   if (t.includes("limit") || t.includes("mit")) return "limit";
   return "unknown";
 };
-const round2 = n => Math.round(n * 100) / 100;
+const round2 = n => Math.round(n * 100000) / 100000;   // 5 places so forex prices like 1.10523 survive
 
 export function hashAccount(a) {
   let h = 5381; const s = String(a || "");
@@ -83,24 +127,17 @@ export function hashAccount(a) {
   return "acct_" + (h >>> 0).toString(16);
 }
 
-// Returns { trades, warnings, missing, headers }
-export function buildTrades(csvText) {
-  const rows = parseCsv(csvText);
+// Returns { trades, warnings }. rows = parsed CSV (first row is the header).
+export function buildTrades(rows, mode, ix) {
   const warnings = [];
-  if (rows.length < 2) return { trades: [], warnings, missing: ["a header row and at least one order"], headers: rows[0] || [] };
-  const header = rows[0], ix = mapHeaders(header);
-  const need = [["contract", "Contract"], ["side", "B/S (buy or sell)"], ["avg", "Avg Fill Price"], ["time", "Fill Time"]];
-  const missing = need.filter(([k]) => ix[k] === undefined).map(x => x[1]);
-  if (ix.qty === undefined && ix.qtyAll === undefined) missing.push("Filled Qty");
-  if (missing.length) return { trades: [], warnings, missing, headers: header };
-
+  if (mode === "trades") return buildFromTrades(rows, ix);
   const fills = [];
   let skippedRows = 0;
   rows.slice(1).forEach((r, n) => {
-    const get = k => (ix[k] === undefined ? "" : (r[ix[k]] ?? "").trim());
+    const get = k => (ix[k] === undefined || ix[k] < 0 ? "" : (r[ix[k]] ?? "").trim());
     const status = get("status");
-    if (ix.status !== undefined && status && !/fill/i.test(status)) { skippedRows++; return; }
-    const qty = num(ix.qty !== undefined ? get("qty") : get("qtyAll"));
+    if (ix.status !== undefined && ix.status >= 0 && status && !/fill/i.test(status)) { skippedRows++; return; }
+    const qty = num(get("qty"));
     const price = num(get("avg"));
     const tm = parseTime(get("time"));
     const side = get("side").toLowerCase();
@@ -138,7 +175,36 @@ export function buildTrades(csvText) {
     if (cur && pos !== 0) warnings.push(`${cur.contract}: a ${cur.dir > 0 ? "long" : "short"} of ${Math.abs(pos)} is still open at the end of the file, so it was not imported.`);
   });
   trades.sort((a, b) => a.entryMs - b.entryMs);
-  return { trades, warnings, missing: [], headers: header };
+  return { trades, warnings };
+}
+
+// Files where each row is one finished trade (NinjaTrader trades, many broker "closed trades" exports)
+function buildFromTrades(rows, ix) {
+  const warnings = [];
+  const trades = [];
+  let skipped = 0;
+  rows.slice(1).forEach((r, n) => {
+    const get = k => (ix[k] === undefined || ix[k] < 0 ? "" : (r[ix[k]] ?? "").trim());
+    const side = get("side").toLowerCase();
+    const dir = side.startsWith("b") || side.startsWith("l") ? 1 : side.startsWith("s") ? -1 : 0;
+    const qty = Math.abs(num(get("qty")));
+    const pin = num(get("entryPrice")), pout = num(get("exitPrice"));
+    const t1 = parseTime(get("entryTime")), t2 = get("exitTime") ? parseTime(get("exitTime")) : t1;
+    if (!dir || !(qty > 0) || isNaN(pin) || isNaN(pout) || !t1 || !get("contract")) { skipped++; return; }
+    const contract = get("contract").toUpperCase(), account = get("account");
+    const exitTime = (t2 || t1);
+    trades.push({
+      importKey: `${account}|${contract}|${t1.iso}|${exitTime.iso}|${qty}|${pin}|${pout}`,
+      orderIds: get("orderId") ? [get("orderId")] : [`row${n + 2}`], account, contract,
+      direction: dir > 0 ? "BUY" : "SELL", contracts: qty,
+      entryTime: t1.iso, exitTime: exitTime.iso, entryMs: t1.ms,
+      avgEntry: round2(pin), avgExit: round2(pout), points: round2(dir * (pout - pin)),
+      orderEntry: "", exitType: "", tpPrice: "", slPrice: "", entryFills: 1, exitFills: 1,
+    });
+  });
+  if (skipped) warnings.push(`${skipped} row${skipped === 1 ? "" : "s"} skipped (missing a symbol, direction, quantity, price or time).`);
+  trades.sort((a, b) => a.entryMs - b.entryMs);
+  return { trades, warnings };
 }
 
 function wavg(list) { const q = list.reduce((s, f) => s + f.qty, 0); return list.reduce((s, f) => s + f.price * f.qty, 0) / q; }
