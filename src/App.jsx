@@ -80,13 +80,59 @@ async function sbDelete(id) {
 // Updated by App on load and on each new cache write.
 let _candleCache = {};
 
-const C = {
-  bg: "#0a0c10", panel: "#10141c", border: "#1e2535",
-  accent: "#00e5a0", accentDim: "#00e5a022",
-  loss: "#ff4d6d", lossDim: "#ff4d6d22",
-  text: "#e2e8f0", muted: "#64748b",
-  yellow: "#f5c518", blue: "#3b82f6",
+// ── Colors: same palettes as Budget Assistant so the two apps feel like a set ─
+// Dark (pure black) or Light, or "Match my device". Every screen reads its colors from C
+// when it draws, so switching swaps C's values and redraws. Kept per device.
+const PALETTES = {
+  dark: {
+    bg: "#000000", panel: "#0c0c0c", panel2: "#151515", border: "#262626",
+    accent: "#00e5a0", loss: "#ff4d6d", text: "#ededed", muted: "#8b8b8b",
+    yellow: "#f5c518", blue: "#3b82f6", onAccent: "#04130d", tabBar: "#0c0c0cf2", backdrop: "#000000b3",
+  },
+  light: {
+    bg: "#f3f5f8", panel: "#ffffff", panel2: "#f1f4f8", border: "#e1e6ed",
+    accent: "#00a274", loss: "#e11d48", text: "#0f172a", muted: "#64748b",
+    yellow: "#b7791f", blue: "#2563eb", onAccent: "#ffffff", tabBar: "#fffffff2", backdrop: "#0f172a66",
+  },
 };
+const withDims = p => ({ ...p, accentDim: p.accent + "22", lossDim: p.loss + "22" });
+const THEME_KEY = "tj_theme";
+const THEMES = [["system", "Match my device"], ["dark", "Dark"], ["light", "Light"]];
+function themeChoice() { try { return localStorage.getItem(THEME_KEY) || "system"; } catch { return "system"; } }
+function resolveTheme(choice = themeChoice()) {
+  if (choice === "light" || choice === "dark") return choice;
+  return typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: light)").matches ? "light" : "dark";
+}
+const C = withDims(PALETTES[resolveTheme()]);
+
+// True while a CSS media query matches (e.g. a narrow window or a phone)
+function useMedia(q) {
+  const [on, setOn] = useState(() => typeof window !== "undefined" && !!window.matchMedia?.(q).matches);
+  useEffect(() => {
+    const m = window.matchMedia?.(q); if (!m) return;
+    const f = () => setOn(m.matches); f();
+    m.addEventListener("change", f); return () => m.removeEventListener("change", f);
+  }, [q]);
+  return on;
+}
+
+// Small line icons for the menu (same style as Budget Assistant)
+const NAV_ICONS = {
+  calendar:     "M3 5h18v16H3z M3 10h18 M8 3v4 M16 3v4",
+  log:          "M8 6h13 M8 12h13 M8 18h13 M3 6h.01 M3 12h.01 M3 18h.01",
+  analytics:    "M4 20V10 M10 20V4 M16 20v-7 M22 20H2",
+  psychology:   "M12 3a6 6 0 0 0-6 6c0 2 1 3.4 2 4.5V17h8v-3.5c1-1.1 2-2.5 2-4.5a6 6 0 0 0-6-6z M9 21h6",
+  settings:     "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z",
+  instructions: "M4 4h6a3 3 0 0 1 3 3v13a2 2 0 0 0-2-2H4z M20 4h-6a3 3 0 0 0-3 3v13a2 2 0 0 1 2-2h7z",
+  errors:       "M12 9v4 M12 17h.01 M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z",
+};
+function NavIcon({ v, size = 22 }) {
+  return (
+    <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d={NAV_ICONS[v] || NAV_ICONS.log} />
+    </svg>
+  );
+}
 
 const TIMEFRAMES = ["1m — Entry", "5m", "15m", "4H"];
 const SESSIONS = ["London", "New York", "Asian", "London/NY Overlap"];
@@ -363,6 +409,30 @@ const inputStyle = {
 };
 const textareaStyle = { ...inputStyle, minHeight: 72, resize: "vertical" };
 const textareaProps = { spellCheck: true }; // enable spellcheck on all free-text areas
+
+// Swaps every color in place (C and the shared input styles), then the page colors
+function applyTheme(choice = themeChoice()) {
+  const name = resolveTheme(choice);
+  Object.assign(C, withDims(PALETTES[name]));
+  Object.assign(inputStyle, { background: C.panel, color: C.text, border: `1px solid ${C.border}`, colorScheme: name });
+  Object.assign(textareaStyle, { background: C.panel, color: C.text, border: `1px solid ${C.border}`, colorScheme: name });
+  if (typeof document !== "undefined") {
+    const r = document.documentElement.style;
+    r.setProperty("--bg", C.bg); r.setProperty("--panel", C.panel); r.setProperty("--border", C.border);
+    r.setProperty("--muted", C.muted); r.setProperty("--accent", C.accent);
+    r.colorScheme = name;
+    document.body && (document.body.style.background = C.bg);
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", C.panel);
+  }
+  return name;
+}
+function setThemeChoice(choice) {
+  try { localStorage.setItem(THEME_KEY, choice); } catch {}
+  const name = applyTheme(choice);
+  try { window.dispatchEvent(new Event("tj-theme")); } catch {}
+  return name;
+}
+applyTheme();
 
 // ── Lightbox ──────────────────────────────────────────────────────────────────
 function Lightbox({ screenshots, startIndex = 0, onClose }) {
@@ -3139,6 +3209,25 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
   return (
     <div style={{ maxWidth: 520 }}>
 
+      {/* Appearance */}
+      <CollapsibleSection title="🎨 Appearance" defaultOpen={true}>
+        <div style={{ fontSize: 12, color: C.muted, marginBottom: 12, lineHeight: 1.6 }}>
+          Light or dark. "Match my device" follows your Windows setting. This is saved on this computer only.
+        </div>
+        <div style={{ display: "flex", gap: 8 }}>
+          {THEMES.map(([v, label]) => {
+            const on = themeChoice() === v;
+            return (
+              <button key={v} onClick={() => setThemeChoice(v)} style={{
+                flex: 1, padding: "10px 4px", borderRadius: 8, cursor: "pointer", fontWeight: 700, fontSize: 13, fontFamily: "inherit",
+                background: on ? C.accentDim : "transparent", color: on ? C.accent : C.muted,
+                border: `1px solid ${on ? C.accent : C.border}`,
+              }}>{label}</button>
+            );
+          })}
+        </div>
+      </CollapsibleSection>
+
       {/* Backup & Restore */}
       <CollapsibleSection title="💾 Backup & Restore" defaultOpen={false}>
         <div style={{ fontSize: 12, color: C.muted, marginBottom: 18, lineHeight: 1.6 }}>
@@ -3560,6 +3649,9 @@ function CalendarView({ entries, settings, onSelectDay, onSelectWeek }) {
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth()); // 0-indexed
+  const narrow = useMedia("(max-width: 900px)");
+  const light = resolveTheme() === "light";
+  const calCols = `repeat(7,minmax(0,1fr)) ${narrow ? "52px" : "80px"}`;
 
   // Group entries by date string YYYY-MM-DD
   const byDay = {};
@@ -3611,6 +3703,11 @@ function CalendarView({ entries, settings, onSelectDay, onSelectWeek }) {
   function tileColor(pnl) {
     if (pnl === 0) return "transparent";
     const intensity = Math.min(Math.abs(pnl) / maxAbs, 1);
+    if (light) {
+      // Light theme: soft tint so dark text stays readable
+      if (pnl > 0) return `rgba(0,162,116,${0.12 + intensity * 0.3})`;
+      return `rgba(225,29,72,${0.1 + intensity * 0.28})`;
+    }
     if (pnl > 0) return `rgba(0,229,160,${0.15 + intensity * 0.55})`;
     return `rgba(255,77,109,${0.15 + intensity * 0.55})`;
   }
@@ -3620,7 +3717,7 @@ function CalendarView({ entries, settings, onSelectDay, onSelectWeek }) {
   return (
     <div>
       {/* Month summary bar */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 12, marginBottom: 24 }}>
+      <div style={{ display: "grid", gridTemplateColumns: narrow ? "repeat(2,minmax(0,1fr))" : "repeat(4,1fr)", gap: narrow ? 8 : 12, marginBottom: narrow ? 16 : 24 }}>
         {[
           { label: "Month P&L", val: fmtDollar(monthPnL), color: monthPnL >= 0 ? C.accent : C.loss },
           { label: "Trades", val: monthEntries.length, color: C.text },
@@ -3644,7 +3741,7 @@ function CalendarView({ entries, settings, onSelectDay, onSelectWeek }) {
       </div>
 
       {/* Day headers */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(7,1fr) 80px", gap: 4, marginBottom: 4 }}>
+      <div style={{ display: "grid", gridTemplateColumns: calCols, gap: 4, marginBottom: 4 }}>
         {["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].map(d => (
           <div key={d} style={{ textAlign: "center", fontSize: 11, color: C.muted, textTransform: "uppercase", letterSpacing: 1, padding: "4px 0" }}>{d}</div>
         ))}
@@ -3665,7 +3762,7 @@ function CalendarView({ entries, settings, onSelectDay, onSelectWeek }) {
         });
 
         return (
-          <div key={wi} style={{ display: "grid", gridTemplateColumns: "repeat(7,1fr) 80px", gap: 4, marginBottom: 4 }}>
+          <div key={wi} style={{ display: "grid", gridTemplateColumns: calCols, gap: 4, marginBottom: 4 }}>
             {week.map((d, di) => {
               if (!d) return <div key={di} />;
               const key = `${year}-${String(month+1).padStart(2,"0")}-${String(d).padStart(2,"0")}`;
@@ -3683,7 +3780,7 @@ function CalendarView({ entries, settings, onSelectDay, onSelectWeek }) {
                   style={{
                     background: dayEntries.length ? tileColor(pnl) : C.panel,
                     border: `1px solid ${isToday ? C.accent : C.border}`,
-                    borderRadius: 8, padding: "10px 8px", minHeight: 80,
+                    borderRadius: 8, padding: narrow ? "6px 4px" : "10px 8px", minHeight: narrow ? 60 : 80, minWidth: 0, overflow: "hidden",
                     cursor: "pointer",
                     display: "flex", flexDirection: "column", justifyContent: "space-between",
                     transition: "opacity 0.15s",
@@ -3696,17 +3793,17 @@ function CalendarView({ entries, settings, onSelectDay, onSelectWeek }) {
                     <span style={{ fontSize: 13, fontWeight: isToday ? 700 : 400, color: isToday ? C.accent : C.text }}>{d}</span>
                     {dayEntries.length > 0 && (
                       <span style={{
-                        background: "rgba(0,0,0,0.3)", borderRadius: 10, padding: "1px 6px",
-                        fontSize: 10, color: "#fff", fontWeight: 700,
+                        background: light ? "rgba(15,23,42,0.12)" : "rgba(0,0,0,0.3)", borderRadius: 10, padding: "1px 6px",
+                        fontSize: 10, color: light ? C.text : "#fff", fontWeight: 700,
                       }}>{dayEntries.length}</span>
                     )}
                   </div>
                   {dayEntries.length > 0 && (
                     <div style={{ marginTop: 6 }}>
-                      <div style={{ fontSize: 13, fontWeight: 700, fontFamily: "'DM Mono', monospace", color: "#fff" }}>
-                        {fmtDollar(pnl)}
+                      <div style={{ fontSize: narrow ? 9 : 13, fontWeight: 700, fontFamily: "'DM Mono', monospace", color: light ? C.text : "#fff", whiteSpace: "nowrap" }}>
+                        {narrow ? fmtDollar(Math.round(pnl)).replace(".00","") : fmtDollar(pnl)}
                       </div>
-                      <div style={{ fontSize: 10, fontFamily: "'DM Mono', monospace", color: "rgba(255,255,255,0.7)", marginTop: 2 }}>
+                      <div style={{ fontSize: 10, fontFamily: "'DM Mono', monospace", color: light ? C.muted : "rgba(255,255,255,0.7)", marginTop: 2, display: narrow ? "none" : "block" }}>
                         {netPts >= 0 ? "+" : ""}{round2(netPts)} pts
                       </div>
                     </div>
@@ -3725,7 +3822,7 @@ function CalendarView({ entries, settings, onSelectDay, onSelectWeek }) {
                   onClick={() => hasWeekTrades && onSelectWeek && onSelectWeek(weekStart, weekEnd, wEntries)}
                   style={{
                     background: C.panel, border: `1px solid ${hasWeekTrades ? C.accent+"33" : C.border}`,
-                    borderRadius: 8, padding: "10px 8px", minHeight: 72,
+                    borderRadius: 8, padding: narrow ? "6px 2px" : "10px 8px", minHeight: narrow ? 60 : 72, minWidth: 0, overflow: "hidden",
                     display: "flex", flexDirection: "column", justifyContent: "center", alignItems: "center",
                     cursor: hasWeekTrades ? "pointer" : "default",
                     transition: "opacity 0.15s",
@@ -3736,10 +3833,10 @@ function CalendarView({ entries, settings, onSelectDay, onSelectWeek }) {
                   <div style={{ fontSize: 9, color: C.muted, textTransform: "uppercase", letterSpacing: 1, marginBottom: 4 }}>Week</div>
                   {hasWeekTrades ? (
                     <>
-                      <div style={{ fontSize: 12, fontWeight: 700, fontFamily: "'DM Mono', monospace", color: weekPnL >= 0 ? C.accent : C.loss, textAlign: "center" }}>
-                        {fmtDollar(weekPnL)}
+                      <div style={{ fontSize: narrow ? 9 : 12, fontWeight: 700, fontFamily: "'DM Mono', monospace", color: weekPnL >= 0 ? C.accent : C.loss, textAlign: "center", whiteSpace: "nowrap" }}>
+                        {narrow ? fmtDollar(Math.round(weekPnL)).replace(".00","") : fmtDollar(weekPnL)}
                       </div>
-                      <div style={{ fontSize: 9, color: C.muted, marginTop: 3 }}>tap to review</div>
+                      <div style={{ fontSize: 9, color: C.muted, marginTop: 3, display: narrow ? "none" : "block" }}>tap to review</div>
                     </>
                   ) : (
                     <div style={{ fontSize: 11, color: C.border }}>—</div>
@@ -7046,6 +7143,20 @@ function App() {
     return () => window.removeEventListener("tj-toast", onToast);
   }, []);
 
+  // Window size (menu on top for a wide window, bottom tab bar for a narrow one) and color theme
+  const phone = useMedia("(max-width: 900px)");
+  const compact = useMedia("(max-width: 1100px)");
+  const [theme, setTheme] = useState(() => resolveTheme());
+  const [, setThemeTick] = useState(0); // lets the Appearance buttons update even when the resolved theme is the same
+  useEffect(() => {
+    const on = () => { setTheme(resolveTheme()); setThemeTick(t => t + 1); };
+    window.addEventListener("tj-theme", on);
+    const mq = window.matchMedia?.("(prefers-color-scheme: light)");
+    const sys = () => { if (themeChoice() === "system") { applyTheme(); on(); } };
+    mq?.addEventListener?.("change", sys);
+    return () => { window.removeEventListener("tj-theme", on); mq?.removeEventListener?.("change", sys); };
+  }, []);
+
   // Self-update status from the desktop app (Update ready · Restart)
   const [updateInfo, setUpdateInfo] = useState({ state: "idle" });
   useEffect(() => {
@@ -7325,11 +7436,10 @@ function App() {
   ];
 
   return (
-    <div style={{
+    <div data-theme={theme} style={{
       background: C.bg, minHeight: "100vh", color: C.text,
       fontFamily: "'DM Sans', 'Segoe UI', sans-serif",
-      backgroundImage: "radial-gradient(ellipse at 20% 0%, #00e5a008 0%, transparent 60%)",
-      paddingBottom: 72, // room for bottom nav
+      paddingBottom: phone && view !== "new" ? 72 : 0, // room for the bottom tab bar
     }}>
       <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;600;700&display=swap" rel="stylesheet"/>
       <style>{`
@@ -7339,18 +7449,53 @@ function App() {
         ::-webkit-scrollbar-track { background: transparent; }
         ::-webkit-scrollbar-thumb { background: ${C.border}; border-radius: 3px; }
         ::-webkit-scrollbar-thumb:hover { background: ${C.muted}; }
+        select option { background: ${C.panel}; color: ${C.text}; }
+        .tj-nav::-webkit-scrollbar { display: none; }
+        /* iPhone zooms into any text box smaller than 16px: stop that */
+        @media (max-width: 900px) {
+          input:not([type=checkbox]):not([type=radio]), select, textarea { font-size: 16px !important; }
+          /* Button rows and card rows wrap instead of running off the side */
+          .tj-main { overflow-x: clip; }
+          .tj-main > * { min-width: 0; max-width: 100%; }
+          .tj-main [style*="display: flex"]:not(.no-wrap):not([style*="flex-direction: column"]) { flex-wrap: wrap; }
+        }
       `}</style>
       <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossOrigin="anonymous" />
 
       {/* Top Header — logo + action buttons only */}
       <div style={{
-        borderBottom: `1px solid ${C.border}`, padding: "0 16px",
-        display: "flex", alignItems: "center", justifyContent: "space-between", height: 54,
-        position: "sticky", top: 0, background: C.bg + "ee", backdropFilter: "blur(8px)", zIndex: 100,
+        borderBottom: `1px solid ${C.border}`, padding: phone ? "0 12px" : compact ? "0 14px" : "0 24px",
+        display: "flex", alignItems: "center", justifyContent: "space-between", height: 54, gap: 12,
+        position: "sticky", top: 0, background: C.panel, zIndex: 100,
       }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <span style={{ fontSize: 16, color: C.accent }}>◈</span>
-          <span style={{ fontWeight: 700, fontSize: 14, letterSpacing: 0.5 }}>Trading Journal</span>
+        <div style={{ display: "flex", alignItems: "center", gap: compact ? 10 : 18, minWidth: 0 }}>
+          <div style={{ display: "flex", alignItems: "baseline", gap: 6, whiteSpace: "nowrap", flexShrink: 0 }}>
+            <span style={{ fontWeight: 800, fontSize: phone ? 14 : 16, letterSpacing: 0.2, whiteSpace: "nowrap", flexShrink: 1, minWidth: 0 }}><span style={{ color: C.accent }}>●</span> Trading Journal</span>
+            {!phone && !compact && <span title="Version of the app that's open" style={{ fontSize: 10, fontWeight: 600, color: C.muted, fontFamily: "'DM Mono', monospace" }}>v{APP_VERSION}</span>}
+            {!phone && IS_ELECTRON && updateInfo.state === "ready" && (
+              <button onClick={() => window.electronAPI.updateInstall()} title="Installs the new version and reopens the app. Your data isn't touched." style={{
+                marginLeft: 6, background: C.accent, color: C.onAccent, border: "none", borderRadius: 8, padding: "5px 10px",
+                fontSize: 12, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", alignSelf: "center",
+              }}>Update {updateInfo.version ? `v${updateInfo.version} ` : ""}ready · Restart</button>
+            )}
+            {!phone && IS_ELECTRON && updateInfo.state === "downloading" && (
+              <span style={{ marginLeft: 6, fontSize: 11, color: C.muted }}>Downloading update…</span>
+            )}
+          </div>
+          {!phone && (
+            <nav className="tj-nav" style={{ display: "flex", gap: compact ? 0 : 4, minWidth: 0, overflowX: "auto", scrollbarWidth: "none" }}>
+              {NAV_TABS.map(([v, , label]) => {
+                const active = view === v;
+                return (
+                  <button key={v} onClick={() => { if (v === "errors") { setShowErrorLog(true); return; } setView(v); if (v !== "log") setFilterDay(null); }}
+                    style={{ background: active ? C.accentDim : "transparent", color: active ? C.accent : C.muted, border: "none", borderRadius: 8,
+                      padding: compact ? "7px 8px" : "7px 12px", fontSize: 13, fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap", fontFamily: "inherit", flexShrink: 0 }}>
+                    {label}{v === "errors" && errorLog.length > 0 && <span style={{ display: "inline-block", width: 7, height: 7, borderRadius: 4, background: C.loss, marginLeft: 5, verticalAlign: "middle" }} />}
+                  </button>
+                );
+              })}
+            </nav>
+          )}
         </div>
         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
           {syncStatus !== "idle" && IS_ELECTRON && (
@@ -7399,20 +7544,19 @@ function App() {
             <button onClick={() => exportCSV(entries)} style={{
               background: "transparent", color: C.muted, border: `1px solid ${C.border}`,
               borderRadius: 8, padding: "6px 10px", cursor: "pointer", fontSize: 12,
-              fontFamily: "'DM Sans', sans-serif", fontWeight: 600,
+              fontFamily: "'DM Sans', sans-serif", fontWeight: 600, whiteSpace: "nowrap", flexShrink: 0,
             }}>↓ CSV</button>
           )}
           <button onClick={() => setView("new")} style={{
-            background: C.accent, color: C.bg, border: "none",
+            background: C.accent, color: C.onAccent, border: "none",
             borderRadius: 8, padding: "6px 14px", cursor: "pointer", fontSize: 13,
-            fontFamily: "'DM Sans', sans-serif", fontWeight: 700,
-            boxShadow: "0 2px 10px rgba(0,229,160,0.3)",
+            fontFamily: "'DM Sans', sans-serif", fontWeight: 700, whiteSpace: "nowrap", flexShrink: 0,
           }}>+ New</button>
         </div>
       </div>
 
       {/* Content */}
-      <div style={{ padding: "20px 16px", maxWidth: 1040, margin: "0 auto" }}>
+      <div className="tj-main" style={{ padding: "20px 16px", maxWidth: 1040, margin: "0 auto" }}>
         {view === "new"       && <EntryForm onSave={saveEntry} onCancel={() => setView("calendar")} settings={settings} entries={entries} />}
         {view === "edit"      && editingEntry && <EntryForm onSave={updateEntry} onCancel={() => { setEditingEntry(null); setView("log"); }} settings={settings} initialEntry={editingEntry} entries={entries} />}
         {view === "calendar"  && <CalendarView entries={entries} settings={settings} onSelectDay={(key) => { setFilterDay(key); setView("log"); }} onSelectWeek={(start, end, wEntries) => setWeekModal({ weekStart: start, weekEnd: end, weekEntries: wEntries })} />}
@@ -7435,7 +7579,7 @@ function App() {
       {showErrorLog && <ErrorLogModal errors={errorLog} onClose={()=>setShowErrorLog(false)} onClear={()=>setErrorLog([])} />}
 
       {/* Toast notification */}
-      {IS_ELECTRON && (updateInfo.state === "ready" || updateInfo.state === "downloading") && (
+      {IS_ELECTRON && phone && (updateInfo.state === "ready" || updateInfo.state === "downloading") && (
         <div style={{
           position: "fixed", bottom: 76, left: 14, zIndex: 9999, display: "flex", alignItems: "center", gap: 10,
           background: C.panel, border: `1px solid ${C.accent}`, borderRadius: 10, padding: "8px 12px",
@@ -7445,7 +7589,7 @@ function App() {
             <>
               <span>Update ready{updateInfo.version ? ` · v${updateInfo.version}` : ""}</span>
               <button onClick={() => window.electronAPI.updateInstall()} style={{
-                background: C.accent, color: C.bg, border: "none", borderRadius: 6, padding: "5px 10px",
+                background: C.accent, color: C.onAccent, border: "none", borderRadius: 6, padding: "5px 10px",
                 fontSize: 12, fontWeight: 700, cursor: "pointer", fontFamily: "inherit",
               }}>Restart</button>
             </>
@@ -7528,36 +7672,33 @@ function App() {
         </div>
       )}
 
-      {/* Bottom Nav Bar */}
-      {view !== "new" && (
-        <div style={{
-          position: "fixed", bottom: 0, left: 0, right: 0, height: 64,
-          background: C.panel, borderTop: `1px solid ${C.border}`,
-          display: "flex", zIndex: 200, backdropFilter: "blur(12px)",
+      {/* Bottom tab bar (narrow window / phone only) */}
+      {phone && view !== "new" && (
+        <nav style={{
+          position: "fixed", bottom: 0, left: 0, right: 0, height: 64, background: C.tabBar,
+          borderTop: `1px solid ${C.border}`, display: "flex", zIndex: 200, backdropFilter: "blur(12px)",
+          paddingBottom: "env(safe-area-inset-bottom)",
         }}>
-          {NAV_TABS.map(([v, icon, label]) => {
-            const active = view === v || (v === "log" && view === "log");
+          {NAV_TABS.map(([v, , label]) => {
+            const active = view === v;
             return (
-              <button key={v} onClick={() => { if(v==="errors"){setShowErrorLog(true);return;} setView(v); if (v !== "log") setFilterDay(null); }} style={{
-                flex: 1, display: "flex", flexDirection: "column", alignItems: "center",
-                justifyContent: "center", gap: 3, background: "transparent", border: "none",
-                cursor: "pointer", padding: "8px 0",
-                borderTop: `2px solid ${active ? C.accent : "transparent"}`,
+              <button key={v} onClick={() => { if (v === "errors") { setShowErrorLog(true); return; } setView(v); if (v !== "log") setFilterDay(null); }} style={{
+                flex: 1, minWidth: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 3,
+                background: "transparent", border: "none", cursor: "pointer", padding: "8px 0", fontFamily: "inherit",
+                color: active ? C.accent : C.muted, fontSize: 10, fontWeight: 600,
               }}>
-                <span style={{ fontSize: 20, position:"relative" }}>
-                  {icon}
-                  {v==="errors" && errorLog.length > 0 && (
-                    <span style={{ position:"absolute", top:-4, right:-6, background:C.loss,
-                      color:"#fff", borderRadius:"50%", width:14, height:14,
-                      fontSize:9, display:"flex", alignItems:"center", justifyContent:"center",
-                      fontWeight:700 }}>{errorLog.length > 9 ? "9+" : errorLog.length}</span>
+                <span style={{ position: "relative", display: "flex" }}>
+                  <NavIcon v={v} />
+                  {v === "errors" && errorLog.length > 0 && (
+                    <span style={{ position: "absolute", top: -4, right: -8, background: C.loss, color: "#fff", borderRadius: "50%", width: 14, height: 14,
+                      fontSize: 9, display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700 }}>{errorLog.length > 9 ? "9+" : errorLog.length}</span>
                   )}
                 </span>
-                <span style={{ fontSize: 10, fontWeight: 600, color: active ? C.accent : C.muted, fontFamily: "'DM Sans', sans-serif" }}>{label}</span>
+                {label}
               </button>
             );
           })}
-        </div>
+        </nav>
       )}
     </div>
   );
