@@ -4631,12 +4631,18 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
       {/* Chart URLs for Replay */}
       <CollapsibleSection title="🔗 Chart URLs for Replay" defaultOpen={false}>
         <div style={{ fontSize: 12, color: C.muted, marginBottom: 6, lineHeight: 1.6 }}>
-          Paste your saved TradingView chart link for each instrument. The app auto-appends the timeframe and trade date when you hit Replay.
+          Paste your saved TradingView chart link for each market. The TradingView button in Replay opens that saved chart (with your indicators) on the contract the trade used. Micros use the mini link if theirs is empty.
         </div>
         <div style={{ fontSize: 11, color: C.accent, marginBottom: 16, lineHeight: 1.6 }}>
           How to get your URL: Open TradingView → set up your chart → save the layout → copy the URL from your browser address bar.
         </div>
         {[
+          { key: "YM",     label: "YM",         placeholder: "https://www.tradingview.com/chart/xxxxxxxx/" },
+          { key: "MYM",    label: "MYM",        placeholder: "Leave empty to use the YM link" },
+          { key: "ES",     label: "ES",         placeholder: "https://www.tradingview.com/chart/xxxxxxxx/" },
+          { key: "MES",    label: "MES",        placeholder: "Leave empty to use the ES link" },
+          { key: "NQ",     label: "NQ",         placeholder: "https://www.tradingview.com/chart/xxxxxxxx/" },
+          { key: "MNQ",    label: "MNQ",        placeholder: "Leave empty to use the NQ link" },
           { key: "US30",   label: "🇺🇸 US30",   placeholder: "https://www.tradingview.com/chart/xxxxxxxx/" },
           { key: "XAUUSD", label: "🥇 XAUUSD",  placeholder: "https://www.tradingview.com/chart/xxxxxxxx/" },
           { key: "EURUSD", label: "EURUSD",     placeholder: "https://www.tradingview.com/chart/xxxxxxxx/" },
@@ -5450,6 +5456,14 @@ function toTVSymbol(instrument) {
     "BTCUSD":"BINANCE:BTCUSDT",
     "ETHUSD":"BINANCE:ETHUSDT",
   };
+  const fut = futureInfo(instrument);
+  if (fut) {
+    const x = String(instrument).trim().toUpperCase();
+    const exch = { YM: "CBOT_MINI", MYM: "CBOT_MINI", ES: "CME_MINI", MES: "CME_MINI", NQ: "CME_MINI", MNQ: "CME_MINI" }[String(fut.sym).toUpperCase()] || "CME";
+    const m = x.match(/^([A-Z]{1,3})([FGHJKMNQUVXZ])(\d{1,2})$/);
+    if (m) return `${exch}:${m[1]}${m[2]}${m[3].length === 1 ? "202" + m[3] : "20" + m[3]}`;   // exact contract, MYMH7 -> MYMH2027
+    return `${exch}:${fut.sym}1!`;                                                                    // plain market -> continuous chart
+  }
   return map[instrument] || instrument;
 }
 
@@ -5847,7 +5861,15 @@ function TradeReplayModal({ entry: initialEntry, onClose, settings }) {
 
   function openInBrowser() {
     const symbol = toTVSymbol(e.contract || e.instrument);   // exact contract (MYMH7) when the trade was imported, otherwise the continuous chart
-    const url = `https://www.tradingview.com/chart/?symbol=${encodeURIComponent(symbol)}&interval=15`;
+    // Your saved chart layout (Settings, Chart URLs for Replay) opens with your indicators; the symbol is swapped for this trade's contract.
+    const urls = settings?.chartUrls || {};
+    const root = String(futureInfo(e.instrument)?.sym || e.instrument || "").toUpperCase();
+    const sibling = { MYM: "YM", MES: "ES", MNQ: "NQ", YM: "MYM", ES: "MES", NQ: "MNQ" }[root];
+    const saved = String(urls[root] || (sibling && urls[sibling]) || "").trim();
+    let url = `https://www.tradingview.com/chart/?symbol=${encodeURIComponent(symbol)}&interval=15`;
+    if (/^https:\/\/([a-z]+\.)?tradingview\.com\/chart\/[A-Za-z0-9]+/i.test(saved)) {
+      try { const u = new URL(saved); u.searchParams.set("symbol", symbol); url = u.toString(); } catch (_) {}
+    }
     if (IS_ELECTRON && window.electronAPI?.openExternal) window.electronAPI.openExternal(url);
     else window.open(url, "_blank");
   }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.39
+- Fixed the TradingView button for futures: it opened a bare symbol and no chart. It now opens the exact contract (MYMH7 becomes CBOT_MINI:MYMH2027).
+- If you saved a chart link in Settings, Chart URLs for Replay, the button opens that saved layout (with your indicators) on the trade's contract. New boxes for YM, MYM, ES, MES, NQ, MNQ. Micros use the mini link if their own box is empty.
+
 ## 1.3.38
 - The TradingView button (inside Replay) opens the exact contract the trade used (for example MYMH7 opens CBOT_MINI:MYMH2027). Hand-entered trades still open the continuous chart.
 
