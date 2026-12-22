@@ -1,0 +1,40 @@
+name: Windows installer
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Secret check
+        shell: bash
+        run: bash scripts/secret-check.sh
+      - run: npm ci
+      - run: npm run build
+      - name: Build the installer
+        run: npx electron-builder --win --publish never
+      - name: Publish to Releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="v$VERSION"
+          FILES=$(ls release/*.exe release/*.exe.blockmap release/latest.yml 2>/dev/null)
+          echo "Files: $FILES"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" $FILES --clobber
+          else
+            gh release create "$TAG" $FILES --title "Trading Journal $VERSION" --notes "Windows installer. Windows may say 'Windows protected your PC' because the app is not signed: choose More info, then Run anyway."
+          fi

@@ -7,6 +7,17 @@ const PDF_KEY = "trading_journal_plan_text";
 const SHARED = false;
 const IS_ELECTRON = typeof window !== "undefined" && !!window?.electronAPI?.isElectron;
 
+// Claude model used for every Claude call. Change it here, in one place.
+const CLAUDE_MODEL = "claude-sonnet-5-5";
+// Shown in Settings. Set from package.json at build time.
+const APP_VERSION = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "dev";
+
+// Small message popup (toast) that replaces the browser alert boxes.
+function notify(msg) {
+  const isError = /could not|couldn't|invalid|unsupported|please|✗|add your|long-press/i.test(String(msg));
+  try { window.dispatchEvent(new CustomEvent("tj-toast", { detail: { msg: String(msg), isError } })); } catch {}
+}
+
 // ── Supabase Cloud Sync ───────────────────────────────────────────────────────
 // Credentials stored per-user in settings (supabaseUrl + supabaseKey).
 // Functions read from _supaSettings which is updated on settings load/save.
@@ -134,7 +145,7 @@ session must be one of: London, New York, Asian, London/NY Overlap. If a field i
       "anthropic-version": "2023-06-01",
       "anthropic-dangerous-direct-browser-access": "true",
     },
-    body: JSON.stringify({ model: "claude-sonnet-4-20250514", max_tokens: 1000, system: systemPrompt, messages: [{ role: "user", content: text }] }),
+    body: JSON.stringify({ model: CLAUDE_MODEL, max_tokens: 1000, system: systemPrompt, messages: [{ role: "user", content: text }] }),
   });
   const data = await res.json();
   const raw = data.content.map(i => i.text || "").join("");
@@ -164,7 +175,7 @@ async function analyzeCharts(screenshots, tradeContext, provider, geminiKey, cla
   ]);
   if (IS_ELECTRON && window.electronAPI?.aiCall) {
     const d = await window.electronAPI.aiCall({
-      model: "claude-sonnet-4-20250514", max_tokens: 1000,
+      model: CLAUDE_MODEL, max_tokens: 1000,
       messages: [{ role: "user", content: [...imageContent, { type: "text", text: prompt }] }],
       apiKey: claudeKey || "",
     });
@@ -174,7 +185,7 @@ async function analyzeCharts(screenshots, tradeContext, provider, geminiKey, cla
   const res = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
     headers: { "Content-Type": "application/json", "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" },
-    body: JSON.stringify({ model: "claude-sonnet-4-20250514", max_tokens: 1000,
+    body: JSON.stringify({ model: CLAUDE_MODEL, max_tokens: 1000,
       messages: [{ role: "user", content: [...imageContent, { type: "text", text: prompt }] }] }),
   });
   const d = await res.json();
@@ -2370,8 +2381,8 @@ TRADE:
                 <button onClick={async () => {
                   try {
                     await navigator.clipboard.writeText(suggestionModal.text.slice("__COPY_PROMPT__:".length));
-                    alert("✓ Prompt copied — paste it into Claude chat");
-                  } catch { alert("Long-press the text above and copy it manually"); }
+                    notify("✓ Prompt copied — paste it into Claude chat");
+                  } catch { notify("Long-press the text above and copy it manually"); }
                 }} style={{
                   width: "100%", background: C.accent, color: C.bg, border: "none",
                   borderRadius: 8, padding: "12px 0", fontWeight: 700, fontSize: 14,
@@ -2927,10 +2938,10 @@ async function handlePlanFileUpload(e, set2) {
       const result = await window.mammoth.extractRawText({ arrayBuffer });
       set2("tradingPlanText", result.value.trim(), "tradingPlanName", name);
     } else {
-      alert("Unsupported file type. Please use PDF, DOCX, or TXT.");
+      notify("Unsupported file type. Please use PDF, DOCX, or TXT.");
     }
   } catch(err) {
-    alert("Could not read file: " + err.message);
+    notify("Could not read file: " + err.message);
   }
 }
 
@@ -2951,7 +2962,7 @@ function CacheAllCandlesButton({ entries, apiKey }) {
 
   async function cacheAll() {
     if (!IS_ELECTRON || !window.electronAPI?.fetchCandlesForDay) return;
-    if (!apiKey) { alert("Add your Oanda API token in Settings → Trade Replay first."); return; }
+    if (!apiKey) { notify("Add your Oanda API token in Settings → Trade Replay first."); return; }
     const pairs = getUncached();
     if (!pairs.length) { setStatus("done"); setTimeout(() => setStatus("idle"), 3000); return; }
     setStatus("caching");
@@ -3523,6 +3534,7 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
       <button id="settings-save-btn" onClick={() => onSave(local)} style={{ ...btnBase, background: C.accent, color: C.bg, marginTop: 8 }}>
         Save Settings
       </button>
+      <div style={{ marginTop: 10, fontSize: 11, color: C.muted, textAlign: "center" }}>Trading Journal · version {APP_VERSION}</div>
     </div>
   );
 }
@@ -5375,29 +5387,19 @@ function InstructionsView() {
 
     "cloud": (
       <div>
-        <Section title="Coming Soon">
-          <div style={{ textAlign: "center", padding: "40px 0" }}>
-            <div style={{ fontSize: 48, marginBottom: 16 }}>☁️</div>
-            <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 12 }}>Cloud Sync — Not Yet Set Up</div>
-            <div style={{ fontSize: 14, color: C.muted, lineHeight: 1.8, maxWidth: 420, margin: "0 auto" }}>
-              Cloud sync will let your mobile trades automatically appear on the desktop app, and allow multiple users to each have their own private journal synced across devices.
-            </div>
-          </div>
+        <Section title="How Cloud Sync Works">
+          <Step n="→">Your trades can be copied to your own free Supabase project, so trades logged on your phone show up on the desktop app and the other way around.</Step>
+          <Step n="→">It is your own project. Nobody else can see your trades, and nothing goes to anyone else's server.</Step>
+          <Step n="→">When the app opens it pulls the cloud copy. If the same trade exists in both places, the cloud copy is used and your screenshots stay on this computer.</Step>
+          <Step n="→">Screenshots are never uploaded, because they are large. Your settings, API keys and trading plan stay on this computer too.</Step>
         </Section>
 
-        <Section title="Planned Features">
-          <Step n="→"><strong>Auto-sync</strong> — log a trade on mobile, it appears on desktop instantly.</Step>
-          <Step n="→"><strong>Separate accounts</strong> — each user has their own private journal. Your trades are never mixed with someone else's.</Step>
-          <Step n="→"><strong>Up to 3 users</strong> — each with their own login and data.</Step>
-          <Step n="→"><strong>Free tier</strong> — built on Firebase or Supabase, both of which have free plans that cover personal use easily.</Step>
-        </Section>
-
-        <Section title="Setup Steps (When Ready)">
-          <Step n="1">Set up the desktop app and test everything locally first.</Step>
-          <Step n="2">Create a free account at <Code>firebase.google.com</Code> or <Code>supabase.com</Code>.</Step>
-          <Step n="3">Claude will build a separate cloud sync tool — it does not change the existing journal files.</Step>
-          <Step n="4">Sign in on your desktop app and mobile form — trades sync automatically from that point.</Step>
-          <Note>The cloud sync is built as a completely separate module. Your existing journal, desktop app, and mobile form are not modified.</Note>
+        <Section title="Setup Steps">
+          <Step n="1">Create a free account and project at <Code>supabase.com</Code>.</Step>
+          <Step n="2">Open Settings → Cloud Sync (Supabase) and paste your Project URL and Anon Key.</Step>
+          <Step n="3">Click Save Settings. The sync indicator shows when trades are being sent.</Step>
+          <Step n="4">To send trades you already have, use the Push All button in the same section.</Step>
+          <Note>Keep your keys private. Never post them online or put them in files you share.</Note>
         </Section>
       </div>
     ),
@@ -5431,10 +5433,8 @@ function InstructionsView() {
 async function callGemini(prompt, apiKey, parts) {
   // Try models in order until one works for this account
   const MODELS = [
-    "gemini-2.0-flash-001",
-    "gemini-2.0-flash",
-    "gemini-2.0-flash-lite-001",
-    "gemini-2.0-flash-lite",
+    "gemini-flash-latest",
+    "gemini-flash-lite-latest",
     "gemini-2.5-flash",
   ];
   const body = parts
@@ -5469,7 +5469,7 @@ async function callGemini(prompt, apiKey, parts) {
 async function callClaude(prompt, apiKey) {
   if (IS_ELECTRON && window.electronAPI?.aiCall) {
     const d = await window.electronAPI.aiCall({
-      model: "claude-sonnet-4-20250514", max_tokens: 900,
+      model: CLAUDE_MODEL, max_tokens: 900,
       messages: [{ role: "user", content: prompt }],
       apiKey: apiKey || "",
     });
@@ -5480,7 +5480,7 @@ async function callClaude(prompt, apiKey) {
   const res = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
     headers: { "Content-Type": "application/json", "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" },
-    body: JSON.stringify({ model: "claude-sonnet-4-20250514", max_tokens: 900, messages: [{ role: "user", content: prompt }] }),
+    body: JSON.stringify({ model: CLAUDE_MODEL, max_tokens: 900, messages: [{ role: "user", content: prompt }] }),
   });
   const rawText = await res.text();
   let d;
@@ -5568,7 +5568,7 @@ ${historyContext ? historyContext + "\n\n" : ""}TRADE: ${tradeContext}
 
 ✓ what went well | ✗ what to improve | → one key takeaway`;
 
-  return callAI("claude-sonnet-4-20250514", 300, [{ role: "user", content: prompt }], apiKey, provider, geminiKey);
+  return callAI(CLAUDE_MODEL, 300, [{ role: "user", content: prompt }], apiKey, provider, geminiKey);
 }
 
 async function getWeeklyReview(weekEntries, planPDF, apiKey, provider, geminiKey, settings) {
@@ -5605,7 +5605,7 @@ ${tradeSummary}
 
 📊 Summary ✓ Worked ✗ Didn't work 🎯 Next week focus`;
 
-  return callAI("claude-sonnet-4-20250514", 400, [{ role: "user", content: prompt }], apiKey, provider, geminiKey);
+  return callAI(CLAUDE_MODEL, 400, [{ role: "user", content: prompt }], apiKey, provider, geminiKey);
 }
 
 // ── DISCIPLINE SCORE ─────────────────────────────────────────────────────────
@@ -6476,7 +6476,7 @@ function PsychologyView({ entries, settings }) {
 
   async function generateWeakPoints() {
     const yesAnswers = WEAK_POINT_QUESTIONS.filter(q => answers[q.id] === true);
-    if (!yesAnswers.length) { alert("Please answer Yes to at least one question to identify your weak points."); return; }
+    if (!yesAnswers.length) { notify("Please answer Yes to at least one question to identify your weak points."); return; }
     setGenerating(true);
     try {
       const prompt = `You are a professional trading coach. A trader has identified these psychological weak points through a questionnaire:
@@ -6496,7 +6496,7 @@ Format:
 }]`;
 
       const result = await callAI(
-        "claude-sonnet-4-20250514", 2000,
+        CLAUDE_MODEL, 2000,
         [{ role: "user", content: prompt }],
         settings.anthropicApiKey,
         settings.aiProvider,
@@ -6509,7 +6509,7 @@ Format:
       setGenerating(false);
     } catch (e) {
       setGenerating(false);
-      alert("Could not generate coaching profile. Check your AI settings.");
+      notify("Could not generate coaching profile. Check your AI settings.");
     }
   }
 
@@ -6534,7 +6534,7 @@ Format:
 }`;
 
       const result = await callAI(
-        "claude-sonnet-4-20250514", 1500,
+        CLAUDE_MODEL, 1500,
         [{ role: "user", content: prompt }],
         settings.anthropicApiKey,
         settings.aiProvider,
@@ -6553,7 +6553,7 @@ Format:
       setGeneratingWp(false);
     } catch (e) {
       setGeneratingWp(false);
-      alert("Could not generate coaching for this weak point. Check your AI settings.");
+      notify("Could not generate coaching for this weak point. Check your AI settings.");
     }
   }
 
@@ -7020,8 +7020,15 @@ function App() {
 
   function showToast(msg, isError = false) {
     setToast({ msg, isError });
-    setTimeout(() => setToast(null), 3000);
+    setTimeout(() => setToast(null), isError ? 6000 : 3000);
   }
+
+  // Messages sent from anywhere in the app (replaces alert() popups)
+  useEffect(() => {
+    const onToast = e => showToast(e.detail.msg, e.detail.isError);
+    window.addEventListener("tj-toast", onToast);
+    return () => window.removeEventListener("tj-toast", onToast);
+  }, []);
 
   useEffect(() => {
     const style = document.createElement("style");
@@ -7262,7 +7269,7 @@ function App() {
       const parts = [];
       if (imported) parts.push(`✓ ${imported} trade${imported > 1 ? "s" : ""} imported`);
       if (skipped) parts.push(`${skipped} already existed`);
-      if (parts.length) alert(parts.join(" · "));
+      if (parts.length) notify(parts.join(" · "));
     }, 100);
   }
 
@@ -7272,13 +7279,13 @@ function App() {
       const parsed = JSON.parse(cleaned);
       const arr = Array.isArray(parsed) ? parsed : [parsed];
       if (!arr.length || !arr[0].instrument) {
-        alert("✗ Couldn't read the trade — make sure you copied the full JSON.");
+        notify("✗ Couldn't read the trade — make sure you copied the full JSON.");
         return false;
       }
       addEntries(arr.map(e => normaliseEntry({...e})));
       return true;
     } catch(err) {
-      alert("✗ Invalid JSON — " + err.message);
+      notify("✗ Invalid JSON — " + err.message);
       return false;
     }
   }

@@ -1,7 +1,7 @@
 {
   "name": "trading-journal",
-  "version": "1.0.0",
-  "description": "Personal Trading Journal — US30 & XAUUSD",
+  "version": "1.3.0",
+  "description": "Personal Trading Journal",
   "main": "main.js",
   "scripts": {
     "dev": "concurrently \"npm run vite\" \"wait-on http://localhost:5173 && electron .\"",
@@ -39,7 +39,8 @@
     ],
     "win": {
       "target": "nsis",
-      "icon": "assets/icon.png"
+      "icon": "assets/icon.ico",
+      "artifactName": "Trading-Journal-Setup-${version}.${ext}"
     },
     "mac": {
       "target": "dmg",
