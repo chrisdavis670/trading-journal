@@ -3212,6 +3212,15 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
   const [backupStatus, setBackupStatus] = useState("");
   function set(k, v) { setLocal(p => ({ ...p, [k]: v })); }
   function set2(k1, v1, k2, v2) { setLocal(p => ({ ...p, [k1]: v1, [k2]: v2 })); }
+  // Changes save by themselves a moment after you stop typing
+  const firstRun = useRef(true);
+  const [autoSaved, setAutoSaved] = useState("");
+  useEffect(() => {
+    if (firstRun.current) { firstRun.current = false; return; }
+    setAutoSaved("saving");
+    const t = setTimeout(() => { try { onSaveSilent(local); setAutoSaved("saved"); } catch { setAutoSaved("error"); } }, 900);
+    return () => clearTimeout(t);
+  }, [local]);
 
   const isElectron = typeof window !== "undefined" && window.electronAPI?.isElectron;
 
@@ -3260,184 +3269,12 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
   };
 
   return (
-    <div style={{ maxWidth: 520 }}>
+    <div style={{ maxWidth: 760 }}>
 
-      {/* Appearance */}
-      <CollapsibleSection title="🎨 Appearance" defaultOpen={true}>
-        <div style={{ fontSize: 12, color: C.muted, marginBottom: 12, lineHeight: 1.6 }}>
-          Light or dark. "Match my device" follows your Windows setting. This is saved on this computer only.
-        </div>
-        <div style={{ display: "flex", gap: 8 }}>
-          {THEMES.map(([v, label]) => {
-            const on = themeChoice() === v;
-            return (
-              <button key={v} onClick={() => setThemeChoice(v)} style={{
-                flex: 1, padding: "10px 4px", borderRadius: 8, cursor: "pointer", fontWeight: 700, fontSize: 13, fontFamily: "inherit",
-                background: on ? C.accentDim : "transparent", color: on ? C.accent : C.muted,
-                border: `1px solid ${on ? C.accent : C.border}`,
-              }}>{label}</button>
-            );
-          })}
-        </div>
-      </CollapsibleSection>
-
-      {/* Backup & Restore */}
-      <CollapsibleSection title="💾 Backup & Restore" defaultOpen={false}>
-        <div style={{ fontSize: 12, color: C.muted, marginBottom: 18, lineHeight: 1.6 }}>
-          Back up all your trades so you can restore them on a new device or after reinstalling.
-        </div>
-
-        {/* Export row */}
-        <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 8, fontWeight: 600 }}>Export</div>
-        <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 16 }}>
-          <button onClick={handleExportMobile} style={{ ...btnBase, background: C.accentDim, color: C.accent, border: `1px solid ${C.accent}55` }}>
-            📱 Export Mobile
-          </button>
-          <button onClick={handleExportDesktop} style={{ ...btnBase, background: C.panel, color: C.text, border: `1px solid ${C.border}` }}>
-            💻 Export Desktop
-          </button>
-        </div>
-        <div style={{ fontSize: 11, color: C.muted, marginBottom: 18, lineHeight: 1.6 }}>
-          <strong style={{ color: C.text }}>Mobile</strong> — copies backup text to clipboard. Paste into Notes, WhatsApp, or email to yourself.<br/>
-          <strong style={{ color: C.text }}>Desktop</strong> — saves a .json backup file to your computer.
-        </div>
-
-        {/* Restore row */}
-        <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 8, fontWeight: 600 }}>Restore</div>
-        <button onClick={handleRestore} style={{ ...btnBase, background: "transparent", color: C.text, border: `1px solid ${C.border}` }}>
-          ↑ Restore from Backup File
-        </button>
-
-        {backupStatus && (
-          <div style={{
-            marginTop: 14, fontSize: 13, fontWeight: 600, lineHeight: 1.5,
-            color: backupStatus.isError ? C.loss : C.accent,
-            fontFamily: "'DM Mono', monospace",
-          }}>{backupStatus.msg}</div>
-        )}
-
-        <div style={{ marginTop: 16, fontSize: 11, color: C.muted, lineHeight: 1.6, borderTop: `1px solid ${C.border}`, paddingTop: 12 }}>
-          {isElectron
-            ? "Data file location: AppData/Roaming/trading-journal/ (Windows) · ~/Library/Application Support/trading-journal/ (Mac)"
-            : "Your data is saved in this Claude conversation. Use Export Mobile to back it up regularly."
-          }
-        </div>
-      </CollapsibleSection>
-
-      {/* Trading Plan */}
-      <CollapsibleSection title="📄 Trading Plan" defaultOpen={false}>
-        <div style={{ fontSize: 12, color: C.muted, marginBottom: 16, lineHeight: 1.6 }}>
-          The AI uses your trading plan to review each trade and weekly performance against your own rules.
-        </div>
-        {local.tradingPlanName ? (
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", background: C.accentDim, border: `1px solid ${C.accent}44`, borderRadius: 8, padding: "10px 14px", marginBottom: 12 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <span style={{ fontSize: 18 }}>📄</span>
-              <div>
-                <div style={{ fontSize: 13, fontWeight: 600, color: C.accent }}>{local.tradingPlanName}</div>
-                <div style={{ fontSize: 11, color: C.muted }}>Plan loaded — AI suggestions active</div>
-              </div>
-            </div>
-            <button onClick={() => { if(window.confirm("Clear the current plan? You can paste or upload a new one.")) { set2("tradingPlanText", "", "tradingPlanName", ""); } }} style={{
-              background: "transparent", color: C.muted, border: `1px solid ${C.border}`,
-              borderRadius: 6, padding: "4px 10px", cursor: "pointer", fontSize: 11, fontFamily: "inherit",
-            }}>Reset</button>
-          </div>
-        ) : (
-          <div style={{ fontSize: 12, color: C.muted, marginBottom: 12 }}>No plan — AI will give general feedback.</div>
-        )}
-        {/* Upload button */}
-        <div style={{ marginBottom: 10 }}>
-          <label style={{
-            display: "flex", alignItems: "center", gap: 8, padding: "10px 14px",
-            background: C.bg, border: `1px dashed ${C.border}`, borderRadius: 8,
-            cursor: "pointer", fontSize: 12, color: C.muted,
-          }}>
-            <span style={{ fontSize: 16 }}>📎</span>
-            <span>Upload PDF, Word (.docx), or .txt plan — replaces current plan</span>
-            <input type="file" accept=".pdf,.doc,.docx,.txt" style={{ display: "none" }}
-              onChange={async e => {
-                await handlePlanFileUpload(e, set2);
-                // Auto-save after upload so new plan is immediately active
-                setTimeout(() => document.getElementById("settings-save-btn")?.click(), 200);
-              }}
-            />
-          </label>
-        </div>
-
-        {/* Paste fallback */}
-        <details style={{ marginTop: 4 }}>
-          <summary style={{ fontSize: 12, color: C.muted, cursor: "pointer", userSelect: "none" }}>
-            ✏️ Or paste plan text directly
-          </summary>
-          <div style={{ marginTop: 10 }}>
-            <textarea
-              value={local.tradingPlanText || ""}
-              onChange={e => set2("tradingPlanText", e.target.value, "tradingPlanName", local.tradingPlanName || "Custom Plan")}
-              placeholder="Paste your trading plan text here..."
-              style={{ background: C.bg, border: `1px solid ${C.border}`, borderRadius: 8,
-                padding: "10px 12px", color: C.text, resize: "vertical", outline: "none",
-                width: "100%", minHeight: 120, fontSize: 12, fontFamily: "inherit",
-                lineHeight: 1.6, boxSizing: "border-box", marginBottom: 6 }}
-            />
-            <div style={{ fontSize: 11, color: C.muted }}>Changes apply when you click Save Settings.</div>
-          </div>
-        </details>
-      </CollapsibleSection>
-
-      {/* AI Provider Settings */}
-      {IS_ELECTRON && (
-        <CollapsibleSection title="🤖 AI Provider" defaultOpen={false}>
-          <div style={{ fontSize: 12, color: C.muted, marginBottom: 14, lineHeight: 1.6 }}>
-            Used for trade suggestions, weekly reviews, and chart analysis.
-          </div>
-
-          {/* Provider toggle */}
-          <div style={{ display:"flex", gap:8, marginBottom:16 }}>
-            {[["gemini","🟢 Gemini (Free)"],["claude","🟣 Claude"]].map(([v,label]) => (
-              <button key={v} onClick={() => set("aiProvider", v)} style={{
-                flex:1, padding:"10px 0", borderRadius:8, cursor:"pointer",
-                fontWeight:700, fontSize:13, fontFamily:"inherit",
-                background: local.aiProvider===v ? (v==="gemini" ? "#22c55e22" : C.accentDim) : "transparent",
-                color: local.aiProvider===v ? (v==="gemini" ? "#22c55e" : C.accent) : C.muted,
-                border: `1px solid ${local.aiProvider===v ? (v==="gemini" ? "#22c55e" : C.accent) : C.border}`,
-              }}>{label}</button>
-            ))}
-          </div>
-
-          {/* Gemini key */}
-          {(local.aiProvider === "gemini" || !local.aiProvider) && (
-            <div>
-              <div style={{ fontSize:12, color:C.muted, marginBottom:8 }}>
-                Gemini API key — free at <span style={{ color:"#22c55e" }}>aistudio.google.com</span>
-              </div>
-              <input type="password" value={local.geminiApiKey || ""}
-                onChange={e => set("geminiApiKey", e.target.value)}
-                placeholder="AIza..."
-                style={{ ...inputStyle, fontFamily:"'DM Mono',monospace" }}
-              />
-            </div>
-          )}
-
-          {/* Claude key */}
-          {local.aiProvider === "claude" && (
-            <div>
-              <div style={{ fontSize:12, color:C.muted, marginBottom:8 }}>
-                Claude API key — from <span style={{ color:C.accent }}>console.anthropic.com</span>
-              </div>
-              <input type="password" value={local.anthropicApiKey || ""}
-                onChange={e => set("anthropicApiKey", e.target.value)}
-                placeholder="sk-ant-..."
-                style={{ ...inputStyle, fontFamily:"'DM Mono',monospace" }}
-              />
-            </div>
-          )}
-
-          <div style={{ fontSize:11, color:C.muted, marginTop:10 }}>
-            Keys are stored locally on your machine only.
-          </div>
-        </CollapsibleSection>
-      )}
+      <div style={{ margin: "26px 0 12px" }}>
+        <div style={{ fontSize: 11, color: C.accent, textTransform: "uppercase", letterSpacing: 2, fontWeight: 700 }}>Your trading</div>
+        <div style={{ fontSize: 12, color: C.muted, marginTop: 3 }}>Contracts, sizes, fees and your trading plan.</div>
+      </div>
 
       {/* Futures contracts */}
       <CollapsibleSection title="📈 Futures Contracts" defaultOpen={true}>
@@ -3532,6 +3369,72 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
             );
           })}
         </div>
+      </div>
+
+      {/* Trading Plan */}
+      <CollapsibleSection title="📄 Trading Plan" defaultOpen={false}>
+        <div style={{ fontSize: 12, color: C.muted, marginBottom: 16, lineHeight: 1.6 }}>
+          The AI uses your trading plan to review each trade and weekly performance against your own rules.
+        </div>
+        {local.tradingPlanName ? (
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", background: C.accentDim, border: `1px solid ${C.accent}44`, borderRadius: 8, padding: "10px 14px", marginBottom: 12 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <span style={{ fontSize: 18 }}>📄</span>
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 600, color: C.accent }}>{local.tradingPlanName}</div>
+                <div style={{ fontSize: 11, color: C.muted }}>Plan loaded — AI suggestions active</div>
+              </div>
+            </div>
+            <button onClick={() => { if(window.confirm("Clear the current plan? You can paste or upload a new one.")) { set2("tradingPlanText", "", "tradingPlanName", ""); } }} style={{
+              background: "transparent", color: C.muted, border: `1px solid ${C.border}`,
+              borderRadius: 6, padding: "4px 10px", cursor: "pointer", fontSize: 11, fontFamily: "inherit",
+            }}>Reset</button>
+          </div>
+        ) : (
+          <div style={{ fontSize: 12, color: C.muted, marginBottom: 12 }}>No plan — AI will give general feedback.</div>
+        )}
+        {/* Upload button */}
+        <div style={{ marginBottom: 10 }}>
+          <label style={{
+            display: "flex", alignItems: "center", gap: 8, padding: "10px 14px",
+            background: C.bg, border: `1px dashed ${C.border}`, borderRadius: 8,
+            cursor: "pointer", fontSize: 12, color: C.muted,
+          }}>
+            <span style={{ fontSize: 16 }}>📎</span>
+            <span>Upload PDF, Word (.docx), or .txt plan — replaces current plan</span>
+            <input type="file" accept=".pdf,.doc,.docx,.txt" style={{ display: "none" }}
+              onChange={async e => {
+                await handlePlanFileUpload(e, set2);
+                // Auto-save after upload so new plan is immediately active
+                setTimeout(() => document.getElementById("settings-save-btn")?.click(), 200);
+              }}
+            />
+          </label>
+        </div>
+
+        {/* Paste fallback */}
+        <details style={{ marginTop: 4 }}>
+          <summary style={{ fontSize: 12, color: C.muted, cursor: "pointer", userSelect: "none" }}>
+            ✏️ Or paste plan text directly
+          </summary>
+          <div style={{ marginTop: 10 }}>
+            <textarea
+              value={local.tradingPlanText || ""}
+              onChange={e => set2("tradingPlanText", e.target.value, "tradingPlanName", local.tradingPlanName || "Custom Plan")}
+              placeholder="Paste your trading plan text here..."
+              style={{ background: C.bg, border: `1px solid ${C.border}`, borderRadius: 8,
+                padding: "10px 12px", color: C.text, resize: "vertical", outline: "none",
+                width: "100%", minHeight: 120, fontSize: 12, fontFamily: "inherit",
+                lineHeight: 1.6, boxSizing: "border-box", marginBottom: 6 }}
+            />
+            <div style={{ fontSize: 11, color: C.muted }}>Changes save by themselves.</div>
+          </div>
+        </details>
+      </CollapsibleSection>
+
+      <div style={{ margin: "26px 0 12px" }}>
+        <div style={{ fontSize: 11, color: C.accent, textTransform: "uppercase", letterSpacing: 2, fontWeight: 700 }}>Your journal</div>
+        <div style={{ fontSize: 12, color: C.muted, marginTop: 3 }}>What you tick, grade and review on each trade.</div>
       </div>
 
       {/* Custom Confluences — dynamic list */}
@@ -3651,6 +3554,65 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
         </div>
       </CollapsibleSection>
 
+      <div style={{ margin: "26px 0 12px" }}>
+        <div style={{ fontSize: 11, color: C.accent, textTransform: "uppercase", letterSpacing: 2, fontWeight: 700 }}>Connections</div>
+        <div style={{ fontSize: 12, color: C.muted, marginTop: 3 }}>AI, cloud sync and chart data. Optional.</div>
+      </div>
+
+      {/* AI Provider Settings */}
+      {IS_ELECTRON && (
+        <CollapsibleSection title="🤖 AI Provider" defaultOpen={false}>
+          <div style={{ fontSize: 12, color: C.muted, marginBottom: 14, lineHeight: 1.6 }}>
+            Used for trade suggestions, weekly reviews, and chart analysis.
+          </div>
+
+          {/* Provider toggle */}
+          <div style={{ display:"flex", gap:8, marginBottom:16 }}>
+            {[["gemini","🟢 Gemini (Free)"],["claude","🟣 Claude"]].map(([v,label]) => (
+              <button key={v} onClick={() => set("aiProvider", v)} style={{
+                flex:1, padding:"10px 0", borderRadius:8, cursor:"pointer",
+                fontWeight:700, fontSize:13, fontFamily:"inherit",
+                background: local.aiProvider===v ? (v==="gemini" ? "#22c55e22" : C.accentDim) : "transparent",
+                color: local.aiProvider===v ? (v==="gemini" ? "#22c55e" : C.accent) : C.muted,
+                border: `1px solid ${local.aiProvider===v ? (v==="gemini" ? "#22c55e" : C.accent) : C.border}`,
+              }}>{label}</button>
+            ))}
+          </div>
+
+          {/* Gemini key */}
+          {(local.aiProvider === "gemini" || !local.aiProvider) && (
+            <div>
+              <div style={{ fontSize:12, color:C.muted, marginBottom:8 }}>
+                Gemini API key — free at <span style={{ color:"#22c55e" }}>aistudio.google.com</span>
+              </div>
+              <input type="password" value={local.geminiApiKey || ""}
+                onChange={e => set("geminiApiKey", e.target.value)}
+                placeholder="AIza..."
+                style={{ ...inputStyle, fontFamily:"'DM Mono',monospace" }}
+              />
+            </div>
+          )}
+
+          {/* Claude key */}
+          {local.aiProvider === "claude" && (
+            <div>
+              <div style={{ fontSize:12, color:C.muted, marginBottom:8 }}>
+                Claude API key — from <span style={{ color:C.accent }}>console.anthropic.com</span>
+              </div>
+              <input type="password" value={local.anthropicApiKey || ""}
+                onChange={e => set("anthropicApiKey", e.target.value)}
+                placeholder="sk-ant-..."
+                style={{ ...inputStyle, fontFamily:"'DM Mono',monospace" }}
+              />
+            </div>
+          )}
+
+          <div style={{ fontSize:11, color:C.muted, marginTop:10 }}>
+            Keys are stored locally on your machine only.
+          </div>
+        </CollapsibleSection>
+      )}
+
       {/* Cloud Sync */}
       {IS_ELECTRON && (
         <CollapsibleSection title="☁️ Cloud Sync (Supabase)" defaultOpen={false}>
@@ -3706,9 +3668,81 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
         </CollapsibleSection>
       )}
 
-      <button id="settings-save-btn" onClick={() => onSave(local)} style={{ ...btnBase, background: C.accent, color: C.bg, marginTop: 8 }}>
-        Save Settings
-      </button>
+      <div style={{ margin: "26px 0 12px" }}>
+        <div style={{ fontSize: 11, color: C.accent, textTransform: "uppercase", letterSpacing: 2, fontWeight: 700 }}>This app</div>
+        <div style={{ fontSize: 12, color: C.muted, marginTop: 3 }}>Look and backups.</div>
+      </div>
+
+      {/* Appearance */}
+      <CollapsibleSection title="🎨 Appearance" defaultOpen={true}>
+        <div style={{ fontSize: 12, color: C.muted, marginBottom: 12, lineHeight: 1.6 }}>
+          Light or dark. "Match my device" follows your Windows setting. This is saved on this computer only.
+        </div>
+        <div style={{ display: "flex", gap: 8 }}>
+          {THEMES.map(([v, label]) => {
+            const on = themeChoice() === v;
+            return (
+              <button key={v} onClick={() => setThemeChoice(v)} style={{
+                flex: 1, padding: "10px 4px", borderRadius: 8, cursor: "pointer", fontWeight: 700, fontSize: 13, fontFamily: "inherit",
+                background: on ? C.accentDim : "transparent", color: on ? C.accent : C.muted,
+                border: `1px solid ${on ? C.accent : C.border}`,
+              }}>{label}</button>
+            );
+          })}
+        </div>
+      </CollapsibleSection>
+
+      {/* Backup & Restore */}
+      <CollapsibleSection title="💾 Backup & Restore" defaultOpen={false}>
+        <div style={{ fontSize: 12, color: C.muted, marginBottom: 18, lineHeight: 1.6 }}>
+          Back up all your trades so you can restore them on a new device or after reinstalling.
+        </div>
+
+        {/* Export row */}
+        <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 8, fontWeight: 600 }}>Export</div>
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 16 }}>
+          <button onClick={handleExportMobile} style={{ ...btnBase, background: C.accentDim, color: C.accent, border: `1px solid ${C.accent}55` }}>
+            📱 Export Mobile
+          </button>
+          <button onClick={handleExportDesktop} style={{ ...btnBase, background: C.panel, color: C.text, border: `1px solid ${C.border}` }}>
+            💻 Export Desktop
+          </button>
+        </div>
+        <div style={{ fontSize: 11, color: C.muted, marginBottom: 18, lineHeight: 1.6 }}>
+          <strong style={{ color: C.text }}>Mobile</strong> — copies backup text to clipboard. Paste into Notes, WhatsApp, or email to yourself.<br/>
+          <strong style={{ color: C.text }}>Desktop</strong> — saves a .json backup file to your computer.
+        </div>
+
+        {/* Restore row */}
+        <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 8, fontWeight: 600 }}>Restore</div>
+        <button onClick={handleRestore} style={{ ...btnBase, background: "transparent", color: C.text, border: `1px solid ${C.border}` }}>
+          ↑ Restore from Backup File
+        </button>
+
+        {backupStatus && (
+          <div style={{
+            marginTop: 14, fontSize: 13, fontWeight: 600, lineHeight: 1.5,
+            color: backupStatus.isError ? C.loss : C.accent,
+            fontFamily: "'DM Mono', monospace",
+          }}>{backupStatus.msg}</div>
+        )}
+
+        <div style={{ marginTop: 16, fontSize: 11, color: C.muted, lineHeight: 1.6, borderTop: `1px solid ${C.border}`, paddingTop: 12 }}>
+          {isElectron
+            ? "Data file location: AppData/Roaming/trading-journal/ (Windows) · ~/Library/Application Support/trading-journal/ (Mac)"
+            : "Your data is saved in this Claude conversation. Use Export Mobile to back it up regularly."
+          }
+        </div>
+      </CollapsibleSection>
+
+      <div style={{ marginTop: 16, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+        <button id="settings-save-btn" onClick={() => onSave(local)} style={{ ...btnBase, background: "transparent", color: C.accent, border: `1px solid ${C.accent}`, padding: "8px 16px" }}>
+          Save now
+        </button>
+        <span style={{ fontSize: 12, color: autoSaved === "error" ? C.loss : C.muted }}>
+          {autoSaved === "saving" ? "Saving…" : autoSaved === "saved" ? "✓ Saved. Changes save by themselves." : autoSaved === "error" ? "Could not save. Try Save now." : "Changes save by themselves."}
+        </span>
+      </div>
       <div style={{ marginTop: 10, fontSize: 11, color: C.muted, textAlign: "center" }}>
         Trading Journal · version {APP_VERSION}
         {IS_ELECTRON && window.electronAPI?.updateCheck && (
@@ -5604,7 +5638,7 @@ function InstructionsView() {
         <Section title="Setup Steps">
           <Step n="1">Create a free account and project at <Code>supabase.com</Code>.</Step>
           <Step n="2">Open Settings → Cloud Sync (Supabase) and paste your Project URL and Anon Key.</Step>
-          <Step n="3">Click Save Settings. The sync indicator shows when trades are being sent.</Step>
+          <Step n="3">Your settings save by themselves. The sync indicator shows when trades are being sent.</Step>
           <Step n="4">To send trades you already have, use the Push All button in the same section.</Step>
           <Note>Keep your keys private. Never post them online or put them in files you share.</Note>
         </Section>

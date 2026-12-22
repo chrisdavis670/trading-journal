@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.4 (Dec 22, 2026)
+- Settings is grouped: Your trading, Your journal, Connections, This app. Wider on a computer screen. Every setting is still there.
+- Settings now save by themselves a moment after you stop typing. "Save now" is still there.
+
 ## 1.3.3 (Dec 22, 2026)
 - Futures: YM, MYM, ES, MES, NQ and MNQ buttons on the new-trade form, with the right dollars per point ($5, $0.50, $50, $5, $20, $2). The size box says "Contracts" for these.
 - New Settings section "Futures Contracts": edit dollars per point, set your round-trip fee per contract, add or remove contracts, and set the default number of contracts.
