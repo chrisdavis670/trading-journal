@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.22 (Dec 22, 2026)
+- Settings: every section starts closed, including Appearance.
+
 ## 1.3.21 (Dec 22, 2026)
 - Settings: "Futures Contracts" starts closed like the other sections.
 - Clicking a default TP or SL on the trade form selects the whole number, so typing replaces it with no deleting.

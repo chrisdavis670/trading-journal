@@ -4438,7 +4438,7 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
       </CollapsibleSection>
 
       {/* Appearance */}
-      <CollapsibleSection title="🎨 Appearance" defaultOpen={true}>
+      <CollapsibleSection title="🎨 Appearance" defaultOpen={false}>
         <div style={{ fontSize: 12, color: C.muted, marginBottom: 12, lineHeight: 1.6 }}>
           Light or dark. "Match my device" follows your Windows setting. This is saved on this computer only.
         </div>
