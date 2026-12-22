@@ -3670,6 +3670,98 @@ function fmtDollar(n) {
   return (n >= 0 ? "+$" : "-$") + Number(abs).toLocaleString("en-US", { minimumFractionDigits: 2 });
 }
 
+// ── ACCOUNTS TAB ─────────────────────────────────────────────────────────────
+function AccountsView({ entries, settings }) {
+  const [showClosed, setShowClosed] = useState(false);
+  const accounts = (settings?.propAccounts || []).filter(a => showClosed || !a.closed);
+  const pos = v => { const n = parseFloat(v); return isFinite(n) && n > 0 ? n : 0; };
+  const money = n => `$${Number(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const tk = new Date(); const todayKey = `${tk.getFullYear()}-${String(tk.getMonth() + 1).padStart(2, "0")}-${String(tk.getDate()).padStart(2, "0")}`;
+  const KIND = { eval: "Evaluation", funded: "Funded", live: "Live" };
+  const Row = ({ label, val, color, note }) => (
+    <div style={{ padding: "9px 0", borderBottom: `1px solid ${C.border}` }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+        <span style={{ fontSize: 13, color: C.muted }}>{label}</span>
+        <span style={{ fontSize: 15, fontWeight: 700, fontFamily: "'DM Mono', monospace", color: color || C.text, textAlign: "right" }}>{val}</span>
+      </div>
+      {note && <div style={{ fontSize: 11, color: C.muted, marginTop: 3 }}>{note}</div>}
+    </div>
+  );
+  const Bar = ({ frac, color }) => (
+    <div style={{ height: 6, background: C.border, borderRadius: 3, margin: "6px 0 2px", overflow: "hidden" }}>
+      <div style={{ width: `${Math.max(0, Math.min(1, frac)) * 100}%`, height: "100%", background: color || C.accent }} />
+    </div>
+  );
+  return (
+    <div style={{ maxWidth: 900, margin: "0 auto" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14, flexWrap: "wrap", gap: 8 }}>
+        <div style={{ fontSize: 18, fontWeight: 700 }}>🏦 Accounts</div>
+        <label style={{ fontSize: 12, color: C.muted, display: "flex", gap: 6, alignItems: "center" }}>
+          <input type="checkbox" checked={showClosed} onChange={e => setShowClosed(e.target.checked)} /> Show closed accounts
+        </label>
+      </div>
+      {accounts.length === 0 && <div style={{ color: C.muted, lineHeight: 1.7, padding: "40px 0", textAlign: "center" }}>No accounts yet. Add one in Settings, Prop Firm Accounts (a nickname only, never the account number).</div>}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 14 }}>
+        {accounts.map(a => {
+          const from = a.startDate || "";
+          const ts = entries.filter(e => e.accountId === a.id && (!from || (e.dateTime || "").slice(0, 10) >= from)).slice().sort((x, y) => (x.dateTime || "").localeCompare(y.dateTime || ""));
+          const perDay = {}; let cum = 0, peak = 0, dd = 0, over = 0;
+          ts.forEach(e => {
+            const m = entryDollars(e, parseFloat(e.tradePipCount) || 0); cum += m; peak = Math.max(peak, cum); dd = Math.max(dd, peak - cum);
+            const d = (e.dateTime || "").slice(0, 10); perDay[d] = (perDay[d] || 0) + m;
+            if (overAccountMax(e, a)) over++;
+          });
+          const days = Object.entries(perDay).map(([d, v]) => ({ d, v }));
+          const best = days.length ? Math.max(...days.map(x => x.v)) : 0;
+          const today = perDay[todayKey] || 0;
+          const bal = accountBalance(a, entries);
+          const target = pos(a.profitTarget), dll = pos(a.dailyLossLimit), mdd = pos(a.maxDrawdown), cons = pos(a.consistencyPct);
+          const cap = target && cons ? target * cons / 100 : 0;
+          const pct = cum > 0 ? best / cum * 100 : 0;
+          const checked = target ? cum >= target : cum > 0;
+          const wdN = pos(a.winDaysCount), wdMin = pos(a.winDayMin);
+          const wd = wdN ? days.filter(x => x.v >= (wdMin || 0.01)).length : 0;
+          const lim = accountLimits(a);
+          return (
+            <div key={a.id} style={{ background: C.panel, border: `1px solid ${C.border}`, borderRadius: 12, padding: 18, opacity: a.closed ? 0.7 : 1 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
+                <div style={{ fontSize: 16, fontWeight: 700 }}>{a.nickname || "Account"}</div>
+                <div style={{ fontSize: 11, color: C.muted }}>{[KIND[a.kind], pos(a.size) ? "$" + pos(a.size).toLocaleString("en-US") : "", a.closed ? "closed" : ""].filter(Boolean).join(" · ")}</div>
+              </div>
+              {bal && <Row label="Balance now" val={money(bal.balance)} note={`Started ${money(bal.start)}${bal.cash ? `, deposits and withdrawals ${bal.cash >= 0 ? "+" : "-"}${money(Math.abs(bal.cash))}` : ""}`} />}
+              <Row label="Net P&L" val={fmtDollar(cum)} color={cum >= 0 ? C.accent : C.loss} note={`${ts.length} trade${ts.length === 1 ? "" : "s"}${from ? ` since ${from}` : ""}`} />
+              <Row label="Today" val={fmtDollar(today)} color={today > 0 ? C.accent : today < 0 ? C.loss : C.text} />
+              {target > 0 && (
+                <div style={{ padding: "9px 0", borderBottom: `1px solid ${C.border}` }}>
+                  <div style={{ display: "flex", justifyContent: "space-between" }}><span style={{ fontSize: 13, color: C.muted }}>Profit target</span><span style={{ fontSize: 14, fontWeight: 700, fontFamily: "'DM Mono', monospace" }}>{fmtDollar(cum)} of ${target.toLocaleString("en-US")}</span></div>
+                  <Bar frac={cum / target} />
+                </div>
+              )}
+              {dll > 0 && <Row label="Daily loss limit" val={`${fmtDollar(Math.min(0, today))} of -$${dll.toLocaleString("en-US")}`} color={today <= -dll ? C.loss : C.text} />}
+              {mdd > 0 && <Row label="Biggest drop from a peak" val={`${fmtDollar(-dd)} of -$${mdd.toLocaleString("en-US")}`} color={dd >= mdd ? C.loss : C.text} note="Measured from your best point in this journal. The firm's own drawdown rule may differ." />}
+              {cons > 0 && (
+                <>
+                  <Row label={`Consistency: best day vs total profit (limit ${cons}%)`} val={cum > 0 ? `${pct.toFixed(0)}%` : "—"} color={checked && pct > cons ? C.loss : C.text}
+                    note={cum > 0 ? `Best day ${fmtDollar(best)} of ${fmtDollar(cum)} total.${checked ? "" : " The rule is checked when you reach the target, so this will change."}` : "No profit yet."} />
+                  {cap > 0 && <Row label={`Most in one day (${cons}% of $${target.toLocaleString("en-US")})`} val={`$${cap.toLocaleString("en-US")}`} color={best > cap ? C.loss : C.text} note={`Room left today: ${money(Math.max(0, cap - Math.max(0, today)))}${best > cap ? `. A day over the cap breaks the rule; you would need about $${Math.ceil(best / (cons / 100)).toLocaleString("en-US")} total profit to still pass.` : ""}`} />}
+                </>
+              )}
+              {wdN > 0 && (
+                <div style={{ padding: "9px 0", borderBottom: `1px solid ${C.border}` }}>
+                  <div style={{ display: "flex", justifyContent: "space-between" }}><span style={{ fontSize: 13, color: C.muted }}>Winning days{wdMin ? ` of $${wdMin.toLocaleString("en-US")} or more` : ""}</span><span style={{ fontSize: 14, fontWeight: 700, fontFamily: "'DM Mono', monospace" }}>{wd} of {wdN}</span></div>
+                  <Bar frac={wd / wdN} />
+                </div>
+              )}
+              {lim.mini > 0 && <Row label="Max contracts" val={`${lim.mini} mini or ${lim.micro} micro`} color={over ? C.loss : C.text} note={over ? `${over} trade${over === 1 ? "" : "s"} over the max.` : undefined} />}
+              {!bal && <div style={{ fontSize: 11, color: C.muted, marginTop: 8 }}>Add a starting balance in Settings to see its balance.</div>}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 // ── SETTINGS VIEW ─────────────────────────────────────────────────────────────
 async function handlePlanFileUpload(e, set2) {
   const file = e.target.files[0];
@@ -4043,7 +4135,7 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
                   style={{ background: "transparent", border: `1px solid ${C.border}`, color: C.muted, borderRadius: 6, padding: "6px 10px", cursor: "pointer", fontFamily: "inherit" }}>✕</button>
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-                {[["size", "Account size $ (for example 50000)"], ["dailyLossLimit", "Daily loss limit $"], ["maxDrawdown", "Max drawdown $"], ["profitTarget", "Profit target $"], ["consistencyPct", "Consistency rule: best day at most this % of total profit (blank = off)"], ["maxMini", "Max contracts: minis (YM, ES, NQ)"], ["maxMicro", "Max contracts: micros (MYM, MES, MNQ). Blank = 10 × minis"]].map(([k, label]) => (
+                {[["size", "Account size $ (for example 50000)"], ["dailyLossLimit", "Daily loss limit $"], ["maxDrawdown", "Max drawdown $"], ["profitTarget", "Profit target $"], ["consistencyPct", "Consistency rule: best day at most this % of total profit (blank = off)"], ["winDaysCount", "Winning days needed (blank = off)"], ["winDayMin", "A winning day = at least $"], ["maxMini", "Max contracts: minis (YM, ES, NQ)"], ["maxMicro", "Max contracts: micros (MYM, MES, MNQ). Blank = 10 × minis"]].map(([k, label]) => (
                   <label key={k} style={{ fontSize: 11, color: C.muted }}>{label}
                     <input type="number" min="0" value={a[k] ?? ""} onChange={e => upd(k, e.target.value)} style={{ ...inputStyle, marginTop: 4, fontFamily: "'DM Mono',monospace" }} />
                   </label>
@@ -8649,6 +8741,7 @@ function App() {
     ["calendar",     "📅", "Calendar"],
     ["log",          "📋", "Log"],
     ["analytics",    "📊", "Analytics"],
+    ["accounts",     "🏦", "Accounts"],
     ["psychology",   "🧠", "Psychology"],
     ["settings",     "⚙️", "Settings"],
     ["instructions", "📖", "Guide"],
@@ -8792,6 +8885,7 @@ function App() {
         {view === "calendar"  && <CalendarView entries={entries} settings={settings} onSelectDay={(key) => { setFilterDay(key); setView("log"); }} onSelectWeek={(start, end, wEntries) => setWeekModal({ weekStart: start, weekEnd: end, weekEntries: wEntries })} />}
         {view === "log"       && <TradeLog entries={entries} onEditEntry={(e) => { setEditingEntry(e); setView("edit"); }} onDelete={deleteEntry} settings={settings} filterDay={filterDay} onClearFilter={() => { setFilterDay(null); setAnalyticsFilter(null); setView("calendar"); }} onViewPlan={() => setPlanViewerOpen(true)} analyticsFilter={analyticsFilter} onClearAnalyticsFilter={() => { setAnalyticsFilter(null); setView("analytics"); }} />}
         {view === "analytics" && <Analytics entries={entries} settings={settings} onDrillDown={(filter) => { setAnalyticsFilter(filter); setFilterDay(null); setView("log"); }} />}
+        {view === "accounts"     && <AccountsView entries={entries} settings={settings} />}
         {view === "psychology"   && <PsychologyView entries={entries} settings={settings} />}
         {view === "settings"      && <SettingsView settings={settings} onSave={saveSettingsWithAlert} onSaveSilent={saveSettings} entries={entries} onRestore={restoreBackup} />}
         {view === "instructions"  && <InstructionsView />}

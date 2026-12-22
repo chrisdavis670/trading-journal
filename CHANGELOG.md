@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.27 (Dec 22, 2026)
+- New Accounts tab (between Analytics and Psychology) with one card per account: type and size, balance now, net P&L, today, progress to profit target, daily loss limit used, biggest drop vs max drawdown, consistency (best day as a plain % of total profit, the one-day cap and room left today), winning-days progress, and max contracts. "Show closed accounts" brings back old stages.
+- New per-account rule: "Winning days needed" and "A winning day = at least $" (for example 5 days of $150 on a funded stage). Each stage is its own account, so eval can have the consistency rule and funded the winning-days rule.
+
 ## 1.3.26 (Dec 22, 2026)
 - Consistency rule is now forward-looking. With a profit target and a consistency % on the account (for example $3,000 and 50%), Analytics, Accounts shows the most you can make in one day ($1,500), the room left today, and your best day so far, and warns only if a day goes over the cap. "Best day as % of total profit" is still shown, greyed with "counts only once you reach the target", so an early 100% no longer looks like a failure. The pre-trade reminder shows the one-day cap too.
 
