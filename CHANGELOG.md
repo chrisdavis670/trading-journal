@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.9 (Dec 22, 2026)
+- Start screen when you open the app: "Pre-trade reminder" or "Open journal". The reminder shows your limits, your rules as a checklist (not saved), your Psychology focus points and mantras, and your trading plan. Turn the screen off in Settings, This app, Start Screen.
+- Optional prop firm accounts (Settings, Your trading, Prop Firm Accounts): nickname, daily loss limit, max drawdown, profit target, max contracts. Never the account number. New trades get an account picker (it remembers the last one you used).
+- Analytics, Accounts: net P&L, progress to target, worst day, biggest drop from a peak, days past the daily loss limit, and trades over the max contracts for each account. This is a review after trading, not a live alert.
+
 ## 1.3.8 (Dec 22, 2026)
 - Tilt and overtrading detector (plain rules, no AI, no cost). Analytics, Tilt shows the days flagged and why: more trades than your cap, re-entry within a few minutes of a loss, bigger size right after a loss, trading after 2 losses in a row, and trading past your daily loss limit. It compares your trades taken after a trigger with your other trades, and shows the focus points and mantras from your Psychology tab.
 - Calendar shows ⚠️ on a flagged day.

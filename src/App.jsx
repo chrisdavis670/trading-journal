@@ -785,8 +785,110 @@ function AddRuleInline({ onAdd }) {
   );
 }
 
+// ── START SCREEN + PRE-TRADE REMINDER ────────────────────────────────────────
+function StartScreen({ settings, onOpen }) {
+  const [mode, setMode] = useState("choose"); // choose | reminder
+  const accounts = settings.propAccounts || [];
+  const [acct, setAcct] = useState(settings.lastAccountId || accounts[0]?.id || "");
+  const [showPlan, setShowPlan] = useState(false);
+  const [ticked, setTicked] = useState({});
+  const account = accounts.find(a => a.id === acct);
+  const num = v => { const n = parseFloat(v); return isFinite(n) && n > 0 ? n : null; };
+  const weak = (() => { try { return (JSON.parse(localStorage.getItem("psychology_profile") || "null") || {}).weakPoints || []; } catch { return []; } })();
+  const rules = settings.disciplineRules || [];
+  const limits = [
+    ["Daily loss limit (yours)", num(settings.dailyLossLimit) && `$${num(settings.dailyLossLimit)}`],
+    ["Daily point target", num(settings.dailyPointTarget) && `${num(settings.dailyPointTarget)} pts`],
+    ["Max trades today", num(settings.maxTradesPerDay) ? String(num(settings.maxTradesPerDay)) : "4"],
+    ["Default contracts", settings.defaultFuturesContracts ? String(settings.defaultFuturesContracts) : null],
+    ...(account ? [
+      [`${account.nickname}: daily loss limit`, num(account.dailyLossLimit) && `$${num(account.dailyLossLimit)}`],
+      [`${account.nickname}: max drawdown`, num(account.maxDrawdown) && `$${num(account.maxDrawdown)}`],
+      [`${account.nickname}: max contracts`, num(account.maxContracts) && String(num(account.maxContracts))],
+      [`${account.nickname}: profit target`, num(account.profitTarget) && `$${num(account.profitTarget)}`],
+    ] : []),
+  ].filter(r => r[1]);
+  const box = { background: C.panel, border: `1px solid ${C.border}`, borderRadius: 12, padding: 18, marginBottom: 14 };
+  const head = { fontSize: 11, color: C.accent, textTransform: "uppercase", letterSpacing: 2, fontWeight: 700, marginBottom: 10 };
+  return (
+    <div style={{ position: "fixed", inset: 0, zIndex: 900, background: C.bg, overflowY: "auto", fontFamily: "'DM Sans', sans-serif", color: C.text }}>
+      <div style={{ maxWidth: 560, margin: "0 auto", padding: "40px 18px 60px" }}>
+        <div style={{ fontWeight: 800, fontSize: 20, marginBottom: 24 }}><span style={{ color: C.accent }}>●</span> Trading Journal</div>
+        {mode === "choose" ? (
+          <div style={{ display: "grid", gap: 14 }}>
+            <button onClick={() => setMode("reminder")} style={{ padding: "26px 20px", borderRadius: 14, border: `1px solid ${C.accent}`, background: C.accent + "14", color: C.accent, fontSize: 18, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" }}>Pre-trade reminder</button>
+            <button onClick={onOpen} style={{ padding: "26px 20px", borderRadius: 14, border: `1px solid ${C.border}`, background: C.panel, color: C.text, fontSize: 18, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" }}>Open journal</button>
+            <div style={{ fontSize: 12, color: C.muted, textAlign: "center" }}>You can turn this screen off in Settings, This app.</div>
+          </div>
+        ) : (
+          <>
+            {accounts.length > 0 && (
+              <div style={box}>
+                <div style={head}>Account today</div>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  {accounts.map(a => (
+                    <button key={a.id} onClick={() => setAcct(a.id)} style={{ padding: "8px 14px", borderRadius: 20, fontSize: 13, fontWeight: 600, cursor: "pointer", fontFamily: "inherit",
+                      border: `1px solid ${acct === a.id ? C.accent : C.border}`, background: acct === a.id ? C.accent + "18" : "transparent", color: acct === a.id ? C.accent : C.muted }}>{a.nickname || "Account"}</button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {limits.length > 0 && (
+              <div style={box}>
+                <div style={head}>Your limits</div>
+                {limits.map(([k, v]) => (
+                  <div key={k} style={{ display: "flex", justifyContent: "space-between", padding: "7px 0", borderBottom: `1px solid ${C.border}`, fontSize: 14 }}>
+                    <span style={{ color: C.muted }}>{k}</span><span style={{ fontFamily: "'DM Mono', monospace", fontWeight: 700 }}>{v}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+            {rules.length > 0 && (
+              <div style={box}>
+                <div style={head}>My rules</div>
+                {rules.map(r => (
+                  <label key={r.id} style={{ display: "flex", gap: 10, alignItems: "flex-start", padding: "7px 0", fontSize: 14, cursor: "pointer" }}>
+                    <input type="checkbox" checked={!!ticked[r.id]} onChange={() => setTicked(p => ({ ...p, [r.id]: !p[r.id] }))} style={{ marginTop: 3 }} />
+                    <span style={{ color: ticked[r.id] ? C.muted : C.text }}>{r.label}</span>
+                  </label>
+                ))}
+              </div>
+            )}
+            {weak.length > 0 && (
+              <div style={box}>
+                <div style={head}>My focus</div>
+                {weak.slice(0, 4).map((w, i) => (
+                  <div key={w.id || i} style={{ padding: "7px 0" }}>
+                    <div style={{ fontSize: 14, fontWeight: 600 }}>{w.label}</div>
+                    {w.mantra && <div style={{ fontSize: 13, color: "#a78bfa", fontStyle: "italic", marginTop: 2 }}>"{w.mantra}"</div>}
+                  </div>
+                ))}
+              </div>
+            )}
+            {settings.tradingPlanText && (
+              <div style={box}>
+                <button onClick={() => setShowPlan(v => !v)} style={{ background: "transparent", border: "none", color: C.text, fontFamily: "inherit", fontSize: 14, fontWeight: 700, cursor: "pointer", padding: 0, width: "100%", textAlign: "left", display: "flex", justifyContent: "space-between" }}>
+                  <span>My trading plan</span><span style={{ color: C.muted }}>{showPlan ? "▲" : "▼"}</span>
+                </button>
+                {showPlan && <div style={{ marginTop: 10, fontSize: 13, lineHeight: 1.7, color: C.muted, whiteSpace: "pre-wrap" }}>{settings.tradingPlanText}</div>}
+              </div>
+            )}
+            <button onClick={onOpen} style={{ width: "100%", padding: "16px", borderRadius: 12, border: "none", background: C.accent, color: C.onAccent, fontSize: 16, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" }}>Open journal</button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
-  const [entry, setEntry] = useState(() => initialEntry ? { ...initialEntry } : blankEntry("", settings));
+  const [entry, setEntry] = useState(() => {
+    if (initialEntry) return { ...initialEntry };
+    const b = blankEntry("", settings);
+    const accts = settings.propAccounts || [];
+    if (accts.length) b.accountId = (accts.find(a => a.id === settings.lastAccountId) || accts[0]).id;
+    return b;
+  });
   const [aiText, setAiText] = useState("");
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState("");
@@ -979,6 +1081,21 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
                     );
                   })()}
                 </div>
+
+                {(settings.propAccounts || []).length > 0 && (
+                  <div style={{ marginBottom: 16 }}>
+                    <SectionTitle>Account</SectionTitle>
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      {settings.propAccounts.map(a => {
+                        const on = entry.accountId === a.id;
+                        return (
+                          <button key={a.id} onClick={() => set("accountId", on ? "" : a.id)} style={{ padding: "8px 14px", borderRadius: 20, fontSize: 13, fontWeight: 600, cursor: "pointer", fontFamily: "inherit",
+                            border: `1px solid ${on ? C.accent : C.border}`, background: on ? C.accent + "18" : "transparent", color: on ? C.accent : C.muted }}>{a.nickname || "Account"}</button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 {/* Direction */}
                 <div style={{ marginBottom: 16 }}>
@@ -1620,6 +1737,7 @@ function Analytics({ entries, settings, onDrillDown }) {
     ["grades",    "Setup Grades"],
     ["mistakes",  "Mistakes"],
     ["tilt",      "Tilt"],
+    ["accounts",  "Accounts"],
   ];
 
   const TabBar = () => (
@@ -1824,6 +1942,19 @@ function Analytics({ entries, settings, onDrillDown }) {
     const total = ts.reduce((sum, e) => sum + tradeDollars(e), 0);
     return { tag, count: ts.length, total, avg: ts.length ? total / ts.length : 0 };
   }).filter(r => r.count > 0).sort((a, b) => a.total - b.total);
+  // Prop accounts
+  const acctStats = (settings?.propAccounts || []).map(a => {
+    const ts = entries.filter(e => e.accountId === a.id).slice().sort((x, y) => (x.dateTime || "").localeCompare(y.dateTime || ""));
+    const perDay = {}; let cum = 0, peak = 0, dd = 0, overContracts = 0;
+    ts.forEach(e => {
+      const m = tradeDollars(e); cum += m; peak = Math.max(peak, cum); dd = Math.max(dd, peak - cum);
+      const d = (e.dateTime || "").slice(0, 10); perDay[d] = (perDay[d] || 0) + m;
+      if (parseFloat(a.maxContracts) > 0 && (parseFloat(e.lotSize) || 0) > parseFloat(a.maxContracts)) overContracts++;
+    });
+    const days = Object.entries(perDay);
+    const lim = parseFloat(a.dailyLossLimit) > 0 ? parseFloat(a.dailyLossLimit) : 0;
+    return { a, n: ts.length, net: cum, dd, worst: days.length ? Math.min(...days.map(x => x[1])) : 0, overLimitDays: lim ? days.filter(x => x[1] <= -lim).map(x => x[0]) : [], overContracts };
+  });
   // Tilt / overtrading
   const tiltDays = detectTilt(entries, settings);
   const tiltFlagged = tiltDays.filter(d => d.flags.length > 0);
@@ -2274,6 +2405,26 @@ function Analytics({ entries, settings, onDrillDown }) {
             })()}
           </>
         )}
+      </div>
+    ),
+
+    accounts: (
+      <div style={{ display: "grid", gridTemplateColumns: "1fr", gap: 14 }}>
+        {acctStats.length === 0 ? (
+          <Card title="🏦 Accounts"><div style={{ color: C.muted, textAlign: "center", padding: "24px 0", lineHeight: 1.7 }}>No accounts yet. Add one in Settings, Your trading, Prop Firm Accounts. Use a nickname only.</div></Card>
+        ) : acctStats.map(({ a, n, net, dd, worst, overLimitDays, overContracts }) => (
+          <Card key={a.id} title={`🏦 ${a.nickname || "Account"}`}>
+            <StatRow label="Trades" val={n} />
+            <StatRow label="Net P&L" val={fmtDollar(net)} color={net >= 0 ? C.accent : C.loss} />
+            {parseFloat(a.profitTarget) > 0 && <StatRow label="Progress to profit target" val={`${fmtDollar(net)} of $${a.profitTarget}`} />}
+            <StatRow label="Worst day" val={fmtDollar(worst)} color={worst < 0 ? C.loss : C.text} />
+            <StatRow label="Biggest drop from a peak" val={fmtDollar(-dd)} color={parseFloat(a.maxDrawdown) > 0 && dd >= parseFloat(a.maxDrawdown) ? C.loss : C.text} />
+            {parseFloat(a.maxDrawdown) > 0 && dd >= parseFloat(a.maxDrawdown) && <div style={{ fontSize: 12, color: C.loss, padding: "8px 0" }}>⚠ That is past this account's max drawdown of ${a.maxDrawdown}.</div>}
+            {overLimitDays.length > 0 && <div style={{ fontSize: 12, color: C.loss, padding: "8px 0" }}>⚠ Days at or past the daily loss limit: {overLimitDays.join(", ")}</div>}
+            {overContracts > 0 && <div style={{ fontSize: 12, color: C.loss, padding: "8px 0" }}>⚠ {overContracts} trade{overContracts === 1 ? "" : "s"} above the max of {a.maxContracts} contracts.</div>}
+            <div style={{ fontSize: 11, color: C.muted, marginTop: 8 }}>Drawdown here is measured from your best point in this journal, not from the firm's own rules. Check the firm's rules for how it measures.</div>
+          </Card>
+        ))}
       </div>
     ),
 
@@ -3470,6 +3621,34 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
         </div>
       </CollapsibleSection>
 
+      {/* Prop accounts */}
+      <CollapsibleSection title="🏦 Prop Firm Accounts (optional)" defaultOpen={false}>
+        <div style={{ fontSize: 12, color: C.muted, marginBottom: 12, lineHeight: 1.6 }}>
+          Give each account a nickname and its limits. Use a nickname only. Never type the account number. Trades can be tagged to an account, and Analytics, Accounts shows how each one is doing against its limits after you trade.
+        </div>
+        {(local.propAccounts || []).map((a, i) => {
+          const upd = (k, v) => set("propAccounts", (local.propAccounts || []).map((r, j) => j === i ? { ...r, [k]: v } : r));
+          return (
+            <div key={a.id} style={{ border: `1px solid ${C.border}`, borderRadius: 10, padding: 12, marginBottom: 10 }}>
+              <div style={{ display: "flex", gap: 8, marginBottom: 8 }}>
+                <input value={a.nickname} onChange={e => upd("nickname", e.target.value)} placeholder="Nickname, for example Lucid 50k" style={{ ...inputStyle, flex: 1, fontWeight: 700 }} />
+                <button onClick={() => { if (window.confirm(`Remove the account "${a.nickname || "Account"}"? Trades tagged to it keep their tag but it will no longer show a name.`)) set("propAccounts", (local.propAccounts || []).filter((_, j) => j !== i)); }}
+                  style={{ background: "transparent", border: `1px solid ${C.border}`, color: C.muted, borderRadius: 6, padding: "6px 10px", cursor: "pointer", fontFamily: "inherit" }}>✕</button>
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                {[["dailyLossLimit", "Daily loss limit $"], ["maxDrawdown", "Max drawdown $"], ["profitTarget", "Profit target $"], ["maxContracts", "Max contracts"]].map(([k, label]) => (
+                  <label key={k} style={{ fontSize: 11, color: C.muted }}>{label}
+                    <input type="number" min="0" value={a[k] ?? ""} onChange={e => upd(k, e.target.value)} style={{ ...inputStyle, marginTop: 4, fontFamily: "'DM Mono',monospace" }} />
+                  </label>
+                ))}
+              </div>
+            </div>
+          );
+        })}
+        <button onClick={() => set("propAccounts", [...(local.propAccounts || []), { id: "a" + Date.now(), nickname: "", dailyLossLimit: "", maxDrawdown: "", profitTarget: "", maxContracts: "" }])}
+          style={{ background: "transparent", border: `1px solid ${C.accent}`, color: C.accent, borderRadius: 8, padding: "8px 14px", cursor: "pointer", fontFamily: "inherit", fontWeight: 600, fontSize: 12 }}>+ Add account</button>
+      </CollapsibleSection>
+
       {/* Default Lot Sizes */}
       <div style={{ fontSize: 13, color: C.muted, marginBottom: 14, lineHeight: 1.6 }}>
         Default lot sizes — pre-fill the lot size field when logging a new trade.
@@ -3912,6 +4091,13 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
         <div style={{ fontSize: 11, color: C.accent, textTransform: "uppercase", letterSpacing: 2, fontWeight: 700 }}>This app</div>
         <div style={{ fontSize: 12, color: C.muted, marginTop: 3 }}>Look and backups.</div>
       </div>
+
+      <CollapsibleSection title="🚦 Start Screen" defaultOpen={false}>
+        <label style={{ display: "flex", gap: 10, alignItems: "center", fontSize: 14, cursor: "pointer" }}>
+          <input type="checkbox" checked={local.startScreen !== false} onChange={e => set("startScreen", e.target.checked)} />
+          Show the start screen when I open the app (Pre-trade reminder or Open journal)
+        </label>
+      </CollapsibleSection>
 
       {/* Appearance */}
       <CollapsibleSection title="🎨 Appearance" defaultOpen={true}>
@@ -7435,6 +7621,7 @@ const DEFAULT_SETTINGS = {
   defaultUS30Lots: 10, defaultXAULots: 0.20,
   futuresContracts: DEFAULT_FUTURES, defaultFuturesContracts: 1,
   mistakeTags: WRONG_CHIPS, retiredTags: [],
+  propAccounts: [], lastAccountId: "", startScreen: true,
   exitAfterOptions: EXIT_AFTER_DEFAULT, exitWhyOptions: EXIT_WHY_DEFAULT, debriefPicks: DEBRIEF_PICKS_DEFAULT,
   anthropicApiKey: "", geminiApiKey: "", aiProvider: "gemini",
   tradingPlanText: EMBEDDED_PLAN_TEXT, tradingPlanName: 'Final_Revised_Trading_Plan.pdf',
@@ -7524,6 +7711,7 @@ function ErrorLogModal({ errors, onClose, onClear }) {
 
 function App() {
   const [view, setView] = useState("calendar");
+  const [showStart, setShowStart] = useState(true);
   const [entries, setEntries] = useState([]);
   const [loaded, setLoaded] = useState(false);
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
@@ -7737,6 +7925,7 @@ function App() {
       snapshotRules: settings.disciplineRules ? [...settings.disciplineRules] : [],
     };
     setEntries(p => [...p, entryWithRules]);
+    if (e.accountId && e.accountId !== settings.lastAccountId) saveSettings({ ...settings, lastAccountId: e.accountId });
     setView("calendar");
     fetchAndCacheCandles(e.instrument, e.dateTime);
     if (_supaSettings.url && _supaSettings.key) {
@@ -7870,6 +8059,7 @@ function App() {
       fontFamily: "'DM Sans', 'Segoe UI', sans-serif",
       paddingBottom: phone && view !== "new" ? 72 : 0, // room for the bottom tab bar
     }}>
+      {showStart && loaded && settings.startScreen !== false && <StartScreen settings={settings} onOpen={() => setShowStart(false)} />}
       <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;600;700&display=swap" rel="stylesheet"/>
       <style>{`
         *, *::before, *::after { box-sizing: border-box; }
