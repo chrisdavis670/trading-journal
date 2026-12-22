@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.42
+- Replay is greyed out for futures trades (there is no futures candle data yet). Hover text points to the TradingView button. CFD trades such as US30 replay as before.
+
 ## 1.3.41
 - New "↗ TradingView" button on each Log ticket, next to Replay. It opens the trade's contract in your browser (your saved layout for that market if you saved one).
 - The Replay screen also has a "↗ TradingView" button in the top bar, so it no longer depends on the chart state.

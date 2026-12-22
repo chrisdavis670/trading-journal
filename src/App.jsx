@@ -3480,10 +3480,10 @@ TRADE:
                     borderRadius: 6, padding: "6px 12px", cursor: "pointer", fontSize: 11,
                     fontFamily: "inherit", whiteSpace: "nowrap",
                   }}>⚡ Suggest</button>
-                  <button onClick={ev => {ev.stopPropagation(); setReplayEntry(entry);}} style={{
+                  <button onClick={ev => {ev.stopPropagation(); if (!isFuturesTrade(entry)) setReplayEntry(entry);}} disabled={isFuturesTrade(entry)} title={isFuturesTrade(entry) ? NO_FUTURES_REPLAY : "Replay this trade"} style={{
                     background: "transparent", color: "#3b82f6", border: `1px solid #3b82f644`,
-                    borderRadius: 6, padding: "6px 12px", cursor: "pointer", fontSize: 11,
-                    fontFamily: "inherit", whiteSpace: "nowrap",
+                    borderRadius: 6, padding: "6px 12px", cursor: isFuturesTrade(entry) ? "not-allowed" : "pointer", fontSize: 11,
+                    fontFamily: "inherit", whiteSpace: "nowrap", opacity: isFuturesTrade(entry) ? 0.35 : 1,
                   }}>📈 Replay</button>
                   <button onClick={ev => {ev.stopPropagation(); openTradeOnTradingView(entry, settings);}} title="Open this trade's contract on TradingView" style={{
                     background: "transparent", color: "#3b82f6", border: `1px solid #3b82f644`,
@@ -5322,7 +5322,7 @@ function DayModal({ dayKey, dayEntries, settings, onClose, onDelete }) {
                 )}
 
                 <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
-                  <button onClick={() => setDayReplay(e)} style={{ background: "transparent", color: "#3b82f6", border: "1px solid #3b82f644", borderRadius: 6, padding: "5px 12px", cursor: "pointer", fontSize: 11 }}>📈 Replay</button>
+                  <button onClick={() => { if (!isFuturesTrade(e)) setDayReplay(e); }} disabled={isFuturesTrade(e)} title={isFuturesTrade(e) ? NO_FUTURES_REPLAY : "Replay this trade"} style={{ background: "transparent", color: "#3b82f6", border: "1px solid #3b82f644", borderRadius: 6, padding: "5px 12px", cursor: isFuturesTrade(e) ? "not-allowed" : "pointer", fontSize: 11, opacity: isFuturesTrade(e) ? 0.35 : 1 }}>📈 Replay</button>
                   <button onClick={() => exportTradePDF(e)} style={{ background: "transparent", color: C.muted, border: `1px solid ${C.border}`, borderRadius: 6, padding: "5px 12px", cursor: "pointer", fontSize: 11 }}>PDF</button>
                   <button onClick={() => { if (window.confirm("Delete this trade?")) { onDelete(e.id); } }} style={{ background: "transparent", color: C.loss, border: `1px solid ${C.loss}44`, borderRadius: 6, padding: "5px 12px", cursor: "pointer", fontSize: 11 }}>✕ Delete</button>
                 </div>
@@ -5440,6 +5440,9 @@ const TF_OPTIONS = [
 
 // Open a trade on TradingView in the browser. Uses the chart link saved for that market in Settings (Chart URLs for Replay)
 // with the symbol swapped to the trade's own contract; with no link saved it opens a plain chart of that contract.
+// Candle replay has no futures data source yet (Oanda is CFD only), so futures trades get a greyed Replay button.
+const NO_FUTURES_REPLAY = "No candle data for futures yet. Use the TradingView button.";
+const isFuturesTrade = e => !!futureInfo(e?.instrument);
 function openTradeOnTradingView(e, settings) {
   const symbol = toTVSymbol(e.contract || e.instrument);   // exact contract (MYMH7 -> MYMH2027) when imported, otherwise the continuous chart
   const urls = settings?.chartUrls || {};
@@ -6333,10 +6336,10 @@ function TradeDetailModal({ entry: e, settings, onClose, onSuggest, onViewPlan, 
 
           {/* Actions */}
           <div style={{ display:"flex", gap:8, marginTop:20, flexWrap:"wrap" }}>
-            <button onClick={() => setShowReplay(true)} style={{
+            <button onClick={() => { if (!isFuturesTrade(e)) setShowReplay(true); }} disabled={isFuturesTrade(e)} title={isFuturesTrade(e) ? NO_FUTURES_REPLAY : "Replay this trade"} style={{
               flex:1, background:"transparent", color:"#3b82f6", border:`1px solid #3b82f644`,
-              borderRadius:8, padding:"10px 0", fontWeight:700, fontSize:13,
-              cursor:"pointer", fontFamily:"inherit" }}>📈 Replay</button>
+              borderRadius:8, padding:"10px 0", fontWeight:700, fontSize:13, opacity: isFuturesTrade(e) ? 0.35 : 1,
+              cursor: isFuturesTrade(e) ? "not-allowed" : "pointer", fontFamily:"inherit" }}>📈 Replay</button>
             <button onClick={()=>{onSuggest(e);onClose();}} style={{
               flex:1, background:C.accentDim, color:C.accent, border:`1px solid ${C.accent}44`,
               borderRadius:8, padding:"10px 0", fontWeight:700, fontSize:13,
