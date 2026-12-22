@@ -2981,7 +2981,7 @@ function Analytics({ entries: allEntries, settings, onDrillDown }) {
 }
 
 // ── TRADE LOG ─────────────────────────────────────────────────────────────────
-function TradeLog({ entries: allLogEntries, onDelete, onEditEntry, settings, filterDay, onClearFilter, onViewPlan, analyticsFilter, onClearAnalyticsFilter }) {
+function TradeLog({ initialAcct, entries: allLogEntries, onDelete, onEditEntry, settings, filterDay, onClearFilter, onViewPlan, analyticsFilter, onClearAnalyticsFilter }) {
   const [lightbox, setLightbox] = useState(null);
   const [suggestionModal, setSuggestionModal] = useState(null);
   const [replayEntry, setReplayEntry] = useState(null);
@@ -2989,7 +2989,7 @@ function TradeLog({ entries: allLogEntries, onDelete, onEditEntry, settings, fil
   const [dateTo, setDateTo] = useState("");
   const [deleteConfirm, setDeleteConfirm] = useState(null);
   const [showDebrief, setShowDebrief] = useState(false);
-  const [logAcct, setLogAcct] = useState("all");
+  const [logAcct, setLogAcct] = useState(initialAcct || "all");
   const logAccounts = settings?.propAccounts || [];
   const entries = logAcct === "all" ? allLogEntries : allLogEntries.filter(e => (logAcct === "none" ? !e.accountId : e.accountId === logAcct));
 
@@ -3367,6 +3367,11 @@ TRADE:
                     borderRadius: 4, padding: "2px 10px", fontSize: 11, fontWeight: 700,
                     fontFamily: "'DM Mono', monospace", letterSpacing: 1, minWidth: 46, textAlign: "center",
                   }}>{entry.result||"—"}</div>
+                  {entry.exitType && String(entry.exitType).split(" + ").map(k => {
+                    const nice = { "Stop in profit": "SL+ (stop moved into profit)", "SL": "SL hit", "TP": "TP hit", "SL moved": "SL moved", "Manual exit": "Manual exit" }[k] || k;
+                    const col = k === "Stop in profit" ? C.accent : k === "SL" ? C.loss : k === "TP" ? C.accent : C.muted;
+                    return <span key={k} style={{ fontSize: 10, fontWeight: 700, color: col, border: `1px solid ${col}`, borderRadius: 4, padding: "2px 7px", fontFamily: "'DM Mono', monospace", whiteSpace: "nowrap" }}>{nice}</span>;
+                  })}
 
                   <div>
                     <div style={{ fontSize: 14, fontWeight: 600 }}>{entry.instrument||"—"}</div>
@@ -4896,9 +4901,10 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
 }
 
 // ── CALENDAR VIEW ─────────────────────────────────────────────────────────────
-function CalendarView({ entries: allEntries, settings, onSelectDay, onSelectWeek }) {
+function CalendarView({ entries: allEntries, settings, onSelectDay, onSelectWeek, initialAcct, onAcctChange }) {
   const now = new Date();
-  const [acct, setAcct] = useState("all");
+  const [acct, setAcctRaw] = useState(initialAcct || "all");
+  const setAcct = v => { setAcctRaw(v); if (onAcctChange) onAcctChange(v); };
   const accountsList = settings?.propAccounts || [];
   const entries = acct === "all" ? allEntries : allEntries.filter(e => (acct === "none" ? !e.accountId : e.accountId === acct));
   const selAcct = accountsList.find(a => a.id === acct);
@@ -5081,7 +5087,7 @@ function CalendarView({ entries: allEntries, settings, onSelectDay, onSelectWeek
 
               return (
                 <div key={di}
-                  onClick={() => onSelectDay(key, dayEntries)}
+                  onClick={() => onSelectDay(key, dayEntries, acct)}
                   style={{
                     background: dayEntries.length ? tileColor(pnl) : C.panel,
                     border: `1px solid ${isToday ? C.accent : C.border}`,
@@ -8573,6 +8579,8 @@ function App() {
   const [candleCache, setCandleCache] = useState({}); // { "INSTRUMENT_YYYY-MM-DD": { m1, m5, m15, h1 } }
   const candleCacheRef = useRef({});
   const [filterDay, setFilterDay] = useState(null);
+  const [calAcctKeep, setCalAcctKeep] = useState("all");   // the account picked on the calendar, kept when you open a day
+  const [logAcctKeep, setLogAcctKeep] = useState("all");
   const [analyticsFilter, setAnalyticsFilter] = useState(null); // { label, ids }
   const [planViewerOpen, setPlanViewerOpen] = useState(false);
   const [weekModal, setWeekModal] = useState(null);
@@ -8945,7 +8953,7 @@ function App() {
               {NAV_TABS.map(([v, , label]) => {
                 const active = view === v;
                 return (
-                  <button key={v} onClick={() => { if (v === "errors") { setShowErrorLog(true); return; } setView(v); if (v !== "log") setFilterDay(null); }}
+                  <button key={v} onClick={() => { if (v === "errors") { setShowErrorLog(true); return; } setView(v); if (v !== "log") setFilterDay(null); else if (!filterDay) setLogAcctKeep("all"); }}
                     style={{ background: active ? C.accentDim : "transparent", color: active ? C.accent : C.muted, border: "none", borderRadius: 8,
                       padding: compact ? "7px 8px" : "7px 12px", fontSize: 13, fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap", fontFamily: "inherit", flexShrink: 0 }}>
                     {label}{v === "errors" && errorLog.length > 0 && <span style={{ display: "inline-block", width: 7, height: 7, borderRadius: 4, background: C.loss, marginLeft: 5, verticalAlign: "middle" }} />}
@@ -9026,9 +9034,9 @@ function App() {
       <div className="tj-main" style={{ padding: "20px 16px", maxWidth: 1040, margin: "0 auto" }}>
         {view === "new"       && <EntryForm onSave={saveEntry} onCancel={() => setView("calendar")} settings={settings} entries={entries} />}
         {view === "edit"      && editingEntry && <EntryForm onSave={updateEntry} onCancel={() => { setEditingEntry(null); setView("log"); }} settings={settings} initialEntry={editingEntry} entries={entries} />}
-        {view === "calendar"  && <CalendarView entries={entries} settings={settings} onSelectDay={(key) => { setFilterDay(key); setView("log"); }} onSelectWeek={(start, end, wEntries) => setWeekModal({ weekStart: start, weekEnd: end, weekEntries: wEntries })} />}
-        {view === "log"       && <TradeLog entries={entries} onEditEntry={(e) => { setEditingEntry(e); setView("edit"); }} onDelete={deleteEntry} settings={settings} filterDay={filterDay} onClearFilter={() => { setFilterDay(null); setAnalyticsFilter(null); setView("calendar"); }} onViewPlan={() => setPlanViewerOpen(true)} analyticsFilter={analyticsFilter} onClearAnalyticsFilter={() => { setAnalyticsFilter(null); setView("analytics"); }} />}
-        {view === "analytics" && <Analytics entries={entries} settings={settings} onDrillDown={(filter) => { setAnalyticsFilter(filter); setFilterDay(null); setView("log"); }} />}
+        {view === "calendar"  && <CalendarView entries={entries} settings={settings} initialAcct={calAcctKeep} onAcctChange={setCalAcctKeep} onSelectDay={(key, _d, acct) => { setFilterDay(key); setLogAcctKeep(acct || "all"); setView("log"); }} onSelectWeek={(start, end, wEntries) => setWeekModal({ weekStart: start, weekEnd: end, weekEntries: wEntries })} />}
+        {view === "log"       && <TradeLog key={logAcctKeep + (filterDay || "")} initialAcct={logAcctKeep} entries={entries} onEditEntry={(e) => { setEditingEntry(e); setView("edit"); }} onDelete={deleteEntry} settings={settings} filterDay={filterDay} onClearFilter={() => { setFilterDay(null); setAnalyticsFilter(null); setView("calendar"); }} onViewPlan={() => setPlanViewerOpen(true)} analyticsFilter={analyticsFilter} onClearAnalyticsFilter={() => { setAnalyticsFilter(null); setView("analytics"); }} />}
+        {view === "analytics" && <Analytics entries={entries} settings={settings} onDrillDown={(filter) => { setAnalyticsFilter(filter); setFilterDay(null); setLogAcctKeep("all"); setView("log"); }} />}
         {view === "accounts"     && <AccountsView entries={entries} settings={settings} />}
         {view === "psychology"   && <PsychologyView entries={entries} settings={settings} />}
         {view === "settings"      && <SettingsView settings={settings} onSave={saveSettingsWithAlert} onSaveSilent={saveSettings} entries={entries} onRestore={restoreBackup} />}
@@ -9163,7 +9171,7 @@ function App() {
           {NAV_TABS.map(([v, , label]) => {
             const active = view === v;
             return (
-              <button key={v} onClick={() => { if (v === "errors") { setShowErrorLog(true); return; } setView(v); if (v !== "log") setFilterDay(null); }} style={{
+              <button key={v} onClick={() => { if (v === "errors") { setShowErrorLog(true); return; } setView(v); if (v !== "log") setFilterDay(null); else if (!filterDay) setLogAcctKeep("all"); }} style={{
                 flex: 1, minWidth: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 3,
                 background: "transparent", border: "none", cursor: "pointer", padding: "8px 0", fontFamily: "inherit",
                 color: active ? C.accent : C.muted, fontSize: 10, fontWeight: 600,

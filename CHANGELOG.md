@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.37
+- Clicking a calendar day with one account picked now opens only that account's trades in the Log. Going back to the calendar keeps the account.
+- The Log shows how each imported trade ended: "SL+ (stop moved into profit)", "SL hit", "TP hit", "SL moved", "Manual exit".
+
 ## 1.3.36
 - Each open account in Settings has a "Done" button at the bottom that closes it (changes were already saved as you type). "Hide" at the top still works.
 
