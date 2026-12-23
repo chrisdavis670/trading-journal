@@ -8586,7 +8586,7 @@ function App() {
   async function syncNow(manual) {
     if (!supaReady()) { if (manual) showToast("Add your Supabase address and key in Settings, Cloud Sync", true); return; }
     if (!_supaSettings.session) { setSyncStatus("signin"); if (manual) showToast("Sign in first: Settings, Cloud Sync, Your sign in", true); return; }
-    if (syncBusy.current) return;
+    if (syncBusy.current) { resyncSoon.current = true; return; }       // busy: run again right after
     syncBusy.current = true; setSyncStatus("syncing");
     let readIds = [];
     try {
@@ -8599,7 +8599,7 @@ function App() {
       if (entriesLive.current === snap) {
         const next = r.entries.map(normaliseEntry);
         const same = next.length === snap.length && next.every((e, i) => e === snap[i]);
-        if (!same) setEntries(next);
+        if (!same) { fromSync.current = true; setEntries(next); }
       } else resyncSoon.current = true;              // you edited while syncing: run again in a moment
       const patch = {};
       if (r.settings) Object.assign(patch, r.settings);
@@ -8627,6 +8627,14 @@ function App() {
     }
   }
   const syncNowRef = useRef(syncNow); syncNowRef.current = syncNow;
+  const fromSync = useRef(false);
+  // Any edit, save or delete you make is sent a few seconds later, so the other devices can pick it up.
+  useEffect(() => {
+    if (!loaded) return;
+    if (fromSync.current) { fromSync.current = false; return; }       // this change came from a sync: do not sync again
+    const t = setTimeout(() => syncNowRef.current(false), 4000);
+    return () => clearTimeout(t);
+  }, [entries, loaded]);
   useEffect(() => {
     if (!loaded) return;
     const first = setTimeout(() => syncNowRef.current(false), 600);
