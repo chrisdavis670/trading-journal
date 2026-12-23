@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.52
+- Desktop: automatic safety copies of your settings (accounts, fees, rules). One per day, plus one whenever a save would remove accounts, chart links or dollars-per-point values. Folder: `%APPDATA%\trading-journal\settings_backups` (newest 25 kept).
+
 ## 1.3.51
 - Fix: settings sync could overwrite your real settings (trading accounts, dollars per point, chart links) with a new phone's empty ones. Now: typing a Supabase key or password no longer counts as a settings change; a device that has never compared settings with the cloud takes the cloud's if it has none of its own, and asks you if both have settings; the cloud keeps one undo copy of whatever it replaces; new button "Use this device's settings everywhere" in Settings, Cloud Sync.
 - Existing trades and screenshots were never affected.

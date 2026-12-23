@@ -123,7 +123,30 @@ function readSettings() {
   try { if (fs.existsSync(SETTINGS_FILE)) return JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); } catch {}
   return null;
 }
-function writeSettings(s) { fs.writeFileSync(SETTINGS_FILE, JSON.stringify(s, null, 2)); }
+// Safety copies of the settings file (accounts, fees, rules): one per day, plus one whenever a save would shrink the account list.
+// They live next to the settings file in the "settings_backups" folder; the newest 25 are kept.
+const SETTINGS_BACKUP_DIR = path.join(app.getPath('userData'), 'settings_backups');
+function backupSettingsBeforeWrite(next) {
+  try {
+    if (!fs.existsSync(SETTINGS_FILE)) return;
+    const old = fs.readFileSync(SETTINGS_FILE, 'utf8');
+    if (!old || old.length < 3) return;
+    fs.mkdirSync(SETTINGS_BACKUP_DIR, { recursive: true });
+    const day = new Date().toISOString().slice(0, 10);
+    const daily = path.join(SETTINGS_BACKUP_DIR, `journal_settings_${day}.json`);
+    if (!fs.existsSync(daily)) fs.writeFileSync(daily, old);
+    let shrink = false;
+    try {
+      const o = JSON.parse(old);
+      const count = x => (Array.isArray(x && x.propAccounts) ? x.propAccounts.length : 0) + Object.keys((x && x.customPipValues) || {}).length + Object.keys((x && x.chartUrls) || {}).length;
+      shrink = count(o) > count(next);
+    } catch {}
+    if (shrink) fs.writeFileSync(path.join(SETTINGS_BACKUP_DIR, `journal_settings_before_change_${Date.now()}.json`), old);
+    const files = fs.readdirSync(SETTINGS_BACKUP_DIR).filter(f => f.endsWith('.json')).sort();
+    files.slice(0, Math.max(0, files.length - 25)).forEach(f => { try { fs.unlinkSync(path.join(SETTINGS_BACKUP_DIR, f)); } catch {} });
+  } catch {}
+}
+function writeSettings(s) { backupSettingsBeforeWrite(s); fs.writeFileSync(SETTINGS_FILE, JSON.stringify(s, null, 2)); }
 
 function readPDF() {
   try { if (fs.existsSync(PDF_FILE)) return fs.readFileSync(PDF_FILE, 'utf8'); } catch {}
