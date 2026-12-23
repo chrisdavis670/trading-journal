@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.55
+- Each account can now have its own "Dollars per point per 1 lot, index CFDs like US30". Tag a trade to that account and it is priced that way, whether imported or typed by hand. Empty means use Settings, Dollars per point. An imported broker profit still wins.
+
 ## 1.3.54
 - Trades imported with the broker's own profit (for example Plexy) now always use that exact profit, whatever dollars-per-point value is set. Prop trades without a broker profit still use the dollars-per-point settings, so a live account and a prop account can price a lot differently.
 

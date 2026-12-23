@@ -3441,6 +3441,10 @@ function setAccountCfg(list) { const m = {}; (list || []).forEach(a => { m[a.id]
 function roundCents(x) { return isFinite(x) ? Math.sign(x) * Math.round(Math.abs(x) * 100 + 1e-7) / 100 : x; }
 function entryDollars(e, pts) {
   let base = pointsToDollars(pts, e.instrument, e.lotSize);
+  // An account can price index CFD lots its own way (a live broker's lot is not a prop firm's lot).
+  const ac = ACCOUNT_CFG[e.accountId];
+  const ipp = ac ? parseFloat(ac.indexPerPt) : 0;
+  if (ipp > 0 && INDICES.has(e.instrument)) base = parseFloat(pts) * (parseFloat(e.lotSize) || 0) * ipp;
   // If the broker's own file gave the profit, that is the real number (different brokers and account types price a "lot" differently): use it exactly.
   const bp = parseFloat(e.brokerPnl);
   if (isFinite(bp)) base = bp - futuresFee(e.instrument, parseFloat(e.lotSize) || 0);
@@ -4136,6 +4140,9 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore, sync
                     <input type="number" value={a.ddLockOffset ?? ""} onChange={e => upd("ddLockOffset", e.target.value)} placeholder="100" style={{ ...inputStyle, marginTop: 4, fontFamily: "'DM Mono',monospace" }} />
                   </label>
                 ) : <div />}
+                <label style={{ fontSize: 11, color: C.muted }}>Dollars per point per 1 lot, index CFDs like US30 (optional)
+                  <input type="number" min="0" step="any" value={a.indexPerPt ?? ""} onChange={e => upd("indexPerPt", e.target.value)} placeholder="leave empty to use Settings, Dollars per point" style={{ ...inputStyle, marginTop: 4, fontFamily: "'DM Mono',monospace" }} />
+                </label>
                 <label style={{ fontSize: 11, color: C.muted }}>Count trades from (optional)
                   <input type="date" value={a.startDate || ""} onChange={e => upd("startDate", e.target.value)} style={{ ...inputStyle, marginTop: 4 }} />
                 </label>
