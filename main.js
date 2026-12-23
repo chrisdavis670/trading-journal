@@ -117,7 +117,19 @@ function readData() {
   try { if (fs.existsSync(DATA_FILE)) return JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')); } catch {}
   return [];
 }
-function writeData(entries) { fs.writeFileSync(DATA_FILE, JSON.stringify(entries, null, 2)); }
+// One safety copy of the trades file per day (newest 7 kept), taken just before the first save of the day.
+const DATA_BACKUP_DIR = path.join(app.getPath('userData'), 'data_backups');
+function backupDataBeforeWrite() {
+  try {
+    if (!fs.existsSync(DATA_FILE)) return;
+    fs.mkdirSync(DATA_BACKUP_DIR, { recursive: true });
+    const daily = path.join(DATA_BACKUP_DIR, `journal_entries_${new Date().toISOString().slice(0, 10)}.json`);
+    if (!fs.existsSync(daily)) fs.copyFileSync(DATA_FILE, daily);
+    const files = fs.readdirSync(DATA_BACKUP_DIR).filter(f => f.endsWith('.json')).sort();
+    files.slice(0, Math.max(0, files.length - 7)).forEach(f => { try { fs.unlinkSync(path.join(DATA_BACKUP_DIR, f)); } catch {} });
+  } catch {}
+}
+function writeData(entries) { backupDataBeforeWrite(); fs.writeFileSync(DATA_FILE, JSON.stringify(entries, null, 2)); }
 
 function readSettings() {
   try { if (fs.existsSync(SETTINGS_FILE)) return JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); } catch {}

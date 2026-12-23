@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.56
+- Settings, Cloud Sync: new button "Use the cloud's settings on this device" (the safe way for a second PC to take your settings).
+- Desktop: one automatic safety copy of the trades file per day (newest 7 kept) in `%APPDATA%\trading-journal\data_backups`.
+
 ## 1.3.55
 - Each account can now have its own "Dollars per point per 1 lot, index CFDs like US30". Tag a trade to that account and it is priced that way, whether imported or typed by hand. Empty means use Settings, Dollars per point. An imported broker profit still wins.
 

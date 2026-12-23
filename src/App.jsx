@@ -27,7 +27,7 @@ function notify(msg) {
 let _supaSettings = { url: "", key: "", session: null };
 let _supaOnSession = null;
 function supaCtx() {
-  const ctx = { url: String(_supaSettings.url || "").replace(/\/+$/, ""), anon: _supaSettings.key, session: _supaSettings.session || null, forceSettings: !!_supaSettings.forceSettings };
+  const ctx = { url: String(_supaSettings.url || "").replace(/\/+$/, ""), anon: _supaSettings.key, session: _supaSettings.session || null, forceSettings: _supaSettings.forceSettings || false };
   ctx.onSession = s => { _supaSettings.session = s; if (_supaOnSession) _supaOnSession(s); };
   return ctx;
 }
@@ -3923,6 +3923,7 @@ function SupaLogin({ settings, sync, url, anon }) {
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <button onClick={() => sync.syncNow(true)} style={btn}>↻ Sync now</button>
             <button onClick={() => sync.pushMySettings()} title="Makes this device's settings the master copy for every device" style={{ ...btn, color: C.muted, border: `1px solid ${C.border}` }}>Use this device's settings everywhere</button>
+            <button onClick={() => sync.pullCloudSettings()} title="Takes the settings saved in the cloud and applies them here" style={{ ...btn, color: C.muted, border: `1px solid ${C.border}` }}>Use the cloud's settings on this device</button>
             <button onClick={() => sync.signOut()} style={{ ...btn, color: C.muted, border: `1px solid ${C.border}` }}>Sign out</button>
           </div>
         </div>
@@ -8629,6 +8630,11 @@ function App() {
     _supaSettings.forceSettings = true;
     try { await syncNow(true); } finally { _supaSettings.forceSettings = false; }
   }
+  async function pullCloudSettings() {
+    if (!window.confirm("Replace THIS device's settings (accounts, fees, rules, chart links) with the ones saved in the cloud? Your trades are not affected. The desktop app keeps a safety copy of the settings it replaces.")) return;
+    _supaSettings.forceSettings = "pull";
+    try { await syncNow(true); } finally { _supaSettings.forceSettings = false; }
+  }
   function supaSignOut() { _supaSettings.session = null; saveSettingsQuiet({ supabaseSession: null }); setSyncStatus("idle"); showToast("Signed out of cloud sync"); }
   _supaOnSession = s => saveSettingsQuiet({ supabaseSession: s });
 
@@ -8980,7 +8986,7 @@ function App() {
         {view === "analytics" && <Analytics entries={entries} settings={settings} onDrillDown={(filter) => { setAnalyticsFilter(filter); setFilterDay(null); setLogAcctKeep("all"); setView("log"); }} />}
         {view === "accounts"     && <AccountsView entries={entries} settings={settings} />}
         {view === "psychology"   && <PsychologyView entries={entries} settings={settings} />}
-        {view === "settings"      && <SettingsView settings={settings} onSave={saveSettingsWithAlert} onSaveSilent={saveSettings} entries={entries} onRestore={restoreBackup} onRetag={retagAccount} sync={{ signIn: supaSignIn, signOut: supaSignOut, syncNow, pushMySettings, lastSync: lastSyncState }} />}
+        {view === "settings"      && <SettingsView settings={settings} onSave={saveSettingsWithAlert} onSaveSilent={saveSettings} entries={entries} onRestore={restoreBackup} onRetag={retagAccount} sync={{ signIn: supaSignIn, signOut: supaSignOut, syncNow, pushMySettings, pullCloudSettings, lastSync: lastSyncState }} />}
         {view === "instructions"  && <InstructionsView />}
       </div>
 

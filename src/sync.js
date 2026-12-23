@@ -201,6 +201,7 @@ export function syncableSettings(s) {
 export function planSettings(localSettings, cloudRow, force) {
   const lt = ms(localSettings && localSettings.settingsUpdatedAt);
   if (!cloudRow || !cloudRow.data) return { action: "push" };
+  if (force === "pull") return { action: "pull", data: cloudRow.data, t: ms(cloudRow.data.settingsUpdatedAt) || ms(cloudRow.updated_at) };
   if (force) return { action: "push" };
   // A device that has never exchanged settings with the cloud takes the cloud's: a fresh phone must never overwrite real settings.
   if (!(localSettings && localSettings.syncState && localSettings.syncState.seen)) {
