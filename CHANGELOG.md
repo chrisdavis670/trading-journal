@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.72
+- Log and week-review trade Suggest: the copy-prompt fallback now shows the actual error (err field on suggestionModal) instead of always saying "blocked on this device".
+
 ## 1.3.71
 - Psychology: built-in coaching (src/coaching.js) for the six questionnaire weak points, generated with no AI. coachFacts() adds a "What your journal says" box from the user's own trades (tags, tilt flags, exit answers). Optional per-weak-point AI rewrite (counts toward aiCap). "Write it with AI instead" checkbox appears only when a key exists. Guide: AI features section. Phone: warning-sign rows wrap properly.
 

@@ -2850,7 +2850,7 @@ function TradeLog({ initialAcct, entries: allLogEntries, onDelete, onEditEntry, 
       const text = await getPerTradeSuggestion(entry, settings.tradingPlanText || null, settings.anthropicApiKey, settings.aiProvider, settings.geminiApiKey, entries);
       setSuggestionModal({ entry, text, loading: false });
     } catch(err) {
-      // API call failed (common in iOS Safari due to CORS) — show copy-prompt fallback
+      const reason = String(err && err.message || err || "Unknown problem").replace(/^Error:\s*/, "").slice(0, 300);
       const pts = parseFloat(entry.tradePipCount) || 0;
       const prompt = `Review this trade vs my plan. Be brief and direct — max 4 bullet points total. Format: ✓ what worked, ✗ rule violations, → one key improvement.
 
@@ -2865,7 +2865,7 @@ TRADE:
 - Entry Type: ${entry.entryType || "—"} | Candle reason: ${entry.candleReason || "—"}
 - What went wrong: ${entry.whatWentWrong || "—"}
 - What went right: ${entry.whatWentRight || "—"}`;
-      setSuggestionModal({ entry, text: "__COPY_PROMPT__:" + prompt, loading: false });
+      setSuggestionModal({ entry, text: "__COPY_PROMPT__:" + prompt, loading: false, err: reason });
     }
   }
 
@@ -2940,8 +2940,9 @@ TRADE:
             ) : suggestionModal.text.startsWith("__COPY_PROMPT__:") ? (
               <div>
                 <div style={{ background: "#2a1f00", border: "1px solid #f59e0b44", borderRadius: 8, padding: "12px 14px", marginBottom: 12 }}>
-                  <div style={{ fontSize: 12, color: "#f59e0b", fontWeight: 600, marginBottom: 6 }}>⚠️ Direct AI call blocked on this device</div>
-                  <div style={{ fontSize: 12, color: C.muted, lineHeight: 1.6 }}>Copy the prompt below and paste it into the Claude chat to get your trade review.</div>
+                  <div style={{ fontSize: 12, color: "#f59e0b", fontWeight: 600, marginBottom: 6 }}>⚠️ The AI could not answer</div>
+                  {suggestionModal.err && <div style={{ fontSize: 12, color: C.text, lineHeight: 1.6, marginBottom: 6, wordBreak: "break-word" }}>Reason: {suggestionModal.err}</div>}
+                  <div style={{ fontSize: 12, color: C.muted, lineHeight: 1.6 }}>{/key|403|401|400|permission/i.test(suggestionModal.err || "") ? "Check the key in Settings, Connections, AI Provider on this device. " : ""}You can also copy the prompt below and paste it into the Claude chat.</div>
                 </div>
                 <textarea readOnly value={suggestionModal.text.slice("__COPY_PROMPT__:".length)}
                   style={{ background: C.bg, border: `1px solid ${C.border}`, borderRadius: 8,
@@ -6500,6 +6501,7 @@ function WeekModal({ weekStart, weekEnd, weekEntries, settings, onClose, onDelet
       const text = await getPerTradeSuggestion(entry, settings.tradingPlanText || null, settings.anthropicApiKey, settings.aiProvider, settings.geminiApiKey, weekEntries);
       setSuggestionModal({ entry, text, loading: false });
     } catch(err) {
+      const reason = String(err && err.message || err || "Unknown problem").replace(/^Error:\s*/, "").slice(0, 300);
       const pts = parseFloat(entry.tradePipCount) || 0;
       const prompt = `Review this trade against my plan. Give specific feedback — rule violations, what was done well, one key improvement. Max 5 bullet points.
 
@@ -6511,7 +6513,7 @@ TRADE:
 - Entry: ${entry.entryPrice} | Exit: ${entry.exitPrice} | RR: ${entry.rrRatio ? "1:"+entry.rrRatio : "—"}
 - Points: ${pts} | HTF: ${entry.htfTrend || "—"} | Candle: ${entry.candleReason || "—"}
 - Wrong: ${entry.whatWentWrong || "—"} | Right: ${entry.whatWentRight || "—"}`;
-      setSuggestionModal({ entry, text: "__COPY_PROMPT__:" + prompt, loading: false });
+      setSuggestionModal({ entry, text: "__COPY_PROMPT__:" + prompt, loading: false, err: reason });
     }
   }
 

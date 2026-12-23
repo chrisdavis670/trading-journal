@@ -12,6 +12,9 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.3.72", title: "Clearer AI errors", items: [
+    "When the AI can't answer a trade suggestion, the app now tells you the real reason (for example a bad key or a used-up free limit) instead of just saying it was blocked.",
+  ] },
   { v: "1.3.71", title: "Coaching profile with no AI key", items: [
     "The Psychology coaching profile now builds instantly from coaching that is built into the app. No AI key, no internet, no cost.",
     "Each weak point also shows \"What your journal says\": real numbers from your own trades (for example how many trades were taken right after a loss and what they cost).",
