@@ -6981,13 +6981,25 @@ function InstructionsView() {
 }
 
 // ── AI SUGGESTION HELPERS ────────────────────────────────────────────────────
+const GEMINI_BUSY = /high demand|overloaded|unavailable|try again later|exhausted/i;
 async function callGemini(prompt, apiKey, parts) {
+  try { return await callGeminiOnce(prompt, apiKey, parts); }
+  catch (e) {
+    if (!GEMINI_BUSY.test(String(e.message))) throw e;
+    await new Promise(r => setTimeout(r, 4000));          // busy servers usually clear in seconds: one more try
+    try { return await callGeminiOnce(prompt, apiKey, parts); }
+    catch (e2) { throw new Error(GEMINI_BUSY.test(String(e2.message)) ? "Google's AI is busy right now. Wait a minute and press the button again." : e2.message); }
+  }
+}
+async function callGeminiOnce(prompt, apiKey, parts) {
   // Try models in order until one works for this account
-  const MODELS = [
+  const ALL_MODELS = [
     "gemini-flash-latest",
     "gemini-flash-lite-latest",
     "gemini-2.5-flash",
   ];
+  let lastGood = ""; try { lastGood = localStorage.getItem("gemini_model_ok") || ""; } catch {}
+  const MODELS = lastGood && ALL_MODELS.includes(lastGood) ? [lastGood, ...ALL_MODELS.filter(m => m !== lastGood)] : ALL_MODELS;   // start with the one that worked last time
   const body = parts
     ? JSON.stringify({ contents: [{ parts }] })
     : JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] });
@@ -7002,14 +7014,14 @@ async function callGemini(prompt, apiKey, parts) {
       try { d = JSON.parse(rawText); } catch(e) { continue; }
       if (d.error) {
         lastError = d.error.message || JSON.stringify(d.error);
-        const skipErrors = ["no longer available", "not found for API version", "not supported for generateContent", "deprecated", "invalid model"];
+        const skipErrors = ["no longer available", "not found for API version", "not supported for generateContent", "deprecated", "invalid model", "high demand", "overloaded", "unavailable", "try again later", "resource has been exhausted"];
         if (skipErrors.some(s => lastError.toLowerCase().includes(s.toLowerCase()))) continue;
         throw new Error(lastError);
       }
       const text = d.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (text) return text;
+      if (text) { try { localStorage.setItem("gemini_model_ok", model); } catch {} return text; }
     } catch(e) {
-      const skipErrors = ["no longer available", "not found for API version", "not supported for generateContent", "deprecated", "invalid model"];
+      const skipErrors = ["no longer available", "not found for API version", "not supported for generateContent", "deprecated", "invalid model", "high demand", "overloaded", "unavailable", "try again later", "resource has been exhausted"];
       if (skipErrors.some(s => e.message?.toLowerCase().includes(s.toLowerCase()))) { lastError = e.message; continue; }
       throw e;
     }

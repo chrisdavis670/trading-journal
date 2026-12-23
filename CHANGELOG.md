@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.73
+- Gemini: busy/overloaded errors skip to the next model; whole list retried once after 4 s; friendly "busy" message; last working model remembered (localStorage gemini_model_ok) and tried first.
+
 ## 1.3.72
 - Log and week-review trade Suggest: the copy-prompt fallback now shows the actual error (err field on suggestionModal) instead of always saying "blocked on this device".
 

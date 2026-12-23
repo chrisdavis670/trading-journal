@@ -12,6 +12,10 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.3.73", title: "Gemini AI handles busy times", items: [
+    "If Google's AI says it is busy, the app now tries another Gemini model and waits a few seconds to try again, instead of giving up. If it is still busy you get a plain message to try again in a minute.",
+    "The app remembers which Gemini model worked last and tries it first, so answers come back faster.",
+  ] },
   { v: "1.3.72", title: "Clearer AI errors", items: [
     "When the AI can't answer a trade suggestion, the app now tells you the real reason (for example a bad key or a used-up free limit) instead of just saying it was blocked.",
   ] },
