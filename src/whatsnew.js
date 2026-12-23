@@ -12,6 +12,11 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.3.68", title: "Save your week as a PDF", items: [
+    "Open any week from the Calendar and press \"Save week as PDF\". The report has your totals, each day, the weekly review points, and every trade. Short notes from your Daily Debriefs (grade, bias, how it felt, tomorrow's focus) are included for days that have them.",
+    "Tick \"Hide dollar amounts\" first if you want to share it with a friend or mentor without showing money.",
+    "Phone: the whole month now fits on one screen with no scrolling, and Analytics cards (like Win / Loss) stack neatly instead of getting squeezed.",
+  ] },
   { v: "1.3.67", title: "Restore points", items: [
     "The Windows app now saves a full copy of your trades and settings the first time a new version opens. If an update ever causes a problem, go to Settings, Backup & Restore, Restore points and press Restore.",
     "You can also save a restore point yourself at any time. Restoring saves your current data first, so it can be undone.",

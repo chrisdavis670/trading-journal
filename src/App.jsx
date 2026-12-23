@@ -3,6 +3,7 @@ import { analyze, buildTrades, missingFields, toNewYork, resolvedZone, FIELD_LAB
 import * as Sync from "./sync.js";
 import { WELCOME, RELEASES, newer } from "./whatsnew.js";
 import { SETUP_SQL, STEP_NAMES, runSetup } from "./supasetup.js";
+import { buildWeekReportHtml } from "./weekreport.js";
 import { makeLink, decodeLink, friendlySyncProblem } from "./phonelink.js";
 import QRCode from "qrcode";
 import jsQR from "jsqr";
@@ -1881,6 +1882,7 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
 
 // ── ANALYTICS ─────────────────────────────────────────────────────────────────
 function Analytics({ entries: allEntries, settings, onDrillDown }) {
+  const anNarrow = useMedia("(max-width: 700px)");
   const [sub, setSub] = useState("overview");
   const [acct, setAcct] = useState("all");
   const acctList = settings?.propAccounts || [];
@@ -2235,7 +2237,7 @@ function Analytics({ entries: allEntries, settings, onDrillDown }) {
   const views = {
 
     overview: (
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
+      <div style={{ display: "grid", gridTemplateColumns: anNarrow ? "minmax(0,1fr)" : "1fr 1fr", gap: 14 }}>
         <Card title="Performance Summary" full>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(max(230px, 45%), 1fr))", columnGap: 28, rowGap: 0 }}>
             <StatRow label="Total Trades" val={entries.length} />
@@ -2300,7 +2302,7 @@ function Analytics({ entries: allEntries, settings, onDrillDown }) {
     ),
 
     sessions: (
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
+      <div style={{ display: "grid", gridTemplateColumns: anNarrow ? "minmax(0,1fr)" : "1fr 1fr", gap: 14 }}>
         <Card title="Session Wins vs Losses (click to filter)" full>
           <ResponsiveContainer width="100%" height={240}>
             <BarChart data={sessionData} style={{ cursor: "pointer" }} onClick={(d) => { if (d?.activeLabel) { const sess = d.activeLabel; const fullSess = SESSIONS.find(s => s.replace("/NY Overlap","").replace("New York","NY") === sess) || sess; drillDown(`${sess} trades`, x => x.session === fullSess); } }}>
@@ -2389,9 +2391,9 @@ function Analytics({ entries: allEntries, settings, onDrillDown }) {
     ),
 
     winloss: (
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
+      <div style={{ display: "grid", gridTemplateColumns: anNarrow ? "minmax(0,1fr)" : "1fr 1fr", gap: 14 }}>
         <Card title="Win / Loss Split">
-          <div style={{ display: "flex", alignItems: "center", gap: 24, justifyContent: "center", padding: "10px 0" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: anNarrow ? 12 : 24, justifyContent: "center", padding: "10px 0", flexWrap: "wrap" }}>
             <ResponsiveContainer width={160} height={160}>
               <PieChart>
                 <Pie data={[{ value: wins.length }, { value: losses.length }]} cx="50%" cy="50%" innerRadius={45} outerRadius={70} dataKey="value" strokeWidth={0}>
@@ -2437,7 +2439,7 @@ function Analytics({ entries: allEntries, settings, onDrillDown }) {
     ),
 
     setups: (
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
+      <div style={{ display: "grid", gridTemplateColumns: anNarrow ? "minmax(0,1fr)" : "1fr 1fr", gap: 14 }}>
         {candleData.length > 0 ? (
           <>
             <Card title="Candle Setups — Frequency" full>
@@ -2676,7 +2678,7 @@ function Analytics({ entries: allEntries, settings, onDrillDown }) {
     ),
 
     mistakes: (
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
+      <div style={{ display: "grid", gridTemplateColumns: anNarrow ? "minmax(0,1fr)" : "1fr 1fr", gap: 14 }}>
         <Card title="💸 What each mistake cost" full>
           {tagCost.length > 0 ? (
             <div>
@@ -3202,6 +3204,7 @@ TRADE:
                 border: `1px solid ${entry.result==="WIN" ? C.accent+"44" : C.loss+"44"}`,
                 borderRadius: 10, padding: "16px 20px",
                 display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap",
+                boxSizing: "border-box", maxWidth: "100%", minWidth: 0, overflowWrap: "anywhere",
                 cursor: "pointer",
                 marginLeft: isChildCard ? 20 : 0,
                 borderLeft: isChildCard ? `3px solid ${C.accent}55` : undefined,
@@ -4980,7 +4983,7 @@ function CalendarView({ entries: allEntries, settings, onSelectDay, onSelectWeek
   const [month, setMonth] = useState(now.getMonth()); // 0-indexed
   const narrow = useMedia("(max-width: 900px)");
   const light = resolveTheme() === "light";
-  const calCols = `repeat(7,minmax(0,1fr)) ${narrow ? "52px" : "80px"}`;
+  const calCols = `repeat(7,minmax(0,1fr)) ${narrow ? "40px" : "80px"}`;
   // Goals from Settings (all optional). Loss limits are dollars, targets are points.
   const num = v => { const n = parseFloat(v); return isFinite(n) && n > 0 ? n : 0; };
   const effSettings = settingsForAccount(settings, selAcct, allEntries);
@@ -5087,22 +5090,22 @@ function CalendarView({ entries: allEntries, settings, onSelectDay, onSelectWeek
         </div>
       )}
       {/* Month summary bar */}
-      <div style={{ display: "grid", gridTemplateColumns: narrow ? "repeat(2,minmax(0,1fr))" : "repeat(4,1fr)", gap: narrow ? 8 : 12, marginBottom: narrow ? 16 : 24 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(4,minmax(0,1fr))", gap: narrow ? 4 : 12, marginBottom: narrow ? 8 : 24 }}>
         {[
           { label: "Month P&L", val: fmtDollar(monthPnL), color: monthPnL >= 0 ? C.accent : C.loss },
           { label: "Trades", val: monthEntries.length, color: C.text },
           { label: "Wins", val: monthWins, color: C.accent },
           { label: "Losses", val: monthLosses, color: C.loss },
         ].map(({ label, val, color }) => (
-          <div key={label} style={{ background: C.panel, border: `1px solid ${C.border}`, borderRadius: 8, padding: "14px 18px" }}>
-            <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 6 }}>{label}</div>
-            <div style={{ fontSize: 22, fontWeight: 700, color, fontFamily: "'DM Mono', monospace" }}>{val}</div>
+          <div key={label} style={{ background: C.panel, border: `1px solid ${C.border}`, borderRadius: 8, padding: narrow ? "6px 6px" : "14px 18px", minWidth: 0 }}>
+            <div style={{ fontSize: narrow ? 8 : 10, color: C.muted, textTransform: "uppercase", letterSpacing: narrow ? 0.5 : 2, marginBottom: narrow ? 2 : 6, whiteSpace: "nowrap" }}>{narrow ? label.replace("Month P&L", "Month") : label}</div>
+            <div style={{ fontSize: narrow ? 13 : 22, fontWeight: 700, color, fontFamily: "'DM Mono', monospace", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{narrow && label === "Month P&L" ? fmtDollar(Math.round(monthPnL)).replace(".00", "") : val}</div>
           </div>
         ))}
       </div>
 
       {/* Nav */}
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: narrow ? 6 : 16 }}>
         <button onClick={() => { if (month === 0) { setMonth(11); setYear(y=>y-1); } else setMonth(m=>m-1); }}
           style={{ background: "transparent", color: C.muted, border: `1px solid ${C.border}`, borderRadius: 6, padding: "6px 16px", cursor: "pointer", fontSize: 16 }}>←</button>
         <div style={{ fontWeight: 700, fontSize: 18 }}>{monthName} {year}</div>
@@ -5111,7 +5114,7 @@ function CalendarView({ entries: allEntries, settings, onSelectDay, onSelectWeek
       </div>
 
       {(hasGoals || Object.keys(tiltByDay).length) ? (
-        <div style={{ fontSize: 11, color: C.muted, marginBottom: 10, textAlign: "center" }}>
+        <div style={{ fontSize: 11, color: C.muted, marginBottom: 10, textAlign: "center", display: narrow ? "none" : "block" }}>
           🎯 target reached &nbsp;·&nbsp; 🛑 loss limit reached &nbsp;·&nbsp; ⚠️ tilt or overtrading (see Analytics, Tilt)
         </div>
       ) : null}
@@ -5158,7 +5161,7 @@ function CalendarView({ entries: allEntries, settings, onSelectDay, onSelectWeek
                   style={{
                     background: dayEntries.length ? tileColor(pnl) : C.panel,
                     border: `1px solid ${isToday ? C.accent : C.border}`,
-                    borderRadius: 8, padding: narrow ? "6px 4px" : "10px 8px", minHeight: narrow ? 60 : 80, minWidth: 0, overflow: "hidden",
+                    borderRadius: 8, padding: narrow ? "3px 3px" : "10px 8px", minHeight: narrow ? 46 : 80, minWidth: 0, overflow: "hidden",
                     cursor: "pointer",
                     display: "flex", flexDirection: "column", justifyContent: "space-between",
                     transition: "opacity 0.15s",
@@ -5177,9 +5180,9 @@ function CalendarView({ entries: allEntries, settings, onSelectDay, onSelectWeek
                     )}
                   </div>
                   {dayEntries.length > 0 && (
-                    <div style={{ marginTop: 6 }}>
+                    <div style={{ marginTop: narrow ? 2 : 6 }}>
                       <div style={{ fontSize: narrow ? 9 : 13, fontWeight: 700, fontFamily: "'DM Mono', monospace", color: light ? C.text : "#fff", whiteSpace: "nowrap" }}>
-                        {narrow ? fmtDollar(Math.round(pnl)).replace(".00","") : fmtDollar(pnl)}
+                        {narrow ? (Math.abs(pnl) >= 1000 ? (pnl < 0 ? "-" : "+") + "$" + (Math.abs(pnl) / 1000).toFixed(1) + "k" : fmtDollar(Math.round(pnl)).replace(".00","")) : fmtDollar(pnl)}
                       </div>
                       <div style={{ fontSize: 10, fontFamily: "'DM Mono', monospace", color: light ? C.muted : "rgba(255,255,255,0.7)", marginTop: 2, display: narrow ? "none" : "block" }}>
                         {netPts >= 0 ? "+" : ""}{round2(netPts)} pts
@@ -5202,7 +5205,7 @@ function CalendarView({ entries: allEntries, settings, onSelectDay, onSelectWeek
                   onClick={() => hasWeekTrades && onSelectWeek && onSelectWeek(weekStart, weekEnd, wEntries)}
                   style={{
                     background: C.panel, border: `1px solid ${hasWeekTrades ? C.accent+"33" : C.border}`,
-                    borderRadius: 8, padding: narrow ? "6px 2px" : "10px 8px", minHeight: narrow ? 60 : 72, minWidth: 0, overflow: "hidden",
+                    borderRadius: 8, padding: narrow ? "3px 1px" : "10px 8px", minHeight: narrow ? 46 : 72, minWidth: 0, overflow: "hidden",
                     display: "flex", flexDirection: "column", justifyContent: "center", alignItems: "center",
                     cursor: hasWeekTrades ? "pointer" : "default",
                     transition: "opacity 0.15s",
@@ -5210,7 +5213,7 @@ function CalendarView({ entries: allEntries, settings, onSelectDay, onSelectWeek
                   onMouseEnter={e => { if(hasWeekTrades) e.currentTarget.style.opacity="0.75"; }}
                   onMouseLeave={e => { e.currentTarget.style.opacity="1"; }}
                 >
-                  <div style={{ fontSize: 9, color: C.muted, textTransform: "uppercase", letterSpacing: 1, marginBottom: 4 }}>Week{(() => {
+                  <div style={{ fontSize: 9, color: C.muted, textTransform: "uppercase", letterSpacing: narrow ? 0 : 1, marginBottom: narrow ? 1 : 4 }}>{narrow ? "Wk" : "Week"}{(() => {
                     if (!hasWeekTrades) return "";
                     const wPts = wEntries.reduce((sum, e) => sum + (parseFloat(e.tradePipCount) || 0), 0);
                     const f = goalFlag(weekPnL, wPts, goals.wLoss, goals.wPts);
@@ -5219,7 +5222,7 @@ function CalendarView({ entries: allEntries, settings, onSelectDay, onSelectWeek
                   {hasWeekTrades ? (
                     <>
                       <div style={{ fontSize: narrow ? 9 : 12, fontWeight: 700, fontFamily: "'DM Mono', monospace", color: weekPnL >= 0 ? C.accent : C.loss, textAlign: "center", whiteSpace: "nowrap" }}>
-                        {narrow ? fmtDollar(Math.round(weekPnL)).replace(".00","") : fmtDollar(weekPnL)}
+                        {narrow ? (Math.abs(weekPnL) >= 1000 ? (weekPnL < 0 ? "-" : "+") + "$" + (Math.abs(weekPnL) / 1000).toFixed(1) + "k" : fmtDollar(Math.round(weekPnL)).replace(".00","")) : fmtDollar(weekPnL)}
                       </div>
                       <div style={{ fontSize: 9, color: C.muted, marginTop: 3, display: narrow ? "none" : "block" }}>tap to review</div>
                     </>
@@ -6461,6 +6464,19 @@ function WeekModal({ weekStart, weekEnd, weekEntries, settings, onClose, onDelet
   const used = aiUsed(), cap = aiCap(settings);
   const weekFacts = buildWeekFacts(weekEntries, settings);
 
+  const [hideMoney, setHideMoney] = useState(false);
+  function saveWeekReport() {
+    const debriefs = {};
+    weekEntries.forEach(e => { const d = (e.dateTime || "").slice(0, 10); if (d && !debriefs[d]) { try { const v = localStorage.getItem("debrief_" + d); if (v) debriefs[d] = JSON.parse(v); } catch {} } });
+    const html = buildWeekReportHtml({ weekStart, weekEnd, entries: weekEntries, facts: weekFacts, reviewText: reviewText || (cacheInfo && cacheInfo.text) || "", debriefs, money: e => entryDollars(e, parseFloat(e.tradePipCount) || 0), hideMoney });
+    if (IS_ELECTRON && window.electronAPI?.printPDF) { window.electronAPI.printPDF(html); return; }
+    const blob = new Blob([html], { type: "text/html" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url; link.download = `weekly_report_${weekStart}.html`; link.click();
+    URL.revokeObjectURL(url);
+  }
+
   async function handleWeekReview() {
     if (aiUsed() >= cap) { notify(`You have used your ${cap} AI reviews for this month. You can raise the limit in Settings, Connections, AI Provider.`); return; }
     setReviewing(true); setReviewText("");
@@ -6544,6 +6560,12 @@ TRADE:
           </div>
           <button onClick={onClose} style={{ background: "transparent", color: C.muted, border: `1px solid ${C.border}`, borderRadius: 6, padding: "6px 14px", cursor: "pointer", fontSize: 14 }}>✕ Close</button>
         </div>
+        {weekEntries.length > 0 && (
+          <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap", marginBottom: 18 }}>
+            <button onClick={saveWeekReport} style={{ background: "#7c3aed22", border: "1px solid #7c3aed55", color: "#a78bfa", borderRadius: 8, padding: "8px 16px", cursor: "pointer", fontFamily: "inherit", fontWeight: 700, fontSize: 13 }}>📄 Save week as PDF</button>
+            <label style={{ fontSize: 12, color: C.muted, display: "flex", gap: 6, alignItems: "center", cursor: "pointer" }}><input type="checkbox" checked={hideMoney} onChange={e => setHideMoney(e.target.checked)} /> Hide dollar amounts (for sharing)</label>
+          </div>
+        )}
 
         {/* Discipline Score */}
         {(() => {

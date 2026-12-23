@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.68
+- Week report: "Save week as PDF" in the week window (weekreport.js). Totals, day table with short debrief notes (read from localStorage debrief_<date>), weekly review facts, cached AI review if present, trade list. Optional "Hide dollar amounts". Electron prints a PDF; the browser downloads an .html file.
+- Phone layout: calendar compact so a month fits one screen; Analytics two-column cards stack on narrow screens; Log card width guard.
+
 ## 1.3.67
 - Windows app: Restore points. A full copy of trades and settings is saved the first time each new version opens (restorepoints.js, in the app's own folder, newest 12 kept), plus a Save now button. Settings, Backup & Restore lists them with a Restore button; a restore first saves the current data and restarts the app.
 - Fix: long notice messages were cut off at both edges. They now wrap and stay up longer.
