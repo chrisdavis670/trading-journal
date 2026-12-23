@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.50
+- Phone: the title reads "Journal" so the Sync button no longer overlaps it, and the bottom tab labels are no longer clipped.
+
 ## 1.3.49
 - Phone: the bottom tab bar now makes room for the phone's own bottom edge (home bar), so the icons and labels are not cut off.
 

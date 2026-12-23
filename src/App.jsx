@@ -8823,7 +8823,7 @@ function App() {
       }}>
         <div style={{ display: "flex", alignItems: "center", gap: compact ? 10 : 18, minWidth: 0 }}>
           <div style={{ display: "flex", alignItems: "baseline", gap: 6, whiteSpace: "nowrap", flexShrink: 0 }}>
-            <span style={{ fontWeight: 800, fontSize: phone ? 14 : 16, letterSpacing: 0.2, whiteSpace: "nowrap", flexShrink: 1, minWidth: 0 }}><span style={{ color: C.accent }}>●</span> Trading Journal</span>
+            <span style={{ fontWeight: 800, fontSize: phone ? 14 : 16, letterSpacing: 0.2, whiteSpace: "nowrap", flexShrink: 1, minWidth: 0 }}><span style={{ color: C.accent }}>●</span> {phone ? "Journal" : "Trading Journal"}</span>
             {!phone && !compact && <span title="Version of the app that's open" style={{ fontSize: 10, fontWeight: 600, color: C.muted, fontFamily: "'DM Mono', monospace" }}>v{APP_VERSION}</span>}
             {!phone && IS_ELECTRON && updateInfo.state === "ready" && (
               <button onClick={() => window.electronAPI.updateInstall()} title="Installs the new version and reopens the app. Your data isn't touched." style={{
@@ -9058,7 +9058,7 @@ function App() {
               <button key={v} onClick={() => { if (v === "errors") { setShowErrorLog(true); return; } setView(v); if (v !== "log") setFilterDay(null); else if (!filterDay) setLogAcctKeep("all"); }} style={{
                 flex: 1, minWidth: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 3,
                 background: "transparent", border: "none", cursor: "pointer", padding: "8px 0", fontFamily: "inherit",
-                color: active ? C.accent : C.muted, fontSize: 9, fontWeight: 600, letterSpacing: -0.2, overflow: "hidden", whiteSpace: "nowrap",
+                color: active ? C.accent : C.muted, fontSize: 9, fontWeight: 600, letterSpacing: -0.2, whiteSpace: "nowrap", lineHeight: 1.2,
               }}>
                 <span style={{ position: "relative", display: "flex" }}>
                   <NavIcon v={v} />
