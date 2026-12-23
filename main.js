@@ -162,7 +162,8 @@ function writeSettings(s) { backupSettingsBeforeWrite(s); fs.writeFileSync(SETTI
 
 // Restore points: a full copy of trades and settings, made the first time a new version opens, or on request.
 const RP = require('./restorepoints.js');
-const RP_SRC = { trades: DATA_FILE, settings: SETTINGS_FILE };
+const EXTRAS_FILE = path.join(app.getPath('userData'), 'journal_extras.json');
+const RP_SRC = { trades: DATA_FILE, settings: SETTINGS_FILE, extras: EXTRAS_FILE };
 try { RP.versionCheck(app.getPath('userData'), app.getVersion(), RP_SRC); } catch (e) { console.error('restore point failed', e); }
 ipcMain.handle('restore-points-list', () => { try { return RP.list(app.getPath('userData')); } catch { return []; } });
 ipcMain.handle('restore-points-create', () => { try { return RP.createPoint(app.getPath('userData'), RP_SRC, 'Saved by you', app.getVersion()); } catch (e) { return null; } });
@@ -181,6 +182,11 @@ function writePDF(data) {
   else { try { fs.unlinkSync(PDF_FILE); } catch {} }
 }
 
+ipcMain.handle('extras-get', () => {                 // debriefs, coaching profile, saved reviews: a copy kept in the app folder so restore points can include it
+  try { return { data: fs.existsSync(EXTRAS_FILE) ? JSON.parse(fs.readFileSync(EXTRAS_FILE, 'utf8')) : null, restored: fs.existsSync(EXTRAS_FILE + '.restored') }; } catch { return { data: null, restored: false }; }
+});
+ipcMain.handle('extras-set', (_, data) => { try { fs.writeFileSync(EXTRAS_FILE, JSON.stringify(data)); return true; } catch { return false; } });
+ipcMain.handle('extras-ack', () => { try { fs.unlinkSync(EXTRAS_FILE + '.restored'); } catch {} return true; });
 ipcMain.handle('storage-get',       ()           => readData());
 ipcMain.handle('storage-set',       (_, entries) => { writeData(entries); return true; });
 ipcMain.handle('settings-get',      ()           => readSettings());
@@ -213,13 +219,13 @@ ipcMain.handle('export-csv', async (_, csvContent) => {
   return false;
 });
 
-ipcMain.handle('export-backup', async () => {
+ipcMain.handle('export-backup', async (_, extras) => {
   const { filePath } = await dialog.showSaveDialog(mainWindow, {
     title: 'Save Journal Backup',
     defaultPath: `trading_journal_backup_${new Date().toISOString().slice(0,10)}.json`,
     filters: [{ name: 'JSON Backup', extensions: ['json'] }],
   });
-  if (filePath) { fs.writeFileSync(filePath, JSON.stringify(readData(), null, 2)); return true; }
+  if (filePath) { fs.writeFileSync(filePath, JSON.stringify({ app: 'trading-journal', version: 2, exportedAt: new Date().toISOString(), entries: readData(), extras: extras || null }, null, 2)); return true; }
   return false;
 });
 
@@ -234,8 +240,7 @@ ipcMain.handle('import-backup', async () => {
     const parsed = JSON.parse(fs.readFileSync(filePaths[0], 'utf8'));
     const entries = Array.isArray(parsed) ? parsed : parsed.entries;
     if (!Array.isArray(entries)) return null;
-    writeData(entries);
-    return entries;
+    return { entries, extras: (!Array.isArray(parsed) && parsed.extras && typeof parsed.extras === 'object') ? parsed.extras : null };   // the app merges these in and saves them
   } catch { return null; }
 });
 

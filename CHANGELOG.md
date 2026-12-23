@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.77
+- Backups: file format v2 `{app, version, exportedAt, entries, extras}` (old array / `{entries}` files still read). `src/extras.js`: collectExtras/applyExtras/parseBackup/buildBackup/mergeEntries.
+- Restore points include `journal_extras.json` (debriefs, psychology_profile, wkreview_*, sugg_*), mirrored from localStorage every 5 s by the renderer (IPC extras-get/set/ack). After a restore the file carries a `.restored` flag so the next start replaces the device's extras with the restored set.
+- Fix: Settings "Restore from Backup File" called handleRestore(clickEvent) and never read a file. Now: pick file, confirm, merge (missing trades, newer copies), apply extras newer-wins; restored trades stamped as fresh edits so they sync. Removed the blanket restamp in App.restoreBackup.
+
 ## 1.3.76
 - Sync: journal_settings row "extras" carries the coaching profile (psychology_profile), weekly reviews (wkreview_<week>) and trade reviews (sugg_<id>); newest timestamp wins (syncDebriefs generalised with row id and timestamp accessor). Profile gets `_at` on save.
 - pages.yml: deploy step retries once after 90 s inside the same run when GitHub's Pages service fails.

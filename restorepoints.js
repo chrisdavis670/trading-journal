@@ -4,20 +4,21 @@ const fs = require('fs');
 const path = require('path');
 
 const KEEP = 12;
-const T = 'journal_entries.json', S = 'journal_settings.json';
+const T = 'journal_entries.json', S = 'journal_settings.json', X = 'journal_extras.json';
 const dirOf = base => path.join(base, 'restore_points');
 const slug = s => String(s).toLowerCase().replace(/[^a-z0-9.]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
 
 function countTrades(file) { try { const j = JSON.parse(fs.readFileSync(file, 'utf8')); return Array.isArray(j) ? j.length : 0; } catch { return 0; } }
 
 function createPoint(base, src, label, version) {
-  if (!fs.existsSync(src.trades) && !fs.existsSync(src.settings)) return null;
+  if (!fs.existsSync(src.trades) && !fs.existsSync(src.settings) && !(src.extras && fs.existsSync(src.extras))) return null;
   const root = dirOf(base); fs.mkdirSync(root, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const id = stamp + '_' + (slug(label) || 'copy');
   const d = path.join(root, id); fs.mkdirSync(d);
   if (fs.existsSync(src.trades)) fs.copyFileSync(src.trades, path.join(d, T));
   if (fs.existsSync(src.settings)) fs.copyFileSync(src.settings, path.join(d, S));
+  if (src.extras && fs.existsSync(src.extras)) fs.copyFileSync(src.extras, path.join(d, X));
   fs.writeFileSync(path.join(d, 'info.json'), JSON.stringify({ label, createdAt: new Date().toISOString(), version: version || '', trades: countTrades(path.join(d, T)) }));
   prune(base);
   return id;
@@ -57,6 +58,9 @@ function restorePoint(base, id, src, version) {
   createPoint(base, src, 'Before restoring a copy', version);
   if (fs.existsSync(path.join(d, T))) fs.copyFileSync(path.join(d, T), src.trades);
   if (fs.existsSync(path.join(d, S))) fs.copyFileSync(path.join(d, S), src.settings);
+  if (src.extras) {                         // debriefs, coaching profile and saved reviews live in the extras file; flag it so the app swaps them in at next start
+    if (fs.existsSync(path.join(d, X))) { fs.copyFileSync(path.join(d, X), src.extras); fs.writeFileSync(src.extras + '.restored', '1'); }
+  }
   return true;
 }
 

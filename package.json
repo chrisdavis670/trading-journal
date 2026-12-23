@@ -1,6 +1,6 @@
 {
   "name": "trading-journal",
-  "version": "1.3.76",
+  "version": "1.3.77",
   "description": "Personal Trading Journal",
   "main": "main.js",
   "scripts": {

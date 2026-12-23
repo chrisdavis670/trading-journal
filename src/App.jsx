@@ -5,6 +5,7 @@ import { WELCOME, RELEASES, newer } from "./whatsnew.js";
 import { SETUP_SQL, STEP_NAMES, runSetup } from "./supasetup.js";
 import { buildWeekReportHtml } from "./weekreport.js";
 import { builtinProfile } from "./coaching.js";
+import { collectExtras, applyExtras, parseBackup, buildBackup, mergeEntries } from "./extras.js";
 import { makeLink, decodeLink, friendlySyncProblem } from "./phonelink.js";
 import QRCode from "qrcode";
 import jsQR from "jsqr";
@@ -4019,7 +4020,7 @@ function RestorePoints({ settings }) {
   const load = async () => { try { setList(await window.electronAPI.restorePointsList()); } catch { setList([]); } };
   useEffect(() => { load(); }, []);
   const small = { background: "transparent", border: `1px solid ${C.accent}`, color: C.accent, borderRadius: 8, padding: "6px 12px", cursor: "pointer", fontFamily: "inherit", fontSize: 12, fontWeight: 600 };
-  async function save() { const id = await window.electronAPI.restorePointsCreate(); setMsg(id ? "✓ Restore point saved" : "Nothing to save yet"); load(); }
+  async function save() { try { await window.electronAPI.extrasSet(collectExtras(localStorage)); } catch {} const id = await window.electronAPI.restorePointsCreate(); setMsg(id ? "✓ Restore point saved" : "Nothing to save yet"); load(); }
   async function restore(p) {
     const synced = !!settings.supabaseSession;
     const ok = window.confirm(`Go back to "${p.label}" (${p.trades} trades, saved ${new Date(p.createdAt).toLocaleString()})?\n\nYour current data is saved as a new restore point first, so you can undo this. The app will restart.` + (synced ? "\n\nCloud Sync is on: newer copies of your trades in the cloud can replace the restored ones at the next sync. For a true rollback, sign out of Cloud Sync first (Settings, Cloud Sync, Sign out)." : ""));
@@ -4169,7 +4170,7 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore, sync
 
   // Mobile — copies JSON text to clipboard
   async function handleExportMobile() {
-    const json = JSON.stringify(entries, null, 2);
+    const json = JSON.stringify(buildBackup(entries, collectExtras(localStorage)), null, 2);
     try {
       await navigator.clipboard.writeText(json);
       status("✓ Copied to clipboard — paste into Notes or email to yourself");
@@ -4181,10 +4182,10 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore, sync
   // Desktop — triggers a file download
   async function handleExportDesktop() {
     if (isElectron) {
-      const ok = await window.electronAPI.exportBackup();
+      const ok = await window.electronAPI.exportBackup(collectExtras(localStorage));
       ok ? status("✓ Backup file saved") : status("Cancelled");
     } else {
-      const blob = new Blob([JSON.stringify(entries, null, 2)], { type: "application/json" });
+      const blob = new Blob([JSON.stringify(buildBackup(entries, collectExtras(localStorage)), null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -4196,10 +4197,28 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore, sync
   }
 
   // Restore — accepts a backup JSON file
-  async function handleRestore(restoredEntries) {
-    setEntries(restoredEntries);
-    if (IS_ELECTRON) window.electronAPI.storageSet(restoredEntries).catch(()=>{});
+  // Restore adds back anything missing (and any trade or note whose backup copy is newer). It never deletes what you have now.
+  async function handleRestore() {
+    try {
+      let parsed = null;
+      if (IS_ELECTRON) parsed = await window.electronAPI.importBackup();
+      else parsed = await new Promise(resolve => {
+        const inp = document.createElement("input"); inp.type = "file"; inp.accept = ".json,application/json";
+        inp.onchange = async () => { const f = inp.files && inp.files[0]; if (!f) return resolve(null); try { resolve(parseBackup(await f.text())); } catch { resolve(null); } };
+        inp.oncancel = () => resolve(null); inp.click();
+      });
+      if (!parsed) { status("Nothing restored (cancelled, or that is not a journal backup file)", true); return; }
+      if (!window.confirm(`This backup has ${parsed.entries.length} trade${parsed.entries.length === 1 ? "" : "s"}${parsed.extras ? " plus your debriefs, coaching profile and saved reviews" : ""}.\n\nRestore adds back anything missing on this device. It does not delete anything you have now.\n\nContinue?`)) { status("Cancelled"); return; }
+      const m = mergeEntries(entries, parsed.entries.map(normaliseBackupEntry));
+      const stamp = new Date().toISOString();                       // a restored trade counts as a fresh edit so it syncs to your other devices
+      const finalEntries = m.entries.map(e => m.changed.has(String(e.id)) ? { ...e, updatedAt: stamp } : e);
+      onRestore(finalEntries);
+      const x = parsed.extras ? applyExtras(localStorage, parsed.extras, "newer") : null;
+      if (x) window.dispatchEvent(new Event("tj-debrief-synced"));
+      status(`✓ Restored: ${m.added} trade${m.added === 1 ? "" : "s"} added, ${m.updated} updated${x ? `, ${x.added + x.updated} debrief/coaching/review item${x.added + x.updated === 1 ? "" : "s"}` : " (this older file has trades only)"}`);
+    } catch (e) { console.error("Restore", e); status("Could not restore: " + String(e.message || e).slice(0, 120), true); }
   }
+  const normaliseBackupEntry = e => ({ ...e, id: e.id != null ? e.id : Date.now().toString() + Math.random() });
 
   const btnBase = {
     borderRadius: 8, padding: "12px 20px", fontWeight: 700, fontSize: 13,
@@ -4911,7 +4930,7 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore, sync
       {/* Backup & Restore */}
       <CollapsibleSection title="💾 Backup & Restore" defaultOpen={false}>
         <div style={{ fontSize: 12, color: C.muted, marginBottom: 18, lineHeight: 1.6 }}>
-          Back up all your trades so you can restore them on a new device or after reinstalling.
+          Back up your trades, daily debriefs, coaching profile and saved AI reviews so you can restore them on a new device or after reinstalling. Restore adds back what is missing and never deletes what you have now. Settings, keys and screenshots are not in this file (settings sync through your cloud).
         </div>
 
         {/* Export row */}
@@ -8968,6 +8987,20 @@ function App() {
     const t = setTimeout(() => syncNowRef.current(false), 4000);
     return () => clearTimeout(t);
   }, [entries, loaded]);
+  useEffect(() => {                                   // Windows app: keep a copy of debriefs/profile/reviews in the app folder so restore points include them
+    if (!loaded || !IS_ELECTRON || !window.electronAPI?.extrasGet) return;
+    let timer = null, last = "", dead = false;
+    const flush = () => { try { const s = JSON.stringify(collectExtras(localStorage)); if (s !== last) { last = s; window.electronAPI.extrasSet(JSON.parse(s)); } } catch {} };
+    (async () => {
+      try {
+        const { data, restored } = await window.electronAPI.extrasGet();
+        if (data && restored) { applyExtras(localStorage, data, "replace"); window.dispatchEvent(new Event("tj-debrief-synced")); await window.electronAPI.extrasAck(); }
+        else if (data) applyExtras(localStorage, data, "newer");   // fills in anything this device lost
+      } catch {}
+      if (!dead) { flush(); timer = setInterval(flush, 5000); }
+    })();
+    return () => { dead = true; clearInterval(timer); };
+  }, [loaded]);
   useEffect(() => {
     if (!loaded) return;
     let t = null;
@@ -9064,8 +9097,7 @@ function App() {
     return n;
   }
   function restoreBackup(restoredEntries) {
-    restoredEntries = restoredEntries.map(e => ({ ...e, updatedAt: new Date().toISOString() }));   // a restore counts as a fresh edit
-    setEntries(restoredEntries);
+    setEntries(restoredEntries);               // the caller has already stamped restored trades as fresh edits
     window.storage.set(STORAGE_KEY, JSON.stringify(restoredEntries), SHARED).catch(()=>{});
   }
 
