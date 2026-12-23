@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.63
+- Guide, Cloud Sync tab: much more detailed step-by-step setup (making the Supabase project, connecting each device) plus a short list of common messages and their fixes.
+
 ## 1.3.62
 - Guide: backups now lead with the automatic daily copies; the steps for giving the app to a friend are back, under their own heading.
 

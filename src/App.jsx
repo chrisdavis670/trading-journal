@@ -6643,15 +6643,30 @@ create policy "me screenshots" on storage.objects for all to authenticated using
           <Step n="→">Screenshots are shrunk and synced. Your keys and password stay on each device and are never synced.</Step>
           <Step n="→">Free Supabase is plenty for a journal, but check supabase.com for current limits.</Step>
         </Section>
-        <Section title="Set it up once">
-          <Step n="1">Make a free account at <Code>supabase.com</Code> and create a project.</Step>
-          <Step n="2">Open SQL Editor, paste the code below, and click Run.</Step>
+        <Section title="Part 1: Make your Supabase project (once, on a computer)">
+          <Step n="1">Go to <Code>supabase.com</Code> and click Start your project. Sign up with an email or GitHub. A free account is enough.</Step>
+          <Step n="2">Click New project. Give it any name (for example Trading Journal). Make up a database password and save it somewhere (you will not need it in the app). Pick the region closest to you. Click Create. Wait 1 to 2 minutes until the project page loads.</Step>
+          <Step n="3">In the left menu, click SQL Editor, then New query. Paste the code below into the big box and click Run. You should see "Success. No rows returned". If you see an error mentioning "already exists", you ran it twice, which is harmless.</Step>
           <pre style={{ background: "#0d1117", border: `1px solid ${C.border}`, borderRadius: 8, padding: 12, fontSize: 11, color: C.accent, whiteSpace: "pre-wrap", wordBreak: "break-word", marginBottom: 14 }}>{SQL}</pre>
-          <Step n="3">Authentication → Providers: keep Email turned ON, and turn OFF "Allow new users to sign up".</Step>
-          <Step n="4">Authentication → Users → Add user: enter your email and a password, and tick Auto Confirm.</Step>
-          <Step n="5">Project Settings → API Keys: copy the Project URL and the Publishable key (starts with sb_publishable_).</Step>
-          <Step n="6">In this app: Settings → Cloud Sync. Type the URL and key, then sign in with the email and password from step 4. Type them only here, never in chat or files.</Step>
-          <Step n="7">Repeat step 6 on each device. Click the ☁ Sync button.</Step>
+          <Step n="4">Left menu, Authentication, then Sign In / Providers (it may be called Providers). Click Email. Make sure Email is turned ON. Turn OFF "Allow new users to sign up" so nobody else can make an account. Save. Do not turn off the whole Email provider, or sign-in will fail with "Email logins are disabled".</Step>
+          <Step n="5">Authentication, then Users, then Add user, then Create new user. Type your email and a password you will remember. Tick Auto Confirm User. Click Create user. This is the login you will type into the app.</Step>
+          <Step n="6">Left menu, Project Settings (the gear), then API Keys. Copy two things: the Project URL (it looks like https://something.supabase.co) and the Publishable key (it starts with sb_publishable_). Do not use the secret key. Never share these with anyone or post them online.</Step>
+        </Section>
+        <Section title="Part 2: Connect each device (PC and phone)">
+          <Step n="1">In the app, open Settings, then open the Cloud Sync section (sections are closed until you tap them).</Step>
+          <Step n="2">Paste the Project URL into Project URL. Paste the Publishable key into the box called Anon Key (the name is old, the publishable key goes there).</Step>
+          <Step n="3">Under Your sign in, type the email and password from Part 1 step 5 and press the sign-in button. It says you are signed in. The password is not saved, only a sign-in token.</Step>
+          <Step n="4">Press the ☁ Sync button at the top (or Sync now). The first time it may say "0 synced, 0 received". That is normal when there is nothing to move yet.</Step>
+          <Step n="5">Do the same on the other device. Log one trade on the PC, press Sync, then open the phone app. The trade should appear.</Step>
+          <Note>Type the key and password only into the app. On a phone, copy the key and URL to yourself in Notes first, then paste.</Note>
+        </Section>
+        <Section title="If something goes wrong">
+          <Step n="→"><strong>"Email logins are disabled"</strong>: the Email provider is off. Turn it back on in Authentication, Providers, Email (keep sign-ups off).</Step>
+          <Step n="→"><strong>"Invalid login credentials"</strong>: wrong email or password, or the user was not created with Auto Confirm. Re-check Authentication, Users.</Step>
+          <Step n="→"><strong>"Not signed in", "row-level security" or error 42501</strong>: you are not signed in on this device, or the SQL in Part 1 step 3 was not run. Sign in again, and re-run the SQL if needed.</Step>
+          <Step n="→"><strong>"Settings were NOT compared"</strong>: this device and the cloud both have settings. Trades synced fine. In Settings, Cloud Sync, pick the one with the right settings (see the warning below).</Step>
+          <Step n="→"><strong>The other device does not show a trade</strong>: press Sync on both devices. On the calendar, check the account filter, which can hide trades.</Step>
+          <Step n="→"><strong>Phone shows a black screen</strong>: close the app fully and reopen it. If it persists, remove it from the home screen and add it again.</Step>
         </Section>
         <Section title="A new device that already has trades">
           <Warn>Do not use "Use this device's settings everywhere" on a device that has old or empty settings. It overwrites the cloud's. Use "Use the cloud's settings on this device" instead, or "Match the cloud, keep my screenshots".</Warn>
