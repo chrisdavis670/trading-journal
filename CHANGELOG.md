@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.53
+- Settings, Trading Accounts: new "Trades not attached to any account" panel. If trades are tagged to an account that no longer exists (for example after re-creating accounts), pick which current account each group belongs to and tap Attach.
+
 ## 1.3.52
 - Desktop: automatic safety copies of your settings (accounts, fees, rules). One per day, plus one whenever a save would remove accounts, chart links or dollars-per-point values. Folder: `%APPDATA%\trading-journal\settings_backups` (newest 25 kept).
 

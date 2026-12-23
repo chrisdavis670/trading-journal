@@ -3866,6 +3866,39 @@ function CollapsibleSection({ title, children, defaultOpen = true }) {
   );
 }
 
+// Trades tagged to an account that is no longer in the list (for example after accounts were re-created): attach them to a current one.
+function OrphanTags({ entries, accounts, onRetag }) {
+  const [pick, setPick] = useState({});
+  const ids = new Set(accounts.map(a => a.id));
+  const groups = {};
+  (entries || []).forEach(e => { if (e.accountId && !ids.has(e.accountId)) (groups[e.accountId] = groups[e.accountId] || []).push(e); });
+  const keys = Object.keys(groups);
+  if (!keys.length || !onRetag) return null;
+  return (
+    <div style={{ marginTop: 16, border: `1px solid ${C.yellow}66`, borderRadius: 10, padding: 12 }}>
+      <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 4 }}>Trades not attached to any account</div>
+      <div style={{ fontSize: 12, color: C.muted, marginBottom: 10, lineHeight: 1.6 }}>These trades were tagged to an account that is no longer in your list. Choose which of your accounts each group belongs to, then tap Attach.</div>
+      {keys.map(k => {
+        const g = groups[k].slice().sort((a, b) => (a.dateTime || "").localeCompare(b.dateTime || ""));
+        const mk = [...new Set(g.map(e => e.instrument).filter(Boolean))].join(", ");
+        return (
+          <div key={k} style={{ borderTop: `1px solid ${C.border}`, padding: "10px 0" }}>
+            <div style={{ fontSize: 13, fontWeight: 600 }}>{g.length} trade{g.length === 1 ? "" : "s"} · {(g[0].dateTime || "").slice(0, 10)} to {(g[g.length - 1].dateTime || "").slice(0, 10)}{mk ? " · " + mk : ""}</div>
+            <div style={{ display: "flex", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
+              <select value={pick[k] || ""} onChange={e => setPick(p => ({ ...p, [k]: e.target.value }))} style={{ ...inputStyle, flex: 1, minWidth: 160 }}>
+                <option value="">Choose account…</option>
+                {accounts.map(a => <option key={a.id} value={a.id}>{a.nickname || "Account"}</option>)}
+              </select>
+              <button disabled={!pick[k]} onClick={() => { if (window.confirm(`Attach these ${g.length} trades to this account?`)) onRetag(k, pick[k]); }}
+                style={{ background: pick[k] ? C.accent : C.border, color: pick[k] ? C.onAccent : C.muted, border: "none", borderRadius: 8, padding: "8px 14px", cursor: pick[k] ? "pointer" : "default", fontFamily: "inherit", fontWeight: 700, fontSize: 12 }}>Attach</button>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function SupaLogin({ settings, sync, url, anon }) {
   const [email, setEmail] = useState((settings.supabaseSession && settings.supabaseSession.email) || "");
   const [pw, setPw] = useState("");
@@ -3906,7 +3939,7 @@ function SupaLogin({ settings, sync, url, anon }) {
   );
 }
 
-function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore, sync }) {
+function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore, sync, onRetag }) {
   const [local, setLocal] = useState(settings);
   const [openAccts, setOpenAccts] = useState({});   // which account cards are expanded
   const [backupStatus, setBackupStatus] = useState("");
@@ -4173,6 +4206,7 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore, sync
         })}
         <button onClick={() => { const nid = "a" + Date.now(); setOpenAccts(o => ({ ...o, [nid]: true })); set("propAccounts", [...(local.propAccounts || []), { id: nid, fresh: true, kind: "", nickname: "", dailyLossLimit: "", maxDrawdown: "", profitTarget: "", maxContracts: "" }]); }}
           style={{ background: "transparent", border: `1px solid ${C.accent}`, color: C.accent, borderRadius: 8, padding: "8px 14px", cursor: "pointer", fontFamily: "inherit", fontWeight: 600, fontSize: 12 }}>+ Add account</button>
+        <OrphanTags entries={entries} accounts={local.propAccounts || []} onRetag={onRetag} />
       </CollapsibleSection>
 
       {/* Default Lot Sizes */}
@@ -8627,6 +8661,17 @@ function App() {
     showToast(s.tradingPlanText ? "✓ Settings saved — plan updated" : "✓ Settings saved");
   }
 
+  // Move trades from an account tag that no longer exists onto a current account.
+  function retagAccount(fromId, toId) {
+    if (!toId || fromId === toId) return 0;
+    const now = new Date().toISOString(); let n = 0;
+    setEntries(prev => prev.map(e => { if (String(e.accountId) === String(fromId)) { n++; return { ...e, accountId: toId, updatedAt: now }; } return e; }));
+    const cur = settingsLive.current || {};
+    const am = {}; Object.entries(cur.accountMap || {}).forEach(([k, v]) => { am[k] = v === fromId ? toId : v; });
+    saveSettings({ ...cur, accountMap: am, lastAccountId: cur.lastAccountId === fromId ? toId : cur.lastAccountId });
+    showToast("✓ Trades attached to the account");
+    return n;
+  }
   function restoreBackup(restoredEntries) {
     restoredEntries = restoredEntries.map(e => ({ ...e, updatedAt: new Date().toISOString() }));   // a restore counts as a fresh edit
     setEntries(restoredEntries);
@@ -8931,7 +8976,7 @@ function App() {
         {view === "analytics" && <Analytics entries={entries} settings={settings} onDrillDown={(filter) => { setAnalyticsFilter(filter); setFilterDay(null); setLogAcctKeep("all"); setView("log"); }} />}
         {view === "accounts"     && <AccountsView entries={entries} settings={settings} />}
         {view === "psychology"   && <PsychologyView entries={entries} settings={settings} />}
-        {view === "settings"      && <SettingsView settings={settings} onSave={saveSettingsWithAlert} onSaveSilent={saveSettings} entries={entries} onRestore={restoreBackup} sync={{ signIn: supaSignIn, signOut: supaSignOut, syncNow, pushMySettings, lastSync: lastSyncState }} />}
+        {view === "settings"      && <SettingsView settings={settings} onSave={saveSettingsWithAlert} onSaveSilent={saveSettings} entries={entries} onRestore={restoreBackup} onRetag={retagAccount} sync={{ signIn: supaSignIn, signOut: supaSignOut, syncNow, pushMySettings, lastSync: lastSyncState }} />}
         {view === "instructions"  && <InstructionsView />}
       </div>
 
