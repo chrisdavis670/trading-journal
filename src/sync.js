@@ -60,10 +60,24 @@ function toB64(buf) {
   for (let i = 0; i < b.length; i += 0x8000) bin += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
   return btoa(bin);
 }
+// Remove picture files from the cloud folder (best effort; a missing file is not an error).
+export async function removeFiles(ctx, paths, summary) {
+  if (!paths.length) return;
+  try { await storageCall(ctx, "DELETE", "screenshots", { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prefixes: paths }) }); }
+  catch (err) { if (summary) summary.warnings.push("Some old screenshot files could not be cleaned up."); }
+}
 // Upload pictures this device holds that the cloud does not. Returns the entries (changed ones get a new stamp) and a count.
 export async function uploadScreens(ctx, entries, nowIso, summary) {
   let up = 0, failed = false;
   const out = [];
+  const gone = [];
+  entries = entries.map(e => {                                   // pictures removed on this device: delete the cloud file too
+    const ss = e.screenshots || [];
+    if (!ss.some(x => x && x.rm)) return e;
+    ss.forEach(x => { if (x && x.rm) gone.push(x.rm); });
+    return { ...e, screenshots: ss.map(x => (x && x.rm) ? { label: x.label, data: null } : x) };
+  });
+  await removeFiles(ctx, gone, summary);
   for (const e of entries) {
     const ss = e.screenshots || [];
     if (failed || !ss.some(x => x && x.data && x.dh !== hashData(x.data))) { out.push(e); continue; }
@@ -299,7 +313,10 @@ export async function runSync(ctx, { readLocal, nowIso }) {
 
   if (ctx.screenshots !== false) nextEntries = await downloadScreens(ctx, nextEntries, summary);
   if (plan.push.length) await pushTrades(ctx, plan.push);
-  if (plan.cloudDelete.length) await deleteTrades(ctx, plan.cloudDelete);
+  if (plan.cloudDelete.length) {
+    await deleteTrades(ctx, plan.cloudDelete);
+    if (ctx.screenshots !== false) await removeFiles(ctx, plan.cloudDelete.flatMap(id => [0, 1, 2, 3, 4, 5].map(i => `${id}/${i}.jpg`)), summary);
+  }
   if (tombsOk) { await pushTombs(ctx, plan.tombPush); await clearTombs(ctx, plan.tombClear); }
   summary.pushed = plan.push.length; summary.pulled = plan.pulled; summary.deleted = removeLocal.length;
 

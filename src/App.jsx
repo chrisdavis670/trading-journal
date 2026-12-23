@@ -544,7 +544,7 @@ function ScreenshotUploader({ screenshots, onChange }) {
 
   function remove(index, e) {
     e.stopPropagation();
-    onChange(slots.map((s, i) => i === index ? { ...s, data: null, path: null, ph: null, dh: null } : s));
+    onChange(slots.map((s, i) => i === index ? { ...s, data: null, path: null, ph: null, dh: null, rm: s.path || s.rm || null } : s));
   }
 
   return (

@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.46
+- Deleting a screenshot (or a whole trade) now also deletes its picture file from your Supabase storage on the next sync.
+
 ## 1.3.45
 - Screenshots now sync. New screenshots are shrunk (about 1600 px) and uploaded to a private "screenshots" folder in your own Supabase, then show on every device. Needs one extra step in Supabase (storage folder). Until it exists, trades still sync and the app says so.
 - Removing a screenshot removes it on every device.
