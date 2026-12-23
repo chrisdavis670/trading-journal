@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.64
+- New users see a short welcome card on first launch (reopen from Guide, Getting Started).
+- After an update, a short What's new card appears once. The full history is in Guide, What's new. Notes live in src/whatsnew.js: add an entry at the top for each release.
+
 ## 1.3.63
 - Guide, Cloud Sync tab: much more detailed step-by-step setup (making the Supabase project, connecting each device) plus a short list of common messages and their fixes.
 

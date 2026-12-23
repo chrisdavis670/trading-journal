@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { analyze, buildTrades, missingFields, toNewYork, resolvedZone, FIELD_LABELS, FIELDS_BY_MODE, hashAccount } from "./importer.js";
 import * as Sync from "./sync.js";
+import { WELCOME, RELEASES, newer } from "./whatsnew.js";
 import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, LineChart, Line, CartesianGrid } from "recharts";
 
 const STORAGE_KEY = "trading_journal_entries";
@@ -6537,6 +6538,31 @@ TRADE:
 }
 
 // ── INSTRUCTIONS VIEW ────────────────────────────────────────────────────────
+// Welcome card (new users) and What's new card (after an update)
+function NoticeCard({ kind, seen, onClose }) {
+  const list = kind === "news" ? RELEASES.filter(r => newer(r.v, seen)) : [];
+  return (
+    <div style={{ position: "fixed", inset: 0, zIndex: 9999, background: "rgba(0,0,0,0.55)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
+      <div style={{ background: C.panel, color: C.text, border: `1px solid ${C.border}`, borderRadius: 14, maxWidth: 480, width: "100%", maxHeight: "86vh", overflowY: "auto", padding: 22, fontFamily: "inherit" }}>
+        <div style={{ fontSize: 20, fontWeight: 700, marginBottom: 4 }}>{kind === "welcome" ? "Welcome to Trading Journal" : `What's new in ${APP_VERSION}`}</div>
+        <div style={{ fontSize: 12, color: C.muted, marginBottom: 16 }}>{kind === "welcome" ? "A quick look at what you can do. You can reopen this from the Guide tab." : "Here is what changed since you last opened the app."}</div>
+        {kind === "welcome" ? WELCOME.map(([i, t, d]) => (
+          <div key={t} style={{ display: "flex", gap: 12, marginBottom: 12 }}>
+            <div style={{ fontSize: 22, width: 30, flexShrink: 0 }}>{i}</div>
+            <div><div style={{ fontWeight: 700, fontSize: 14 }}>{t}</div><div style={{ fontSize: 12, color: C.muted, lineHeight: 1.5 }}>{d}</div></div>
+          </div>
+        )) : list.map(r => (
+          <div key={r.v} style={{ marginBottom: 14 }}>
+            <div style={{ fontWeight: 700, fontSize: 14 }}>{r.title} <span style={{ fontSize: 11, color: C.muted, fontFamily: "'DM Mono', monospace" }}>v{r.v}</span></div>
+            <ul style={{ margin: "6px 0 0", paddingLeft: 18, fontSize: 13, lineHeight: 1.6 }}>{r.items.map((x, n) => <li key={n}>{x}</li>)}</ul>
+          </div>
+        ))}
+        <button onClick={onClose} style={{ width: "100%", marginTop: 6, padding: 12, borderRadius: 10, border: "none", background: C.accent, color: C.onAccent, fontWeight: 700, fontSize: 14, cursor: "pointer", fontFamily: "inherit" }}>{kind === "welcome" ? "Get started" : "Got it"}</button>
+      </div>
+    </div>
+  );
+}
+
 function InstructionsView() {
   const [tab, setTab] = useState("start");
 
@@ -6545,6 +6571,7 @@ function InstructionsView() {
     ["phone",    "📱 Phone App"],
     ["cloud",    "☁️ Cloud Sync"],
     ["tips",     "💡 Tips & Backups"],
+    ["news",     "🆕 What's new"],
   ];
 
   const Step = ({ n, children }) => (
@@ -6601,6 +6628,9 @@ create policy "me screenshots" on storage.objects for all to authenticated using
   const views = {
     "start": (
       <div>
+        <Section title="Welcome card">
+          <button onClick={() => { try { window.dispatchEvent(new Event("tj-show-welcome")); } catch {} }} style={{ background: C.panel, color: C.accent, border: `1px solid ${C.accent}55`, borderRadius: 8, padding: "9px 14px", cursor: "pointer", fontFamily: "inherit", fontWeight: 700, fontSize: 13 }}>Show the welcome card again</button>
+        </Section>
         <Section title="Giving the app to a friend">
           <Step n="1">On their Windows PC, open <Code>github.com/chrisdavis670/trading-journal/releases</Code> and download the newest <Code>Trading-Journal-Setup-….exe</Code>.</Step>
           <Step n="2">Run it. Windows may warn about an unknown publisher: click More info, then Run anyway.</Step>
@@ -6671,6 +6701,16 @@ create policy "me screenshots" on storage.objects for all to authenticated using
         <Section title="A new device that already has trades">
           <Warn>Do not use "Use this device's settings everywhere" on a device that has old or empty settings. It overwrites the cloud's. Use "Use the cloud's settings on this device" instead, or "Match the cloud, keep my screenshots".</Warn>
         </Section>
+      </div>
+    ),
+
+    "news": (
+      <div>
+        {RELEASES.map(r => (
+          <Section key={r.v} title={`v${r.v} · ${r.title}`}>
+            {r.items.map((x, n) => <Step key={n} n="→">{x}</Step>)}
+          </Section>
+        ))}
       </div>
     ),
 
@@ -8348,6 +8388,7 @@ function ErrorLogModal({ errors, onClose, onClear }) {
 function App() {
   const [view, setView] = useState("calendar");
   const [showStart, setShowStart] = useState(true);
+  const [notice, setNotice] = useState(null); // { kind: "welcome" | "news", seen }
   const [entries, setEntries] = useState([]);
   const [loaded, setLoaded] = useState(false);
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
@@ -8788,12 +8829,31 @@ function App() {
     ["errors",       "🔴", "Errors"],
   ];
 
+  // First launch shows the welcome card. After an update, a short What's new card. Remembered per device.
+  useEffect(() => {
+    if (!loaded || APP_VERSION === "dev") return;
+    let seen = null;
+    try { seen = localStorage.getItem("tj_seen_version"); } catch { return; }
+    if (seen === APP_VERSION) return;
+    const isNew = !seen && entries.length === 0 && !(settings.propAccounts || []).length;
+    if (isNew) setNotice({ kind: "welcome", seen: "0" });
+    else if (!newer(RELEASES[0].v, seen || "1.3.43")) { try { localStorage.setItem("tj_seen_version", APP_VERSION); } catch {} }
+    else setNotice({ kind: "news", seen: seen || "1.3.43" });
+  }, [loaded]);
+  useEffect(() => {
+    const f = () => setNotice({ kind: "welcome", seen: "0" });
+    window.addEventListener("tj-show-welcome", f);
+    return () => window.removeEventListener("tj-show-welcome", f);
+  }, []);
+  const closeNotice = () => { try { localStorage.setItem("tj_seen_version", APP_VERSION); } catch {} setNotice(null); };
+
   return (
     <div data-theme={theme} style={{
       background: C.bg, minHeight: "100vh", color: C.text,
       fontFamily: "'DM Sans', 'Segoe UI', sans-serif",
       paddingBottom: phone && view !== "new" ? "calc(72px + env(safe-area-inset-bottom, 0px))" : 0, // room for the bottom tab bar
     }}>
+      {notice && !(showStart && settings.startScreen !== false) && <NoticeCard kind={notice.kind} seen={notice.seen} onClose={closeNotice} />}
       {showStart && loaded && settings.startScreen !== false && <StartScreen settings={settings} entries={entries} onOpen={() => setShowStart(false)} />}
       <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;600;700&display=swap" rel="stylesheet"/>
       <style>{`

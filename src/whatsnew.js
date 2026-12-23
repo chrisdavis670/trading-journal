@@ -1,0 +1,45 @@
+// Plain-language notes shown to people in the app.
+// To add a release: put a new entry at the TOP of RELEASES with the new version and 2 to 4 short lines.
+
+export const WELCOME = [
+  ["📅", "Calendar and Log", "Every trade with its dollars and points, by day, week and month."],
+  ["📝", "Fast logging", "Tap + New, or import a CSV from your broker."],
+  ["🏦", "Accounts", "Track eval, funded and live accounts with their rules and balances."],
+  ["🧠", "Mistakes and rules", "Tag mistakes, see what they cost, and get a weekly review."],
+  ["📸", "Screenshots", "Attach chart pictures to each trade."],
+  ["☁️", "Phone and cloud sync (optional)", "Use the same journal on your phone and computer. Setup steps are in the Guide tab."],
+  ["🔒", "Private by default", "Your trades stay on this device unless you turn on your own cloud sync."],
+];
+
+export const RELEASES = [
+  { v: "1.3.64", title: "Welcome card and What's new", items: [
+    "New users now get a short welcome card that shows what the app does.",
+    "After each update you will see a short list of what changed. The full history is in the Guide tab, under What's new.",
+  ] },
+  { v: "1.3.63", title: "Step-by-step setup guide", items: [
+    "The Guide tab has been rewritten. Cloud Sync now has detailed steps and a list of common problems and fixes.",
+    "Backups: the Windows app already saves daily copies of your trades by itself.",
+  ] },
+  { v: "1.3.59", title: "Changes sync by themselves", items: [
+    "Saving, editing or deleting a trade is sent to the cloud a few seconds later. You no longer need to press Sync first.",
+  ] },
+  { v: "1.3.58", title: "Contract month and faster phone updates", items: [
+    "For futures, the contract month (like MYMH7) fills in from the trade date if you leave it empty.",
+    "The phone app syncs when you switch back to it.",
+  ] },
+  { v: "1.3.57", title: "Big changes so far", items: [
+    "Cloud Sync: sign in with your own Supabase project. The newest edit wins and deletes carry over.",
+    "Screenshots sync between devices.",
+    "Phone app: add the journal to your home screen from the web address in the Guide.",
+    "Safer settings: daily safety copies, and buttons to choose which device's settings to keep.",
+    "Settings, Trading Accounts: a panel to re-attach trades that lost their account.",
+    "Index CFDs like US30 can have their own dollars per point for each account.",
+  ] },
+];
+
+const num = v => String(v).split(".").map(n => parseInt(n, 10) || 0);
+export function newer(a, b) { // is version a newer than b?
+  const x = num(a), y = num(b);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d > 0; }
+  return false;
+}
