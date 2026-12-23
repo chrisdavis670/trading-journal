@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.57
+- Settings, Cloud Sync: new button "Match the cloud, keep my screenshots", for a second PC. Trades and settings come from the cloud; the only thing this PC adds is its screenshots (on trades the cloud already has). Trades that exist only on that PC are removed from it, so make a Backup first.
+
 ## 1.3.56
 - Settings, Cloud Sync: new button "Use the cloud's settings on this device" (the safe way for a second PC to take your settings).
 - Desktop: one automatic safety copy of the trades file per day (newest 7 kept) in `%APPDATA%\trading-journal\data_backups`.

@@ -291,7 +291,46 @@ export async function clearTombs(ctx, ids) {
 
 // One full sync. Returns what changed locally and a short summary.
 // `readLocal()` is called AFTER the cloud has been read, so edits made while waiting are included.
+// One-time "make this device match the cloud": cloud trades and settings win everywhere. The only thing this device contributes is
+// screenshots for trades the cloud already has. Trades that exist only on this device are dropped (take a Backup first).
+export async function adoptCloud(ctx, { readLocal, nowIso }) {
+  const summary = { pushed: 0, pulled: 0, deleted: 0, settings: "none", warnings: [], adopted: true, dropped: 0 };
+  const now = nowIso || new Date().toISOString();
+  const cloudRows = await rest(ctx, "trades?select=id,data,updated_at&order=updated_at.asc");
+  let settingsRow = null;
+  try { const r = await rest(ctx, "journal_settings?id=eq.main&select=data,updated_at"); settingsRow = r[0] || null; } catch (e) { summary.warnings.push("Settings could not be read from the cloud."); }
+  const { entries: local } = readLocal();
+  const L = new Map(local.map(e => [String(e.id), e]));
+  const base = cloudRows.map(r => {
+    const c = Object.assign({}, r.data, { updatedAt: (r.data && r.data.updatedAt) || r.updated_at });
+    const l = L.get(String(r.id));
+    if (!l) return c;
+    const cs = c.screenshots || [], ls = l.screenshots || [], n = Math.max(cs.length, ls.length), out = [];
+    for (let i = 0; i < n; i++) {
+      const x = cs[i], y = ls[i];
+      if (x && x.path) out.push(x);
+      else if (y && y.data) out.push({ label: y.label, data: y.data });         // this device's picture, to be uploaded
+      else out.push(x || { label: (y && y.label) || "", data: null });
+    }
+    return Object.assign({}, c, { screenshots: out });
+  });
+  summary.dropped = local.filter(e => !cloudRows.some(r => String(r.id) === String(e.id))).length;
+  let next = base;
+  if (ctx.screenshots !== false) {
+    const before = new Map(base.map(e => [String(e.id), e]));
+    next = await uploadScreens(ctx, base, now, summary);
+    const changed = next.filter(e => e !== before.get(String(e.id)));          // only these gained picture paths
+    if (changed.length) { await pushTrades(ctx, changed); summary.pushed = changed.length; }
+    next = await downloadScreens(ctx, next, summary);
+  }
+  summary.pulled = next.length;
+  let nextSettings = null;
+  if (settingsRow && settingsRow.data) { nextSettings = applyCloudSettings({}, settingsRow.data); summary.settings = "pulled"; }
+  return { entries: next, settings: nextSettings, settingsStamp: null, deletedLog: [], summary };
+}
+
 export async function runSync(ctx, { readLocal, nowIso }) {
+  if (ctx.adopt) return adoptCloud(ctx, { readLocal, nowIso });
   const summary = { pushed: 0, pulled: 0, deleted: 0, settings: "none", warnings: [] };
   const cloudRows = await rest(ctx, "trades?select=id,data,updated_at&order=updated_at.asc");
   let cloudTombs = [], tombsOk = true;
