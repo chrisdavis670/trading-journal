@@ -6538,14 +6538,13 @@ TRADE:
 
 // ── INSTRUCTIONS VIEW ────────────────────────────────────────────────────────
 function InstructionsView() {
-  const [tab, setTab] = useState("files");
+  const [tab, setTab] = useState("start");
 
   const TABS = [
-    ["files",           "📦 Files"],
-    ["desktop-windows", "🖥️ Windows Setup"],
-    ["desktop-mac",     "🍎 Mac Setup"],
-    ["mobile",          "📱 Mobile Form"],
-    ["cloud",           "☁️ Cloud Sync"],
+    ["start",    "🚀 Get Started"],
+    ["phone",    "📱 Phone App"],
+    ["cloud",    "☁️ Cloud Sync"],
+    ["tips",     "💡 Tips & Backups"],
   ];
 
   const Step = ({ n, children }) => (
@@ -6587,200 +6586,85 @@ function InstructionsView() {
     </div>
   );
 
-  const FILES = [
-    {
-      name: "trading-journal.jsx",
-      icon: "📓",
-      label: "Journal Artifact",
-      desc: "The full journal — calendar, analytics, log, settings. Use this in Claude on mobile or browser until the desktop app is built.",
-      badge: "Artifact",
-      badgeColor: C.blue,
-      download: null, // artifact only, no download
-    },
-    {
-      name: "trade-capture-artifact.jsx",
-      icon: "📱",
-      label: "Mobile Capture Form",
-      desc: "Log trades on your phone. Exports each trade as a JSON file to import into the desktop app.",
-      badge: "Artifact",
-      badgeColor: C.blue,
-      download: null,
-    },
-    {
-      name: "trade-capture-mobile.html",
-      icon: "🌐",
-      label: "Mobile Form (Standalone HTML)",
-      desc: "Same mobile form as above but works offline in any browser — no Claude needed. Save to your phone's home screen.",
-      badge: "Download",
-      badgeColor: C.accent,
-      download: "trade-capture-mobile",
-    },
-    {
-      name: "trading-journal-desktop.zip",
-      icon: "💻",
-      label: "Desktop App (Windows & Mac)",
-      desc: "The full Electron desktop app. Extract, run the build script, install the .exe or .dmg. Your permanent local journal.",
-      badge: "Download",
-      badgeColor: C.accent,
-      download: "trading-journal-desktop",
-    },
-  ];
+  const SQL = `create table if not exists trades (id text primary key, data jsonb not null, updated_at timestamptz default now());
+create table if not exists deleted_items (id text primary key, deleted_at timestamptz default now());
+create table if not exists journal_settings (id text primary key, data jsonb not null, updated_at timestamptz default now());
+alter table trades enable row level security;
+alter table deleted_items enable row level security;
+alter table journal_settings enable row level security;
+create policy "me trades" on trades for all to authenticated using (true) with check (true);
+create policy "me deleted" on deleted_items for all to authenticated using (true) with check (true);
+create policy "me settings" on journal_settings for all to authenticated using (true) with check (true);
+insert into storage.buckets (id, name, public) values ('screenshots', 'screenshots', false) on conflict (id) do nothing;
+create policy "me screenshots" on storage.objects for all to authenticated using (bucket_id = 'screenshots') with check (bucket_id = 'screenshots');`;
 
   const views = {
-
-    "files": (
+    "start": (
       <div>
-        <div style={{ fontSize: 13, color: C.muted, marginBottom: 24, lineHeight: 1.7 }}>
-          All files for the trading journal system. Artifact files are accessed via the Claude artifacts panel (tap the artifact icon in this conversation). Download files can be saved directly to your device.
-        </div>
-
-        {FILES.map(f => (
-          <div key={f.name} style={{
-            background: C.panel, border: `1px solid ${C.border}`, borderRadius: 12,
-            padding: "18px 20px", marginBottom: 12,
-            display: "flex", gap: 16, alignItems: "flex-start",
-          }}>
-            <div style={{ fontSize: 32, flexShrink: 0 }}>{f.icon}</div>
-            <div style={{ flex: 1 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 4, flexWrap: "wrap" }}>
-                <div style={{ fontWeight: 700, fontSize: 15 }}>{f.label}</div>
-                <div style={{
-                  background: f.badgeColor + "22", color: f.badgeColor,
-                  border: `1px solid ${f.badgeColor}44`, borderRadius: 4,
-                  padding: "2px 8px", fontSize: 10, fontWeight: 700, letterSpacing: 1,
-                  fontFamily: "'DM Mono', monospace",
-                }}>{f.badge}</div>
-              </div>
-              <div style={{ fontSize: 12, color: C.muted, fontFamily: "'DM Mono', monospace", marginBottom: 8 }}>{f.name}</div>
-              <div style={{ fontSize: 13, color: C.text, lineHeight: 1.6, marginBottom: f.download ? 12 : 0 }}>{f.desc}</div>
-              {f.download && (
-                <div style={{ fontSize: 12, color: C.muted, lineHeight: 1.6, padding: "10px 12px", background: C.accentDim, border: `1px solid ${C.accent}33`, borderRadius: 6 }}>
-                  📥 To download: go to the <strong style={{ color: C.text }}>Artifacts panel</strong> in this Claude conversation (tap the artifact icon at the top) → find <strong style={{ color: C.text }}>{f.name}</strong> → download from there.
-                </div>
-              )}
-              {!f.download && (
-                <div style={{ fontSize: 12, color: C.muted, lineHeight: 1.6, padding: "10px 12px", background: "#3b82f622", border: "1px solid #3b82f633", borderRadius: 6 }}>
-                  📋 To use: go to the <strong style={{ color: C.text }}>Artifacts panel</strong> in this Claude conversation → open <strong style={{ color: C.text }}>{f.name}</strong> as an artifact.
-                </div>
-              )}
-            </div>
-          </div>
-        ))}
-
-        <div style={{ marginTop: 20, background: C.panel, border: `1px solid ${C.border}`, borderRadius: 10, padding: 16 }}>
-          <div style={{ fontSize: 11, color: C.muted, textTransform: "uppercase", letterSpacing: 2, fontWeight: 600, marginBottom: 10 }}>Quick Start</div>
-          <div style={{ fontSize: 13, color: C.text, lineHeight: 1.9 }}>
-            <span style={{ color: C.accent, fontWeight: 700 }}>On PC now:</span> Download <code style={{ background: C.bg, padding: "1px 6px", borderRadius: 3, fontSize: 12, color: C.accent }}>trading-journal-desktop.zip</code> → follow Windows or Mac setup guide.<br/>
-            <span style={{ color: C.accent, fontWeight: 700 }}>On phone:</span> Use the <code style={{ background: C.bg, padding: "1px 6px", borderRadius: 3, fontSize: 12, color: C.accent }}>trade-capture-artifact</code> to log trades → copy/export JSON → import on desktop.<br/>
-            <span style={{ color: C.accent, fontWeight: 700 }}>For now:</span> Use this journal artifact for everything until the desktop app is set up.
-          </div>
-        </div>
-      </div>
-    ),
-
-    "desktop-windows": (
-      <div>
-        <Section title="What You Need">
-          <Step n="→">Download <Code>trading-journal-desktop.zip</Code> from this conversation's artifacts.</Step>
-          <Step n="→">Install Node.js from <Code>nodejs.org</Code> — download the LTS version. Run the installer with default settings.</Step>
+        <Section title="Install on a Windows computer">
+          <Step n="1">Open <Code>github.com/chrisdavis670/trading-journal/releases</Code> and download the newest <Code>Trading-Journal-Setup-….exe</Code>.</Step>
+          <Step n="2">Run it. Windows may warn about an unknown publisher: click More info, then Run anyway. The app is not code signed.</Step>
+          <Step n="3">Open Trading Journal from the desktop shortcut. It starts empty. The app updates itself later: when it says "Update ready", click Restart.</Step>
+          <Note>Your trades are saved on this computer only (until you turn on Cloud Sync). Mac: there is no ready-made Mac installer yet. Use the phone app, which works on any computer's browser.</Note>
         </Section>
-
-        <Section title="Build the App">
-          <Step n="1">Right-click the zip file → <Code>Extract All</Code> → choose a folder e.g. <Code>C:\TradingJournal</Code></Step>
-          <Step n="2">Open the extracted folder. Double-click <Code>BUILD_WINDOWS.bat</Code></Step>
-          <Step n="3">A command window opens and runs automatically. It installs dependencies and builds the app. Takes 2–5 minutes.</Step>
-          <Step n="4">When it says <Code>SUCCESS!</Code> open the <Code>release</Code> folder inside your trading journal folder.</Step>
-          <Step n="5">Run <Code>Trading Journal Setup.exe</Code> to install, then launch from your desktop shortcut.</Step>
+        <Section title="First things to do">
+          <Step n="1">Settings → Trading Accounts: add each account (eval, funded or live) with its start balance.</Step>
+          <Step n="2">Settings: set your instruments, dollars per point, and the rules you want to track. Everything in Settings is collapsed until you open it.</Step>
+          <Step n="3">Click <Code>+ New</Code> to log a trade, or <Code>↑ Import</Code> to bring in a broker CSV.</Step>
+          <Step n="4">Settings → Backup & Restore → <Code>Export Desktop</Code> now and then. A backup holds trades only, not your settings.</Step>
         </Section>
-
-        <Section title="Data Location">
-          <Note>Your trades are saved at: <Code>C:\Users\YourName\AppData\Roaming\trading-journal\journal_entries.json</Code> — back this up regularly using Settings → Export Desktop.</Note>
-        </Section>
-
-        <Section title="Rebuilding After Updates">
-          <Step n="1">Get the new <Code>trading-journal-desktop.zip</Code> from Claude.</Step>
-          <Step n="2">Extract it into the same folder, overwriting existing files.</Step>
-          <Step n="3">Run <Code>BUILD_WINDOWS.bat</Code> again — your data is not affected.</Step>
+        <Section title="Optional: AI features">
+          <Note>The AI buttons are optional and only run when you click them. They need your own Gemini or Claude key in Settings, and Claude keys cost money per use. The journal works fully without them.</Note>
         </Section>
       </div>
     ),
 
-    "desktop-mac": (
+    "phone": (
       <div>
-        <Section title="What You Need">
-          <Step n="→">Download <Code>trading-journal-desktop.zip</Code> from this conversation's artifacts.</Step>
-          <Step n="→">Install Node.js from <Code>nodejs.org</Code> — download the LTS version for macOS.</Step>
-        </Section>
-
-        <Section title="Build the App">
-          <Step n="1">Double-click the zip to extract it. Move the folder to somewhere permanent e.g. <Code>~/Documents/TradingJournal</Code></Step>
-          <Step n="2">Open <strong>Terminal</strong> (search Spotlight for "Terminal").</Step>
-          <Step n="3">Type <Code>cd </Code> then drag the extracted folder into Terminal — it fills in the path automatically. Press Enter.</Step>
-          <Step n="4">Run: <Code>chmod +x BUILD_MAC.sh && ./BUILD_MAC.sh</Code></Step>
-          <Step n="5">Wait for <Code>SUCCESS!</Code> then look in the <Code>release</Code> folder for <Code>Trading Journal.dmg</Code>. Open it and drag the app to Applications.</Step>
-        </Section>
-
-        <Warn>On first launch macOS may say the app can't be opened. Go to System Settings → Privacy & Security → scroll down → click <Code>Open Anyway</Code>.</Warn>
-
-        <Section title="Data Location">
-          <Note>Your trades are saved at: <Code>~/Library/Application Support/trading-journal/journal_entries.json</Code> — back this up using Settings → Export Desktop.</Note>
-        </Section>
-
-        <Section title="Rebuilding After Updates">
-          <Step n="1">Get the new <Code>trading-journal-desktop.zip</Code> from Claude.</Step>
-          <Step n="2">Extract and overwrite the existing folder.</Step>
-          <Step n="3">Run <Code>./BUILD_MAC.sh</Code> again — your data is not affected.</Step>
-        </Section>
-      </div>
-    ),
-
-    "mobile": (
-      <div>
-        <Section title="Overview">
-          <Note>The mobile form is for logging trades on your phone. When done, you export the trade as JSON and import it into this journal or the desktop app.</Note>
-        </Section>
-
-        <Section title="Logging a Trade">
-          <Step n="1">Open the <Code>trade-capture-artifact</Code> in Claude, or open <Code>trade-capture-mobile.html</Code> in your phone's browser.</Step>
-          <Step n="2">Fill in the trade details — instrument, direction, session, prices. RR and P&L calculate automatically.</Step>
-          <Step n="3">Optionally add chart screenshots, HTF/LTF trend, candle reason, and notes.</Step>
-        </Section>
-
-        <Section title="Exporting on Android">
-          <Step n="1">Tap <Code>↓ Download JSON</Code> at the bottom.</Step>
-          <Step n="2">The file saves to your Downloads folder.</Step>
-          <Step n="3">Transfer to PC via USB, email, or Google Drive.</Step>
-          <Step n="4">On the desktop app: click <Code>↑ Import ▾</Code> → <Code>Import JSON File</Code> → select the file.</Step>
-        </Section>
-
-        <Section title="Exporting on iPhone">
-          <Step n="1">Tap <Code>📋 Copy to Clipboard</Code> at the bottom.</Step>
-          <Step n="2">Open <strong>Notes</strong> and paste. This saves your trade data as text.</Step>
-          <Step n="3">When you're at your PC, copy the text from Notes, then in the journal click <Code>↑ Import ▾</Code> → <Code>Paste JSON Text</Code> → paste → <Code>Import Trade</Code>.</Step>
-          <Note>Or use <Code>↗ Share</Code> to AirDrop the JSON file directly to your Mac, then import the file.</Note>
-        </Section>
-
-        <Section title="Importing Multiple Trades">
-          <Step n="→">The import accepts multiple files at once. On PC, select all your JSON files together in one go — they all import simultaneously and duplicates are skipped automatically.</Step>
+        <Section title="Put the journal on your phone">
+          <Step n="1">On the phone, open <Code>https://chrisdavis670.github.io/trading-journal/</Code> in Safari (iPhone) or Chrome (Android).</Step>
+          <Step n="2">iPhone: tap the Share button, then Add to Home Screen. Android: menu, then Install app.</Step>
+          <Step n="3">Open it from the home screen icon. It starts empty and keeps its data on that phone.</Step>
+          <Note>Phone and PC do not share trades until you set up Cloud Sync (next tab). Without it, they are two separate journals.</Note>
         </Section>
       </div>
     ),
 
     "cloud": (
       <div>
-        <Section title="How Cloud Sync Works">
-          <Step n="→">Your trades can be copied to your own free Supabase project, so trades logged on your phone show up on the desktop app and the other way around.</Step>
-          <Step n="→">It is your own project. Nobody else can see your trades, and nothing goes to anyone else's server.</Step>
-          <Step n="→">When the app opens it pulls the cloud copy. If the same trade exists in both places, the cloud copy is used and your screenshots stay on this computer.</Step>
-          <Step n="→">Screenshots are never uploaded, because they are large. Your settings, API keys and trading plan stay on this computer too.</Step>
+        <Section title="What Cloud Sync does">
+          <Step n="→">It keeps your trades, screenshots and main settings the same on your PC and phone, using your own free Supabase project. Nobody else can see it.</Step>
+          <Step n="→">The newest edit wins. Edits and deletes are sent about 4 seconds after you make them. The phone updates when you open it or switch back to it. The ☁ button syncs right now.</Step>
+          <Step n="→">Screenshots are shrunk and synced. Your keys and password stay on each device and are never synced.</Step>
+          <Step n="→">Free Supabase is plenty for a journal, but check supabase.com for current limits.</Step>
         </Section>
+        <Section title="Set it up once">
+          <Step n="1">Make a free account at <Code>supabase.com</Code> and create a project.</Step>
+          <Step n="2">Open SQL Editor, paste the code below, and click Run.</Step>
+          <pre style={{ background: "#0d1117", border: `1px solid ${C.border}`, borderRadius: 8, padding: 12, fontSize: 11, color: C.accent, whiteSpace: "pre-wrap", wordBreak: "break-word", marginBottom: 14 }}>{SQL}</pre>
+          <Step n="3">Authentication → Providers: keep Email turned ON, and turn OFF "Allow new users to sign up".</Step>
+          <Step n="4">Authentication → Users → Add user: enter your email and a password, and tick Auto Confirm.</Step>
+          <Step n="5">Project Settings → API Keys: copy the Project URL and the Publishable key (starts with sb_publishable_).</Step>
+          <Step n="6">In this app: Settings → Cloud Sync. Type the URL and key, then sign in with the email and password from step 4. Type them only here, never in chat or files.</Step>
+          <Step n="7">Repeat step 6 on each device. Click the ☁ Sync button.</Step>
+        </Section>
+        <Section title="A new device that already has trades">
+          <Warn>Do not use "Use this device's settings everywhere" on a device that has old or empty settings. It overwrites the cloud's. Use "Use the cloud's settings on this device" instead, or "Match the cloud, keep my screenshots".</Warn>
+        </Section>
+      </div>
+    ),
 
-        <Section title="Setup Steps">
-          <Step n="1">Create a free account and project at <Code>supabase.com</Code>.</Step>
-          <Step n="2">Open Settings → Cloud Sync (Supabase) and paste your Project URL and Anon Key.</Step>
-          <Step n="3">Your settings save by themselves. The sync indicator shows when trades are being sent.</Step>
-          <Step n="4">To send trades you already have, use the Push All button in the same section.</Step>
-          <Note>Keep your keys private. Never post them online or put them in files you share.</Note>
+    "tips": (
+      <div>
+        <Section title="Backups">
+          <Step n="→">Use Settings → Backup & Restore → Export Desktop regularly and keep the file somewhere safe (it contains your trades, not your settings).</Step>
+          <Step n="→">The Windows app also keeps its own daily copies in <Code>%APPDATA%\trading-journal</Code> (settings_backups and data_backups folders).</Step>
+        </Section>
+        <Section title="Handy things">
+          <Step n="→">Futures contract month fills in from the trade date if you leave it empty.</Step>
+          <Step n="→">Settings → Trading Accounts has a panel for trades not attached to any account.</Step>
+          <Step n="→">The calendar's account filter can hide trades that sync in. If a trade is missing, check the filter.</Step>
+          <Step n="→">Errors tab shows problems the app caught. If something looks wrong, check it first.</Step>
         </Section>
       </div>
     ),
@@ -6789,7 +6673,7 @@ function InstructionsView() {
   return (
     <div style={{ maxWidth: 680 }}>
       <div style={{ fontSize: 22, fontWeight: 700, marginBottom: 6 }}>📖 Setup Guide</div>
-      <div style={{ fontSize: 13, color: C.muted, marginBottom: 24 }}>Everything you need to get the full trading journal system running.</div>
+      <div style={{ fontSize: 13, color: C.muted, marginBottom: 24 }}>Install it, put it on your phone, and keep your devices in sync.</div>
 
       {/* Tab bar */}
       <div style={{ display: "flex", gap: 6, marginBottom: 28, flexWrap: "wrap" }}>

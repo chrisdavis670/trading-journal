@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.60
+- The Guide tab is rewritten to match the app today: install, phone app, cloud sync setup (with the setup code), backups and tips. The old steps about Claude artifacts, zip files and the mobile capture form are gone.
+
 ## 1.3.59
 - Every save, edit or delete is now sent to the cloud about 4 seconds later by itself (no need to press Sync first). If a sync is already running, another one follows right after.
 
