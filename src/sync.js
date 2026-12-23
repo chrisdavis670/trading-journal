@@ -9,15 +9,105 @@ function sortKeys(v) {
   if (v && typeof v === "object") { const o = {}; Object.keys(v).sort().forEach(k => { o[k] = sortKeys(v[k]); }); return o; }
   return v;
 }
-// What a trade "says", ignoring screenshots (kept on each device) and the edit stamp.
+// What a trade "says", ignoring the picture data itself (only which pictures are uploaded counts) and the edit stamp.
 export function contentOf(e) {
   const { screenshots, updatedAt, ...rest } = e || {};
+  rest.__shots = (screenshots || []).map(x => (x && x.path) ? [x.label, x.path, x.ph || null] : null);
   return JSON.stringify(sortKeys(rest));
 }
+// Per picture slot: if the cloud has an uploaded picture we do not already hold, take the cloud's (it gets downloaded later).
 function keepScreens(localE, cloudE) {
-  const ls = localE && localE.screenshots;
-  if (ls && ls.some(s => s && s.data)) return ls;
-  return (cloudE && cloudE.screenshots) || [];
+  const ls = (localE && localE.screenshots) || [], cs = (cloudE && cloudE.screenshots) || [];
+  const n = Math.max(ls.length, cs.length), out = [];
+  for (let i = 0; i < n; i++) {
+    const l = ls[i], c = cs[i];
+    if (c && c.path) out.push((l && l.data && l.ph === c.ph) ? { ...l, path: c.path, ph: c.ph } : { label: c.label, data: null, path: c.path, ph: c.ph });
+    else if (l && l.data && !l.path) out.push(l);                       // only on this device so far: keep it
+    else out.push(c ? { label: c.label, data: null } : (l ? { label: l.label, data: null } : { label: "", data: null }));   // removed elsewhere
+  }
+  return out;
+}
+
+// ── Screenshots (private Supabase Storage bucket "screenshots") ──────────────────
+export function hashData(d) {
+  if (!d) return "";
+  let h = 2166136261 >>> 0; const n = d.length, step = Math.max(1, Math.floor(n / 4000));
+  for (let i = 0; i < n; i += step) { h ^= d.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+  return n + "-" + h.toString(36);
+}
+async function shrink(dataUrl) {                                   // browser only; elsewhere the picture is sent as is
+  try {
+    if (typeof document === "undefined" || typeof Image === "undefined") return dataUrl;
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = dataUrl; });
+    const max = 1600, sc = Math.min(1, max / Math.max(img.width, img.height));
+    if (sc === 1 && dataUrl.length < 400000) return dataUrl;
+    const c = document.createElement("canvas"); c.width = Math.round(img.width * sc); c.height = Math.round(img.height * sc);
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    const out = c.toDataURL("image/jpeg", 0.8);
+    return out.length < dataUrl.length ? out : dataUrl;
+  } catch (e) { return dataUrl; }
+}
+export const shrinkImage = shrink;
+async function storageCall(ctx, method, path, opts = {}) {
+  const token = await bearer(ctx);
+  const res = await fetch(`${ctx.url}/storage/v1/object/${path}`, { method, ...opts, headers: { apikey: ctx.anon, Authorization: `Bearer ${token}`, ...(opts.headers || {}) } });
+  if (!res.ok) { const t = await res.text(); const err = new Error(`Supabase storage ${method}: ${t}`); err.status = res.status; throw err; }
+  return res;
+}
+function toB64(buf) {
+  if (typeof Buffer !== "undefined") return Buffer.from(buf).toString("base64");
+  let bin = ""; const b = new Uint8Array(buf);
+  for (let i = 0; i < b.length; i += 0x8000) bin += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+// Upload pictures this device holds that the cloud does not. Returns the entries (changed ones get a new stamp) and a count.
+export async function uploadScreens(ctx, entries, nowIso, summary) {
+  let up = 0, failed = false;
+  const out = [];
+  for (const e of entries) {
+    const ss = e.screenshots || [];
+    if (failed || !ss.some(x => x && x.data && x.dh !== hashData(x.data))) { out.push(e); continue; }
+    let changed = false;
+    const next = [];
+    for (let i = 0; i < ss.length; i++) {
+      const x = ss[i];
+      if (!x || !x.data || failed || x.dh === hashData(x.data) && x.path) { next.push(x); continue; }
+      try {
+        const small = await shrink(x.data);
+        const blob = await (await fetch(small)).blob();
+        const path = `${e.id}/${i}.jpg`;
+        await storageCall(ctx, "POST", `screenshots/${path}`, { headers: { "Content-Type": blob.type || "image/jpeg", "x-upsert": "true" }, body: blob });
+        const h = hashData(x.data);
+        next.push({ ...x, path, ph: h, dh: h }); changed = true; up++;
+      } catch (err) {
+        failed = true; next.push(x);
+        summary.warnings.push(/not found|Bucket|404|row-level|403/i.test(err.message) ? "Screenshot storage is not set up in Supabase yet, so pictures were not synced." : "Screenshots could not be synced: " + err.message.slice(0, 120));
+      }
+    }
+    out.push(changed ? { ...e, screenshots: next, updatedAt: nowIso || new Date().toISOString() } : e);
+  }
+  summary.shotsUp = up; return out;
+}
+// Download pictures the cloud has that this device lacks (at most `cap` per sync).
+export async function downloadScreens(ctx, entries, summary, cap = 30) {
+  let n = 0, failed = false;
+  const out = [];
+  for (const e of entries) {
+    const ss = e.screenshots || [];
+    if (failed || n >= cap || !ss.some(x => x && x.path && !x.data)) { out.push(e); continue; }
+    const next = [];
+    for (const x of ss) {
+      if (!x || !x.path || x.data || failed || n >= cap) { next.push(x); continue; }
+      try {
+        const res = await storageCall(ctx, "GET", `authenticated/screenshots/${x.path}`);
+        const type = (res.headers.get("content-type") || "image/jpeg").split(";")[0];
+        const data = `data:${type};base64,${toB64(await res.arrayBuffer())}`;
+        next.push({ ...x, data, dh: hashData(data) }); n++;
+      } catch (err) { failed = true; next.push(x); summary.warnings.push("Some screenshots could not be downloaded yet."); }
+    }
+    out.push({ ...e, screenshots: next });
+  }
+  summary.shotsDown = n; return out;
 }
 
 // ── Trades ───────────────────────────────────────────────────────────────────
@@ -150,7 +240,7 @@ export async function rest(ctx, path, opts = {}) {
 
 export function stripScreens(e) {
   const { screenshots, ...rest } = e;
-  return { ...rest, screenshots: (screenshots || []).map(s => ({ label: s.label, data: null })) };
+  return { ...rest, screenshots: (screenshots || []).map(s => ({ label: s.label, data: null, path: s.path || null, ph: s.ph || null })) };
 }
 const upsertHdr = { Prefer: "resolution=merge-duplicates,return=minimal" };
 export async function pushTrades(ctx, entries) {
@@ -187,7 +277,10 @@ export async function runSync(ctx, { readLocal, nowIso }) {
   try { const r = await rest(ctx, "journal_settings?id=eq.main&select=data,updated_at"); settingsRow = r[0] || null; } catch (e) { if (e.status === 404 || /PGRST205|does not exist/i.test(e.message)) settingsOk = false; else throw e; }
   if (!tombsOk) summary.warnings.push("The deleted_items table is missing in Supabase, so deletes are not tracked yet.");
 
-  const { entries, settings, deletedLog } = readLocal();
+  const local0 = readLocal();
+  const { settings, deletedLog } = local0;
+  let entries = local0.entries;
+  if (ctx.screenshots !== false) entries = await uploadScreens(ctx, entries, nowIso, summary);
   const plan = planTrades(entries, cloudRows, cloudTombs, deletedLog, nowIso);
 
   // Safety net: never let one sync delete a large share of the local journal.
@@ -197,13 +290,14 @@ export async function runSync(ctx, { readLocal, nowIso }) {
     removeLocal = [];
   }
   const keep = new Set(removeLocal);
-  const nextEntries = plan.next.filter(e => !keep.has(String(e.id)));
+  let nextEntries = plan.next.filter(e => !keep.has(String(e.id)));
   const resurrect = new Set(plan.localRemoved.filter(id => !keep.has(id)));
   if (resurrect.size) {                                          // removal was refused: keep those trades (and do not delete them in the cloud either)
     entries.forEach(e => { if (resurrect.has(String(e.id)) && !nextEntries.some(n => String(n.id) === String(e.id))) nextEntries.push(e); });
     plan.cloudDelete = plan.cloudDelete.filter(id => !resurrect.has(id));
   }
 
+  if (ctx.screenshots !== false) nextEntries = await downloadScreens(ctx, nextEntries, summary);
   if (plan.push.length) await pushTrades(ctx, plan.push);
   if (plan.cloudDelete.length) await deleteTrades(ctx, plan.cloudDelete);
   if (tombsOk) { await pushTombs(ctx, plan.tombPush); await clearTombs(ctx, plan.tombClear); }

@@ -34,10 +34,12 @@ function supaCtx() {
 const supaReady = () => !!(_supaSettings.url && _supaSettings.key);
 
 async function sbUpsert(entry) {
+  if (!_supaSettings.session) return;
   const e = entry.updatedAt ? entry : { ...entry, updatedAt: new Date().toISOString() };
   return Sync.pushTrades(supaCtx(), [e]);
 }
 async function sbDelete(id) {
+  if (!_supaSettings.session) return;
   const ctx = supaCtx();
   await Sync.deleteTrades(ctx, [id]);
   try { await Sync.pushTombs(ctx, [{ id, at: new Date().toISOString() }]); } catch (e) { /* the deleted_items table may not exist yet; the full sync will retry */ }
@@ -531,7 +533,7 @@ function ScreenshotUploader({ screenshots, onChange }) {
 
   async function handleFile(index, file) {
     if (!file || !file.type.startsWith("image/")) return;
-    const data = await fileToBase64(file);
+    const data = await Sync.shrinkImage(await fileToBase64(file));   // shrunk to about 1600px so it is light to store and sync
     onChange(slots.map((s, i) => i === index ? { ...s, data } : s));
   }
 
@@ -542,7 +544,7 @@ function ScreenshotUploader({ screenshots, onChange }) {
 
   function remove(index, e) {
     e.stopPropagation();
-    onChange(slots.map((s, i) => i === index ? { ...s, data: null } : s));
+    onChange(slots.map((s, i) => i === index ? { ...s, data: null, path: null, ph: null, dh: null } : s));
   }
 
   return (
@@ -8528,6 +8530,7 @@ function App() {
   const [lastSyncState, setLastSyncState] = useState(0);
   async function syncNow(manual) {
     if (!supaReady()) { if (manual) showToast("Add your Supabase address and key in Settings, Cloud Sync", true); return; }
+    if (!_supaSettings.session) { setSyncStatus("signin"); if (manual) showToast("Sign in first: Settings, Cloud Sync, Your sign in", true); return; }
     if (syncBusy.current) return;
     syncBusy.current = true; setSyncStatus("syncing");
     let readIds = [];
@@ -8559,7 +8562,8 @@ function App() {
       else if (manual || sm.pulled || sm.deleted) showToast(`✓ Synced (${sm.pushed} sent, ${sm.pulled} received${sm.deleted ? `, ${sm.deleted} deleted elsewhere` : ""})`);
     } catch (err) {
       logError("Supabase Sync", err); setSyncStatus("error");
-      if (manual) showToast("Sync problem: " + String(err.message || err).slice(0, 180), true);
+      const em = String(err.message || err);
+      if (manual) showToast(/42501|row-level security|permission denied|JWT/i.test(em) ? "Not signed in (or sign-in expired). Open Settings, Cloud Sync and sign in again." : "Sync problem: " + em.slice(0, 180), true);
     } finally {
       syncBusy.current = false;
       if (resyncSoon.current) { resyncSoon.current = false; setTimeout(() => syncNowRef.current(false), 1500); }
@@ -8853,7 +8857,7 @@ function App() {
               background: syncStatus === "error" ? C.lossDim : C.accentDim,
               color: syncStatus === "error" ? C.loss : C.accent,
               border: `1px solid ${syncStatus === "error" ? C.loss + "33" : C.accent + "33"}`,
-            }}>{syncStatus === "syncing" ? "↻ Syncing…" : syncStatus === "error" ? "⚠ Sync error, tap to retry" : syncStatus === "ok" ? "☁ Synced" : "☁ Sync"}</button>
+            }}>{syncStatus === "syncing" ? "↻ Syncing…" : syncStatus === "error" ? "⚠ Sync error, tap to retry" : syncStatus === "ok" ? "☁ Synced" : syncStatus === "signin" ? "☁ Sign in to sync" : "☁ Sync"}</button>
           )}
           <button onClick={() => setShowImportMenu(m => !m)} style={{
             background: "transparent", color: C.accent, border: `1px solid ${C.accent}55`,

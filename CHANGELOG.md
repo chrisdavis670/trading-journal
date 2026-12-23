@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.45
+- Screenshots now sync. New screenshots are shrunk (about 1600 px) and uploaded to a private "screenshots" folder in your own Supabase, then show on every device. Needs one extra step in Supabase (storage folder). Until it exists, trades still sync and the app says so.
+- Removing a screenshot removes it on every device.
+- Sync now waits until you are signed in and shows a plain message instead of a database error.
+
 ## 1.3.44
 - Cloud sync rebuilt. Sign in once with your own Supabase email and password (Settings, Cloud Sync). The password is never saved; only a sign-in token stays on that device.
 - Newest edit wins between your PC and phone. Deleted trades stay deleted on every device. Screenshots stay on the device they were taken on.
