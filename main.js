@@ -386,6 +386,20 @@ ipcMain.handle('capital-candles', async (_, { epic, resolution, from, to, apiKey
 
 // ── AI API proxy (Electron can't use browser CORS bypass) ──────────────────
 
+// One-click Supabase setup: talks only to Supabase's own setup address. The token is used for this call and not stored.
+ipcMain.handle('supabase-mgmt', async (_, { token, method, path, body }) => {
+  try {
+    if (typeof path !== 'string' || !path.startsWith('/v1/') || path.includes('..')) return { status: 400, json: { message: 'Bad path' } };
+    const res = await fetch('https://api.supabase.com' + path, {
+      method: method || 'GET',
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const text = await res.text(); let json = null; try { json = JSON.parse(text); } catch { json = { message: text.slice(0, 300) }; }
+    return { status: res.status, json };
+  } catch (e) { return { status: 0, json: { message: String(e.message || e) } }; }
+});
+
 ipcMain.handle('ai-call', async (_, { model, max_tokens, messages, apiKey }) => {
   return new Promise((resolve, reject) => {
     const body = JSON.stringify({ model, max_tokens, messages });

@@ -12,6 +12,10 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.3.65", title: "One-click cloud setup", items: [
+    "Settings, Cloud Sync has a new \"Set up my cloud for me\" button (Windows app). Paste a Supabase access token and it builds your private cloud for you.",
+    "The Guide's Cloud Sync tab now starts with the easy way.",
+  ] },
   { v: "1.3.64", title: "Welcome card and What's new", items: [
     "New users now get a short welcome card that shows what the app does.",
     "After each update you will see a short list of what changed. The full history is in the Guide tab, under What's new.",

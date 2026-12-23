@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { analyze, buildTrades, missingFields, toNewYork, resolvedZone, FIELD_LABELS, FIELDS_BY_MODE, hashAccount } from "./importer.js";
 import * as Sync from "./sync.js";
 import { WELCOME, RELEASES, newer } from "./whatsnew.js";
+import { SETUP_SQL, STEP_NAMES, runSetup } from "./supasetup.js";
 import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, LineChart, Line, CartesianGrid } from "recharts";
 
 const STORAGE_KEY = "trading_journal_entries";
@@ -3901,6 +3902,61 @@ function OrphanTags({ entries, accounts, onRetag }) {
   );
 }
 
+// One-click cloud setup (PC app only). Makes the person's own Supabase project and connects this app to it.
+function AutoSetup({ sync, set, onClose }) {
+  const [token, setToken] = useState("");
+  const [email, setEmail] = useState("");
+  const [pw, setPw] = useState("");
+  const [step, setStep] = useState(-1);
+  const [err, setErr] = useState("");
+  const [done, setDone] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const st = useRef({});
+  const btn = { background: C.accent, border: "none", color: C.onAccent, borderRadius: 8, padding: "10px 16px", cursor: "pointer", fontFamily: "inherit", fontSize: 13, fontWeight: 700 };
+  const small = { background: "transparent", border: `1px solid ${C.accent}`, color: C.accent, borderRadius: 8, padding: "6px 12px", cursor: "pointer", fontFamily: "inherit", fontSize: 12, fontWeight: 600 };
+  async function go() {
+    if (!token.trim() || !email.trim() || pw.length < 8) { setErr("Fill in all three boxes. The password needs at least 8 characters."); return; }
+    setBusy(true); setErr("");
+    const mgmt = (method, path, body) => window.electronAPI.supabaseMgmt({ token: token.trim(), method, path, body });
+    try {
+      const r = await runSetup({ mgmt, email: email.trim(), password: pw, state: st.current, onStep: setStep });
+      set("supabaseUrl", r.url); set("supabaseKey", r.anon);
+      await sync.signIn(email.trim(), pw, r.url, r.anon);
+      setDone(r); setToken(""); setPw(""); setStep(-1);
+    } catch (e) { setErr(String(e.message || e).replace(/^Error:\s*/, "") + (st.current.ref ? " Press the button again to continue with the same project." : "")); }
+    setBusy(false);
+  }
+  const copy = t => { try { navigator.clipboard.writeText(t); notify("Copied"); } catch {} };
+  if (done) return (
+    <div style={{ background: C.accentDim, border: `1px solid ${C.accent}44`, borderRadius: 10, padding: 14, marginBottom: 14, fontSize: 13, lineHeight: 1.6 }}>
+      <div style={{ fontWeight: 700, marginBottom: 6 }}>✓ Your cloud is ready and this app is signed in.</div>
+      To use it on your phone, open the phone app, go to Settings, Cloud Sync, paste these two, then sign in with the email and password you just chose:
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+        <button style={small} onClick={() => copy(done.url)}>Copy project URL</button>
+        <button style={small} onClick={() => copy(done.anon)}>Copy key</button>
+      </div>
+      <div style={{ fontSize: 11, color: C.muted, marginTop: 8 }}>Send them to yourself in Notes or a message. Do not post them anywhere public.</div>
+      <button style={{ ...small, marginTop: 10 }} onClick={onClose}>Done</button>
+    </div>
+  );
+  return (
+    <div style={{ background: C.panel, border: `1px solid ${C.accent}55`, borderRadius: 10, padding: 14, marginBottom: 16 }}>
+      <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 6 }}>⚡ Set up my cloud for me</div>
+      <div style={{ fontSize: 12, color: C.muted, lineHeight: 1.7, marginBottom: 10 }}>
+        1. Make a free account at <span style={{ color: C.accent }}>supabase.com</span> and sign in.<br/>
+        2. Open <span style={{ color: C.accent }}>supabase.com/dashboard/account/tokens</span>, click Generate new token, name it anything, and copy it.<br/>
+        3. Paste it below, choose the email and password you will sign in with, and press the button. The token is used once and not saved.
+      </div>
+      <input type="password" value={token} onChange={e => setToken(e.target.value)} placeholder="Supabase access token (starts with sbp_)" autoComplete="off" style={{ ...inputStyle, marginBottom: 8 }} />
+      <input type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="Your email (for your journal login)" autoComplete="off" style={{ ...inputStyle, marginBottom: 8 }} />
+      <input type="password" value={pw} onChange={e => setPw(e.target.value)} placeholder="Choose a password (8 or more characters)" autoComplete="new-password" style={{ ...inputStyle, marginBottom: 10 }} />
+      <button onClick={go} disabled={busy} style={{ ...btn, opacity: busy ? 0.6 : 1 }}>{busy ? "Working…" : "Set up my cloud"}</button>
+      {step >= 0 && busy && <div style={{ fontSize: 12, color: C.muted, marginTop: 10 }}>{STEP_NAMES.map((n, i) => <div key={n} style={{ color: i < step ? "#22c55e" : i === step ? C.text : C.muted }}>{i < step ? "✓" : i === step ? "…" : "○"} {n}</div>)}</div>}
+      {err && <div style={{ fontSize: 12, color: C.loss, marginTop: 10, lineHeight: 1.5 }}>{err}</div>}
+    </div>
+  );
+}
+
 function SupaLogin({ settings, sync, url, anon }) {
   const [email, setEmail] = useState((settings.supabaseSession && settings.supabaseSession.email) || "");
   const [pw, setPw] = useState("");
@@ -3945,6 +4001,7 @@ function SupaLogin({ settings, sync, url, anon }) {
 
 function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore, sync, onRetag }) {
   const [local, setLocal] = useState(settings);
+  const [autoOpen, setAutoOpen] = useState(() => !(settings.supabaseUrl && settings.supabaseKey)); // keeps the one-click setup card on screen until the person closes it
   const [openAccts, setOpenAccts] = useState({});   // which account cards are expanded
   const [backupStatus, setBackupStatus] = useState("");
   function set(k, v) { setLocal(p => ({ ...p, [k]: v })); }
@@ -4620,6 +4677,7 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore, sync
           <div style={{ fontSize: 12, color: C.muted, marginBottom: 14, lineHeight: 1.6 }}>
             Sync your trades to the cloud. Create a free project at <span style={{ color: C.accent }}>supabase.com</span> and paste your credentials below.
           </div>
+          {IS_ELECTRON && window.electronAPI?.supabaseMgmt && autoOpen && <AutoSetup sync={sync} set={set} onClose={() => setAutoOpen(false)} />}
           {(local.supabaseUrl && local.supabaseKey) ? (
             <div style={{ display:"flex", alignItems:"center", gap:8, marginBottom:12, color:"#22c55e", fontSize:13, fontWeight:600 }}>
               <span>✓</span> Cloud sync active
@@ -6613,17 +6671,7 @@ function InstructionsView() {
     </div>
   );
 
-  const SQL = `create table if not exists trades (id text primary key, data jsonb not null, updated_at timestamptz default now());
-create table if not exists deleted_items (id text primary key, deleted_at timestamptz default now());
-create table if not exists journal_settings (id text primary key, data jsonb not null, updated_at timestamptz default now());
-alter table trades enable row level security;
-alter table deleted_items enable row level security;
-alter table journal_settings enable row level security;
-create policy "me trades" on trades for all to authenticated using (true) with check (true);
-create policy "me deleted" on deleted_items for all to authenticated using (true) with check (true);
-create policy "me settings" on journal_settings for all to authenticated using (true) with check (true);
-insert into storage.buckets (id, name, public) values ('screenshots', 'screenshots', false) on conflict (id) do nothing;
-create policy "me screenshots" on storage.objects for all to authenticated using (bucket_id = 'screenshots') with check (bucket_id = 'screenshots');`;
+  const SQL = SETUP_SQL;
 
   const views = {
     "start": (
@@ -6673,7 +6721,14 @@ create policy "me screenshots" on storage.objects for all to authenticated using
           <Step n="→">Screenshots are shrunk and synced. Your keys and password stay on each device and are never synced.</Step>
           <Step n="→">Free Supabase is plenty for a journal, but check supabase.com for current limits.</Step>
         </Section>
-        <Section title="Part 1: Make your Supabase project (once, on a computer)">
+        <Section title="Easy way (Windows app): let the app do the setup">
+          <Step n="1">Make a free account at <Code>supabase.com</Code> and sign in.</Step>
+          <Step n="2">Go to <Code>supabase.com/dashboard/account/tokens</Code>, click Generate new token, give it any name, and copy it.</Step>
+          <Step n="3">In this app: Settings, Cloud Sync, "Set up my cloud for me". Paste the token, type the email and password you want for your journal login, and press the button. It takes 1 to 3 minutes. The token is used once and never saved.</Step>
+          <Step n="4">When it says your cloud is ready, press Copy project URL and Copy key, send them to yourself, and paste them into the phone app's Settings, Cloud Sync. Sign in there with the same email and password.</Step>
+          <Note>Free Supabase accounts can have 2 active projects, and free projects can pause after a week without use. If sync stops working after a long break, open the project in the Supabase dashboard and press Restore. If the easy way ever fails, use the manual steps below.</Note>
+        </Section>
+        <Section title="Manual way, part 1: Make your Supabase project (once, on a computer)">
           <Step n="1">Go to <Code>supabase.com</Code> and click Start your project. Sign up with an email or GitHub. A free account is enough.</Step>
           <Step n="2">Click New project. Give it any name (for example Trading Journal). Make up a database password and save it somewhere (you will not need it in the app). Pick the region closest to you. Click Create. Wait 1 to 2 minutes until the project page loads.</Step>
           <Step n="3">In the left menu, click SQL Editor, then New query. Paste the code below into the big box and click Run. You should see "Success. No rows returned". If you see an error mentioning "already exists", you ran it twice, which is harmless.</Step>
@@ -6682,7 +6737,7 @@ create policy "me screenshots" on storage.objects for all to authenticated using
           <Step n="5">Authentication, then Users, then Add user, then Create new user. Type your email and a password you will remember. Tick Auto Confirm User. Click Create user. This is the login you will type into the app.</Step>
           <Step n="6">Left menu, Project Settings (the gear), then API Keys. Copy two things: the Project URL (it looks like https://something.supabase.co) and the Publishable key (it starts with sb_publishable_). Do not use the secret key. Never share these with anyone or post them online.</Step>
         </Section>
-        <Section title="Part 2: Connect each device (PC and phone)">
+        <Section title="Manual way, part 2: Connect each device (PC and phone)">
           <Step n="1">In the app, open Settings, then open the Cloud Sync section (sections are closed until you tap them).</Step>
           <Step n="2">Paste the Project URL into Project URL. Paste the Publishable key into the box called Anon Key (the name is old, the publishable key goes there).</Step>
           <Step n="3">Under Your sign in, type the email and password from Part 1 step 5 and press the sign-in button. It says you are signed in. The password is not saved, only a sign-in token.</Step>

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.65
+- Windows app: Settings, Cloud Sync, "Set up my cloud for me". Creates the person's own Supabase project, runs the table setup, creates their login and locks sign-ups. Token used once, never stored. Works with a retry that continues the same project.
+- Release workflow also publishes a fixed-name Trading-Journal-Setup.exe for a stable download link.
+
 ## 1.3.64
 - New users see a short welcome card on first launch (reopen from Guide, Getting Started).
 - After an update, a short What's new card appears once. The full history is in Guide, What's new. Notes live in src/whatsnew.js: add an entry at the top for each release.
