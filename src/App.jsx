@@ -8857,7 +8857,7 @@ function App() {
               background: syncStatus === "error" ? C.lossDim : C.accentDim,
               color: syncStatus === "error" ? C.loss : C.accent,
               border: `1px solid ${syncStatus === "error" ? C.loss + "33" : C.accent + "33"}`,
-            }}>{syncStatus === "syncing" ? "↻ Syncing…" : syncStatus === "error" ? "⚠ Sync error, tap to retry" : syncStatus === "ok" ? "☁ Synced" : syncStatus === "signin" ? "☁ Sign in to sync" : "☁ Sync"}</button>
+            }}>{phone ? (syncStatus === "syncing" ? "↻" : syncStatus === "error" ? "⚠ Sync" : syncStatus === "ok" ? "☁ ✓" : syncStatus === "signin" ? "☁ Sign in" : "☁ Sync") : (syncStatus === "syncing" ? "↻ Syncing…" : syncStatus === "error" ? "⚠ Sync error, tap to retry" : syncStatus === "ok" ? "☁ Synced" : syncStatus === "signin" ? "☁ Sign in to sync" : "☁ Sync")}</button>
           )}
           <button onClick={() => setShowImportMenu(m => !m)} style={{
             background: "transparent", color: C.accent, border: `1px solid ${C.accent}55`,
@@ -9058,7 +9058,7 @@ function App() {
               <button key={v} onClick={() => { if (v === "errors") { setShowErrorLog(true); return; } setView(v); if (v !== "log") setFilterDay(null); else if (!filterDay) setLogAcctKeep("all"); }} style={{
                 flex: 1, minWidth: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 3,
                 background: "transparent", border: "none", cursor: "pointer", padding: "8px 0", fontFamily: "inherit",
-                color: active ? C.accent : C.muted, fontSize: 10, fontWeight: 600,
+                color: active ? C.accent : C.muted, fontSize: 9, fontWeight: 600, letterSpacing: -0.2, overflow: "hidden", whiteSpace: "nowrap",
               }}>
                 <span style={{ position: "relative", display: "flex" }}>
                   <NavIcon v={v} />

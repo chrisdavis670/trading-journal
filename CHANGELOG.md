@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.47
+- Phone app: the journal can now be installed on a phone from a web address (GitHub Pages) with "Add to Home screen". Works with a weak signal, opens full screen, has its own icon. No keys or trades are stored on the web page itself; you type your Supabase address, key and password once on the phone.
+- Phone bottom menu and the Sync button tidied to fit small screens.
+
 ## 1.3.46
 - Deleting a screenshot (or a whole trade) now also deletes its picture file from your Supabase storage on the next sync.
 
