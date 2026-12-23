@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.66
+- Phone link: QR code (PC, after one-click setup or Settings, Cloud Sync, Link my phone; asks for the password again, hides after 2 minutes) and Scan QR / paste link on the phone. The code holds the project address, the public key and a sign-in for the phone only, never the password.
+- Install helper banner on phone browsers (iPhone: Share, Add to Home Screen; Android: Install button).
+- Plain message when a free Supabase project has paused or the cloud cannot be reached.
+- Layout fixes at phone width: Log card buttons no longer clip; Analytics summary numbers no longer overlap.
+- Full click-through check of every tab at desktop and phone size: no errors.
+
 ## 1.3.65
 - Windows app: Settings, Cloud Sync, "Set up my cloud for me". Creates the person's own Supabase project, runs the table setup, creates their login and locks sign-ups. Token used once, never stored. Works with a retry that continues the same project.
 - Release workflow also publishes a fixed-name Trading-Journal-Setup.exe for a stable download link.

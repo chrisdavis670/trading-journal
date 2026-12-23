@@ -3,6 +3,9 @@ import { analyze, buildTrades, missingFields, toNewYork, resolvedZone, FIELD_LAB
 import * as Sync from "./sync.js";
 import { WELCOME, RELEASES, newer } from "./whatsnew.js";
 import { SETUP_SQL, STEP_NAMES, runSetup } from "./supasetup.js";
+import { makeLink, decodeLink, friendlySyncProblem } from "./phonelink.js";
+import QRCode from "qrcode";
+import jsQR from "jsqr";
 import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, LineChart, Line, CartesianGrid } from "recharts";
 
 const STORAGE_KEY = "trading_journal_entries";
@@ -2234,7 +2237,7 @@ function Analytics({ entries: allEntries, settings, onDrillDown }) {
     overview: (
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
         <Card title="Performance Summary" full>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: 0 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(max(230px, 45%), 1fr))", columnGap: 28, rowGap: 0 }}>
             <StatRow label="Total Trades" val={entries.length} />
             <StatRow label="Win Rate" val={`${winRate}%`} color={winRate >= 50 ? C.accent : C.loss} />
             <StatRow label="Net P&L" val={fmtDollar(totalDollars)} color={totalDollars >= 0 ? C.accent : C.loss} />
@@ -3198,12 +3201,12 @@ TRADE:
                 background: C.panel,
                 border: `1px solid ${entry.result==="WIN" ? C.accent+"44" : C.loss+"44"}`,
                 borderRadius: 10, padding: "16px 20px",
-                display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12,
+                display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap",
                 cursor: "pointer",
                 marginLeft: isChildCard ? 20 : 0,
                 borderLeft: isChildCard ? `3px solid ${C.accent}55` : undefined,
               }}>
-                <div style={{ display: "flex", gap: 16, alignItems: "center", flexWrap: "wrap", flex: 1 }}>
+                <div style={{ display: "flex", gap: 16, alignItems: "center", flexWrap: "wrap", flex: "1 1 260px", minWidth: 0 }}>
                   {badge && <span style={{ fontSize: 11, color: C.accent, fontWeight: 700, fontFamily: "'DM Mono', monospace" }}>{badge}</span>}
                   <div style={{
                     background: entry.result==="WIN" ? C.accentDim : C.lossDim,
@@ -3304,7 +3307,7 @@ TRADE:
                   )}
                 </div>
 
-                <div style={{ display: "flex", gap: 8, flexShrink: 0, flexWrap: "wrap", justifyContent: "flex-end" }}>
+                <div style={{ display: "flex", gap: 8, flex: "0 1 auto", minWidth: 0, maxWidth: "100%", flexWrap: "wrap", justifyContent: "flex-end" }}>
                   {cc > 0 && (
                     <button onClick={(ev) => { ev.stopPropagation(); setLightbox(entry.screenshots); }} style={{
                       background: C.accentDim, color: C.accent,
@@ -3902,6 +3905,99 @@ function OrphanTags({ entries, accounts, onRetag }) {
   );
 }
 
+// Phone side: link this phone to the cloud by scanning a QR code or pasting a link
+function LinkPhone({ onCode, onClose }) {
+  const [text, setText] = useState("");
+  const [err, setErr] = useState("");
+  const [scanning, setScanning] = useState(false);
+  const video = useRef(null), stream = useRef(null), timer = useRef(null);
+  const stop = () => { clearInterval(timer.current); try { (stream.current?.getTracks() || []).forEach(t => t.stop()); } catch {} stream.current = null; setScanning(false); };
+  useEffect(() => stop, []);
+  async function apply(t) {
+    if (!decodeLink(t)) { setErr("That is not a link from your Trading Journal. On your computer, open Settings, Cloud Sync, Link my phone."); return; }
+    setErr(""); try { await onCode(t); } catch (e) { setErr(String(e.message || e)); }
+  }
+  async function scan() {
+    setErr("");
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } } });
+      stream.current = s; setScanning(true);
+      await new Promise(r => setTimeout(r, 50));
+      video.current.srcObject = s; await video.current.play();
+      const cv = document.createElement("canvas");
+      timer.current = setInterval(() => {
+        const v = video.current; if (!v || !v.videoWidth) return;
+        cv.width = v.videoWidth; cv.height = v.videoHeight;
+        const cx = cv.getContext("2d", { willReadFrequently: true }); cx.drawImage(v, 0, 0);
+        const img = cx.getImageData(0, 0, cv.width, cv.height);
+        const r = jsQR(img.data, img.width, img.height);
+        if (r && r.data && decodeLink(r.data)) { stop(); apply(r.data); }
+      }, 300);
+    } catch (e) { stop(); setErr("The camera is not available. Allow camera access for this app, or use Paste link below."); }
+  }
+  const btn = { background: C.accent, border: "none", color: C.onAccent, borderRadius: 8, padding: "10px 16px", cursor: "pointer", fontFamily: "inherit", fontSize: 13, fontWeight: 700 };
+  const ghost = { background: "transparent", border: `1px solid ${C.border}`, color: C.muted, borderRadius: 8, padding: "10px 16px", cursor: "pointer", fontFamily: "inherit", fontSize: 13, fontWeight: 600 };
+  return (
+    <div>
+      <div style={{ fontSize: 12, color: C.muted, lineHeight: 1.6, marginBottom: 10 }}>On your computer, open Settings, Cloud Sync, and press Link my phone. Then scan the code it shows, or paste the link here.</div>
+      {scanning ? <video ref={video} playsInline muted style={{ width: "100%", borderRadius: 10, background: "#000", marginBottom: 10 }} /> : null}
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
+        {scanning ? <button style={ghost} onClick={stop}>Stop camera</button> : <button style={btn} onClick={scan}>📷 Scan QR code</button>}
+        {onClose && <button style={ghost} onClick={onClose}>Not now</button>}
+      </div>
+      <textarea value={text} onChange={e => setText(e.target.value)} placeholder="Or paste the link here" rows={2} style={{ ...inputStyle, marginBottom: 8, resize: "vertical" }} />
+      <button style={ghost} onClick={() => apply(text)} disabled={!text.trim()}>Link with pasted link</button>
+      {err && <div style={{ fontSize: 12, color: C.loss, marginTop: 10, lineHeight: 1.5 }}>{err}</div>}
+    </div>
+  );
+}
+
+// Computer side: shows a QR code for the phone. Needs a fresh sign-in, so it is shown for 2 minutes only.
+function PhoneLinkCard({ link, onHide }) {
+  const [img, setImg] = useState("");
+  const [left, setLeft] = useState(120);
+  useEffect(() => { QRCode.toDataURL(link, { width: 280, margin: 2, errorCorrectionLevel: "L" }).then(setImg).catch(() => {}); }, [link]);
+  useEffect(() => { const t = setInterval(() => setLeft(x => x - 1), 1000); return () => clearInterval(t); }, []);
+  useEffect(() => { if (left <= 0) onHide(); }, [left]);
+  const small = { background: "transparent", border: `1px solid ${C.accent}`, color: C.accent, borderRadius: 8, padding: "6px 12px", cursor: "pointer", fontFamily: "inherit", fontSize: 12, fontWeight: 600 };
+  return (
+    <div style={{ marginTop: 10 }}>
+      <div style={{ fontSize: 12, color: C.muted, lineHeight: 1.7, marginBottom: 8 }}>
+        On your phone: open the journal app from your home screen, go to Settings, Cloud Sync, and tap Scan QR code. (Or press Copy link, send it to yourself, and paste it there.)
+      </div>
+      {img ? <img src={img} alt="QR code to link your phone" style={{ width: 240, height: 240, background: "#fff", borderRadius: 8, display: "block" }} /> : <div style={{ fontSize: 12, color: C.muted }}>Making the code…</div>}
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8, alignItems: "center" }}>
+        <button style={small} onClick={() => { try { navigator.clipboard.writeText(link); notify("Copied"); } catch {} }}>Copy link</button>
+        <button style={small} onClick={onHide}>Hide</button>
+        <span style={{ fontSize: 11, color: C.muted }}>Hides itself in {Math.max(left, 0)} s. Anyone who scans it can open your journal, so keep it private.</span>
+      </div>
+    </div>
+  );
+}
+
+// Asks for the password again, then shows the phone QR. Used in Settings, Cloud Sync.
+function LinkMyPhone({ url, anon, email, signInFn }) {
+  const [pw, setPw] = useState(""), [link, setLink] = useState(""), [busy, setBusy] = useState(false), [err, setErr] = useState("");
+  async function go() {
+    if (!pw) { setErr("Type your journal password."); return; }
+    setBusy(true); setErr("");
+    try { const ses = await signInFn(url, anon, email, pw); setLink(makeLink({ url, anon, session: ses })); setPw(""); }
+    catch (e) { setErr(String(e.message || e).replace(/^Error:\s*/, "")); }
+    setBusy(false);
+  }
+  const small = { background: "transparent", border: `1px solid ${C.accent}`, color: C.accent, borderRadius: 8, padding: "8px 14px", cursor: "pointer", fontFamily: "inherit", fontSize: 12, fontWeight: 600 };
+  if (link) return <PhoneLinkCard link={link} onHide={() => setLink("")} />;
+  return (
+    <div style={{ marginTop: 12 }}>
+      <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 8, fontWeight: 600 }}>Link my phone</div>
+      <div style={{ fontSize: 12, color: C.muted, lineHeight: 1.6, marginBottom: 8 }}>Type your journal password to make a QR code for your phone. The password is not saved or put in the code.</div>
+      <input type="password" value={pw} onChange={e => setPw(e.target.value)} onKeyDown={e => { if (e.key === "Enter") go(); }} placeholder="Journal password" autoComplete="current-password" style={{ ...inputStyle, marginBottom: 8 }} />
+      <button onClick={go} disabled={busy} style={small}>{busy ? "Working…" : "Show QR code"}</button>
+      {err && <div style={{ fontSize: 12, color: C.loss, marginTop: 8 }}>{err}</div>}
+    </div>
+  );
+}
+
 // One-click cloud setup (PC app only). Makes the person's own Supabase project and connects this app to it.
 function AutoSetup({ sync, set, onClose }) {
   const [token, setToken] = useState("");
@@ -3911,6 +4007,7 @@ function AutoSetup({ sync, set, onClose }) {
   const [err, setErr] = useState("");
   const [done, setDone] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [hidePhone, setHidePhone] = useState(false);
   const st = useRef({});
   const btn = { background: C.accent, border: "none", color: C.onAccent, borderRadius: 8, padding: "10px 16px", cursor: "pointer", fontFamily: "inherit", fontSize: 13, fontWeight: 700 };
   const small = { background: "transparent", border: `1px solid ${C.accent}`, color: C.accent, borderRadius: 8, padding: "6px 12px", cursor: "pointer", fontFamily: "inherit", fontSize: 12, fontWeight: 600 };
@@ -3922,7 +4019,9 @@ function AutoSetup({ sync, set, onClose }) {
       const r = await runSetup({ mgmt, email: email.trim(), password: pw, state: st.current, onStep: setStep });
       set("supabaseUrl", r.url); set("supabaseKey", r.anon);
       await sync.signIn(email.trim(), pw, r.url, r.anon);
-      setDone(r); setToken(""); setPw(""); setStep(-1);
+      let phoneLink = "";
+      try { const ses = await Sync.signIn(r.url, r.anon, email.trim(), pw); phoneLink = makeLink({ url: r.url, anon: r.anon, session: ses }); } catch {}
+      setDone({ ...r, phoneLink }); setToken(""); setPw(""); setStep(-1);
     } catch (e) { setErr(String(e.message || e).replace(/^Error:\s*/, "") + (st.current.ref ? " Press the button again to continue with the same project." : "")); }
     setBusy(false);
   }
@@ -3930,12 +4029,8 @@ function AutoSetup({ sync, set, onClose }) {
   if (done) return (
     <div style={{ background: C.accentDim, border: `1px solid ${C.accent}44`, borderRadius: 10, padding: 14, marginBottom: 14, fontSize: 13, lineHeight: 1.6 }}>
       <div style={{ fontWeight: 700, marginBottom: 6 }}>✓ Your cloud is ready and this app is signed in.</div>
-      To use it on your phone, open the phone app, go to Settings, Cloud Sync, paste these two, then sign in with the email and password you just chose:
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
-        <button style={small} onClick={() => copy(done.url)}>Copy project URL</button>
-        <button style={small} onClick={() => copy(done.anon)}>Copy key</button>
-      </div>
-      <div style={{ fontSize: 11, color: C.muted, marginTop: 8 }}>Send them to yourself in Notes or a message. Do not post them anywhere public.</div>
+      <div style={{ marginTop: 4 }}>Next, link your phone. Put the phone app on your home screen (the Guide, Phone App tab, shows how), open it, and scan this code:</div>
+      {done.phoneLink && !hidePhone ? <PhoneLinkCard link={done.phoneLink} onHide={() => setHidePhone(true)} /> : <div style={{ fontSize: 12, color: C.muted, marginTop: 8 }}>You can show this code again any time: Settings, Cloud Sync, Link my phone.</div>}
       <button style={{ ...small, marginTop: 10 }} onClick={onClose}>Done</button>
     </div>
   );
@@ -3984,6 +4079,7 @@ function SupaLogin({ settings, sync, url, anon }) {
             <button onClick={() => sync.adoptCloudNow()} title="For a second PC: take everything from the cloud and only add this device's screenshots" style={{ ...btn, color: C.muted, border: `1px solid ${C.border}` }}>Match the cloud, keep my screenshots</button>
             <button onClick={() => sync.signOut()} style={{ ...btn, color: C.muted, border: `1px solid ${C.border}` }}>Sign out</button>
           </div>
+          <LinkMyPhone url={url} anon={anon} email={settings.supabaseSession.email} signInFn={Sync.signIn} />
         </div>
       ) : (
         <div>
@@ -4678,6 +4774,12 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore, sync
             Sync your trades to the cloud. Create a free project at <span style={{ color: C.accent }}>supabase.com</span> and paste your credentials below.
           </div>
           {IS_ELECTRON && window.electronAPI?.supabaseMgmt && autoOpen && <AutoSetup sync={sync} set={set} onClose={() => setAutoOpen(false)} />}
+          {!IS_ELECTRON && !(local.supabaseUrl && local.supabaseKey) && (
+            <div style={{ background: C.panel, border: `1px solid ${C.accent}55`, borderRadius: 10, padding: 14, marginBottom: 16 }}>
+              <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 8 }}>📱 Link this phone</div>
+              <LinkPhone onCode={async t => { const d = decodeLink(t); await sync.linkCode(t); set("supabaseUrl", d.url); set("supabaseKey", d.anon); }} />
+            </div>
+          )}
           {(local.supabaseUrl && local.supabaseKey) ? (
             <div style={{ display:"flex", alignItems:"center", gap:8, marginBottom:12, color:"#22c55e", fontSize:13, fontWeight:600 }}>
               <span>✓</span> Cloud sync active
@@ -6597,7 +6699,7 @@ TRADE:
 
 // ── INSTRUCTIONS VIEW ────────────────────────────────────────────────────────
 // Welcome card (new users) and What's new card (after an update)
-function NoticeCard({ kind, seen, onClose }) {
+function NoticeCard({ kind, seen, onClose, onLink }) {
   const list = kind === "news" ? RELEASES.filter(r => newer(r.v, seen)) : [];
   return (
     <div style={{ position: "fixed", inset: 0, zIndex: 9999, background: "rgba(0,0,0,0.55)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
@@ -6615,6 +6717,7 @@ function NoticeCard({ kind, seen, onClose }) {
             <ul style={{ margin: "6px 0 0", paddingLeft: 18, fontSize: 13, lineHeight: 1.6 }}>{r.items.map((x, n) => <li key={n}>{x}</li>)}</ul>
           </div>
         ))}
+        {kind === "welcome" && onLink && <button onClick={() => { onClose(); onLink(); }} style={{ width: "100%", marginTop: 6, padding: 12, borderRadius: 10, border: `1px solid ${C.accent}`, background: "transparent", color: C.accent, fontWeight: 700, fontSize: 14, cursor: "pointer", fontFamily: "inherit" }}>I already have a cloud: link this phone</button>}
         <button onClick={onClose} style={{ width: "100%", marginTop: 6, padding: 12, borderRadius: 10, border: "none", background: C.accent, color: C.onAccent, fontWeight: 700, fontSize: 14, cursor: "pointer", fontFamily: "inherit" }}>{kind === "welcome" ? "Get started" : "Got it"}</button>
       </div>
     </div>
@@ -6708,6 +6811,7 @@ function InstructionsView() {
           <Step n="1">On the phone, open <Code>https://chrisdavis670.github.io/trading-journal/</Code> in Safari (iPhone) or Chrome (Android).</Step>
           <Step n="2">iPhone: tap the Share button, then Add to Home Screen. Android: menu, then Install app.</Step>
           <Step n="3">Open it from the home screen icon. It starts empty and keeps its data on that phone.</Step>
+          <Step n="4">To connect it to your cloud: on the PC app go to Settings, Cloud Sync, Link my phone. Then on the phone, go to Settings, Cloud Sync and tap Scan QR code (or paste the link). Do this inside the home screen app, not in Safari, because on iPhone they keep separate data.</Step>
           <Note>Phone and PC do not share trades until you set up Cloud Sync (next tab). Without it, they are two separate journals.</Note>
         </Section>
       </div>
@@ -6725,7 +6829,7 @@ function InstructionsView() {
           <Step n="1">Make a free account at <Code>supabase.com</Code> and sign in.</Step>
           <Step n="2">Go to <Code>supabase.com/dashboard/account/tokens</Code>, click Generate new token, give it any name, and copy it.</Step>
           <Step n="3">In this app: Settings, Cloud Sync, "Set up my cloud for me". Paste the token, type the email and password you want for your journal login, and press the button. It takes 1 to 3 minutes. The token is used once and never saved.</Step>
-          <Step n="4">When it says your cloud is ready, press Copy project URL and Copy key, send them to yourself, and paste them into the phone app's Settings, Cloud Sync. Sign in there with the same email and password.</Step>
+          <Step n="4">When it says your cloud is ready, it shows a QR code. On your phone, open the journal app from the home screen, go to Settings, Cloud Sync, tap Scan QR code, and point the camera at the PC screen. The phone signs itself in. (No camera? Press Copy link, send it to yourself, and paste it into the same screen.) You can show the code again later with Settings, Cloud Sync, Link my phone.</Step>
           <Note>Free Supabase accounts can have 2 active projects, and free projects can pause after a week without use. If sync stops working after a long break, open the project in the Supabase dashboard and press Restore. If the easy way ever fails, use the manual steps below.</Note>
         </Section>
         <Section title="Manual way, part 1: Make your Supabase project (once, on a computer)">
@@ -8443,6 +8547,10 @@ function ErrorLogModal({ errors, onClose, onClear }) {
 function App() {
   const [view, setView] = useState("calendar");
   const [showStart, setShowStart] = useState(true);
+  const [linkOpen, setLinkOpen] = useState(false);
+  const [installEvt, setInstallEvt] = useState(null);
+  const [installHide, setInstallHide] = useState(() => { try { return !!localStorage.getItem("tj_install_dismissed"); } catch { return true; } });
+  const pausedToast = useRef(false);
   const [notice, setNotice] = useState(null); // { kind: "welcome" | "news", seen }
   const [entries, setEntries] = useState([]);
   const [loaded, setLoaded] = useState(false);
@@ -8610,7 +8718,7 @@ function App() {
         patch.syncState = { ...cur, seen: cur.seen || (r.summary.settings !== "none" && r.summary.settings !== "conflict") || !!r.settingsStamp, deleted: (cur.deleted || []).filter(d => !gone.has(String(d.id))) };   // seen = this device has exchanged settings with the cloud once
       }
       if (Object.keys(patch).length) saveSettingsQuiet(patch);
-      lastSyncAt.current = Date.now(); setLastSyncState(lastSyncAt.current);
+      lastSyncAt.current = Date.now(); setLastSyncState(lastSyncAt.current); pausedToast.current = false;
       setSyncStatus("ok");
       const sm = r.summary;
       if (sm.warnings.length) showToast("Sync note: " + sm.warnings[0], true);
@@ -8620,7 +8728,9 @@ function App() {
     } catch (err) {
       logError("Supabase Sync", err); setSyncStatus("error");
       const em = String(err.message || err);
-      if (manual) showToast(/42501|row-level security|permission denied|JWT/i.test(em) ? "Not signed in (or sign-in expired). Open Settings, Cloud Sync and sign in again." : "Sync problem: " + em.slice(0, 180), true);
+      const friendly = friendlySyncProblem(em, navigator.onLine);
+      if (friendly) { if (manual || !pausedToast.current) { showToast(friendly, true); if (!manual) pausedToast.current = true; } }
+      else if (manual) showToast(/42501|row-level security|permission denied|JWT/i.test(em) ? "Not signed in (or sign-in expired). Open Settings, Cloud Sync and sign in again." : "Sync problem: " + em.slice(0, 180), true);
     } finally {
       syncBusy.current = false;
       if (resyncSoon.current) { resyncSoon.current = false; setTimeout(() => syncNowRef.current(false), 1500); }
@@ -8645,6 +8755,16 @@ function App() {
     document.addEventListener("visibilitychange", onVisible);
     return () => { clearTimeout(first); clearInterval(iv); window.removeEventListener("focus", onFocus); document.removeEventListener("visibilitychange", onVisible); };
   }, [loaded]);
+  // Link this phone: the code holds the project address, the public key and a sign-in for this device only
+  async function linkFromCode(text) {
+    const d = decodeLink(text);
+    if (!d) throw new Error("That is not a link from your Trading Journal.");
+    _supaSettings = { url: d.url, key: d.anon, session: d.session };
+    saveSettingsQuiet({ supabaseUrl: d.url, supabaseKey: d.anon, supabaseSession: d.session });
+    setLinkOpen(false);
+    showToast("✓ Phone linked. Syncing…");
+    setTimeout(() => syncNowRef.current(true), 300);
+  }
   async function supaSignIn(email, password, url, anon) {
     const session = await Sync.signIn(String(url || "").replace(/\/+$/, ""), anon, email, password);   // throws a plain message on failure
     _supaSettings = { url: url, key: anon, session };
@@ -8884,6 +9004,21 @@ function App() {
     ["errors",       "🔴", "Errors"],
   ];
 
+  // A link opened on the phone (#link=...) signs this phone in, then the address is cleaned up
+  useEffect(() => {
+    if (!loaded) return;
+    const h = window.location.hash || "";
+    if (h.startsWith("#link=")) {
+      const code = h;
+      try { window.history.replaceState(null, "", window.location.pathname + window.location.search); } catch {}
+      linkFromCode(code).catch(e => showToast(String(e.message || e), true));
+    }
+  }, [loaded]);
+  useEffect(() => {
+    const f = e => { e.preventDefault(); setInstallEvt(e); };
+    window.addEventListener("beforeinstallprompt", f);
+    return () => window.removeEventListener("beforeinstallprompt", f);
+  }, []);
   // First launch shows the welcome card. After an update, a short What's new card. Remembered per device.
   useEffect(() => {
     if (!loaded || APP_VERSION === "dev") return;
@@ -8908,7 +9043,22 @@ function App() {
       fontFamily: "'DM Sans', 'Segoe UI', sans-serif",
       paddingBottom: phone && view !== "new" ? "calc(72px + env(safe-area-inset-bottom, 0px))" : 0, // room for the bottom tab bar
     }}>
-      {notice && !(showStart && settings.startScreen !== false) && <NoticeCard kind={notice.kind} seen={notice.seen} onClose={closeNotice} />}
+      {!IS_ELECTRON && phone && !installHide && !(window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) && !window.navigator.standalone && (installEvt || /iPhone|iPad|iPod/i.test(navigator.userAgent)) && (
+        <div style={{ background: C.accentDim, borderBottom: `1px solid ${C.accent}44`, padding: "10px 14px", fontSize: 12, lineHeight: 1.5, display: "flex", gap: 10, alignItems: "center" }}>
+          <div style={{ flex: 1 }}>{installEvt ? "Install this app on your phone so it opens like a normal app." : "Install this app: tap the Share button, then Add to Home Screen."}</div>
+          {installEvt && <button onClick={() => { installEvt.prompt(); setInstallEvt(null); }} style={{ background: C.accent, color: C.onAccent, border: "none", borderRadius: 8, padding: "7px 12px", fontWeight: 700, fontSize: 12, cursor: "pointer", fontFamily: "inherit" }}>Install</button>}
+          <button onClick={() => { try { localStorage.setItem("tj_install_dismissed", "1"); } catch {} setInstallHide(true); }} style={{ background: "transparent", border: "none", color: C.muted, fontSize: 18, cursor: "pointer" }} aria-label="Close">×</button>
+        </div>
+      )}
+      {linkOpen && (
+        <div style={{ position: "fixed", inset: 0, zIndex: 10000, background: "rgba(0,0,0,0.55)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
+          <div style={{ background: C.panel, color: C.text, border: `1px solid ${C.border}`, borderRadius: 14, maxWidth: 440, width: "100%", maxHeight: "86vh", overflowY: "auto", padding: 22 }}>
+            <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 10 }}>Link this phone to your cloud</div>
+            <LinkPhone onCode={linkFromCode} onClose={() => setLinkOpen(false)} />
+          </div>
+        </div>
+      )}
+      {notice && !(showStart && settings.startScreen !== false) && <NoticeCard kind={notice.kind} seen={notice.seen} onClose={closeNotice} onLink={!IS_ELECTRON && phone && !(settings.supabaseUrl && settings.supabaseKey) ? () => setLinkOpen(true) : null} />}
       {showStart && loaded && settings.startScreen !== false && <StartScreen settings={settings} entries={entries} onOpen={() => setShowStart(false)} />}
       <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;600;700&display=swap" rel="stylesheet"/>
       <style>{`
@@ -9039,7 +9189,7 @@ function App() {
         {view === "analytics" && <Analytics entries={entries} settings={settings} onDrillDown={(filter) => { setAnalyticsFilter(filter); setFilterDay(null); setLogAcctKeep("all"); setView("log"); }} />}
         {view === "accounts"     && <AccountsView entries={entries} settings={settings} />}
         {view === "psychology"   && <PsychologyView entries={entries} settings={settings} />}
-        {view === "settings"      && <SettingsView settings={settings} onSave={saveSettingsWithAlert} onSaveSilent={saveSettings} entries={entries} onRestore={restoreBackup} onRetag={retagAccount} sync={{ signIn: supaSignIn, signOut: supaSignOut, syncNow, pushMySettings, pullCloudSettings, adoptCloudNow, lastSync: lastSyncState }} />}
+        {view === "settings"      && <SettingsView settings={settings} onSave={saveSettingsWithAlert} onSaveSilent={saveSettings} entries={entries} onRestore={restoreBackup} onRetag={retagAccount} sync={{ linkCode: linkFromCode, signIn: supaSignIn, signOut: supaSignOut, syncNow, pushMySettings, pullCloudSettings, adoptCloudNow, lastSync: lastSyncState }} />}
         {view === "instructions"  && <InstructionsView />}
       </div>
 

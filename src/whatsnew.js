@@ -12,6 +12,12 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.3.66", title: "Link your phone with a QR code", items: [
+    "After the one-click cloud setup, the PC shows a QR code. Scan it from the phone app and the phone is signed in. You can show it again with Settings, Cloud Sync, Link my phone.",
+    "On a phone browser, a short banner now shows how to install the app on the home screen.",
+    "If your free cloud project was paused after a quiet week, the app now says so and tells you how to restore it.",
+    "Fixed two phone layout problems: cut-off buttons on Log cards and overlapping numbers in the Analytics summary.",
+  ] },
   { v: "1.3.65", title: "One-click cloud setup", items: [
     "Settings, Cloud Sync has a new \"Set up my cloud for me\" button (Windows app). Paste a Supabase access token and it builds your private cloud for you.",
     "The Guide's Cloud Sync tab now starts with the easy way.",
