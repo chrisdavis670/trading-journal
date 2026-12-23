@@ -33,6 +33,7 @@ jobs:
         run: |
           VERSION=$(node -p "require('./package.json').version")
           TAG="v$VERSION"
+          cp "release/Trading-Journal-Setup-$VERSION.exe" "release/Trading-Journal-Setup.exe"
           FILES=$(ls release/*.exe release/*.exe.blockmap release/latest.yml 2>/dev/null)
           echo "Files: $FILES"
           if gh release view "$TAG" >/dev/null 2>&1; then
