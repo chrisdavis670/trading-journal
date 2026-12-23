@@ -7008,10 +7008,10 @@ async function callGemini(prompt, apiKey, parts) {
   throw new Error("No Gemini model worked. Tried: " + MODELS.join(", ") + ". Last error: " + lastError);
 }
 
-async function callClaude(prompt, apiKey) {
+async function callClaude(prompt, apiKey, maxTokens = 900) {
   if (IS_ELECTRON && window.electronAPI?.aiCall) {
     const d = await window.electronAPI.aiCall({
-      model: CLAUDE_MODEL, max_tokens: 900,
+      model: CLAUDE_MODEL, max_tokens: maxTokens,
       messages: [{ role: "user", content: prompt }],
       apiKey: apiKey || "",
     });
@@ -7022,7 +7022,7 @@ async function callClaude(prompt, apiKey) {
   const res = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
     headers: { "Content-Type": "application/json", "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" },
-    body: JSON.stringify({ model: CLAUDE_MODEL, max_tokens: 900, messages: [{ role: "user", content: prompt }] }),
+    body: JSON.stringify({ model: CLAUDE_MODEL, max_tokens: maxTokens, messages: [{ role: "user", content: prompt }] }),
   });
   const rawText = await res.text();
   let d;
@@ -7031,11 +7031,19 @@ async function callClaude(prompt, apiKey) {
   return d.content.map(i => i.text || "").join("");
 }
 
+function parseAIJson(text, open = "[", close = "]") {
+  const s = String(text || "").replace(/```json|```/g, "");
+  const i = s.indexOf(open), j = s.lastIndexOf(close);
+  if (i < 0 || j < i) throw new Error("The AI answer was cut off or not in the expected format. Try again.");
+  try { return JSON.parse(s.slice(i, j + 1)); } catch { throw new Error("The AI answer was cut off or not in the expected format. Try again."); }
+}
+
 async function callAI(model, max_tokens, messages, apiKey, provider, geminiKey) {
   const prompt = messages.map(m => m.content).join("\n");
-  if (provider === "claude" && apiKey) return callClaude(prompt, apiKey);
+  const mt = Math.max(900, max_tokens || 0);
+  if (provider === "claude" && apiKey) return callClaude(prompt, apiKey, mt);
   if (geminiKey) return callGemini(prompt, geminiKey);
-  if (apiKey) return callClaude(prompt, apiKey);
+  if (apiKey) return callClaude(prompt, apiKey, mt);
   throw new Error("No API key set. Add your Gemini or Claude key in Settings.");
 }
 
@@ -8100,20 +8108,19 @@ Format:
 }]`;
 
       const result = await callAI(
-        CLAUDE_MODEL, 2000,
+        CLAUDE_MODEL, 4000,
         [{ role: "user", content: prompt }],
         settings.anthropicApiKey,
         settings.aiProvider,
         settings.geminiApiKey
       );
-      const clean = result.replace(/```json|```/g, "").trim();
-      const weakPoints = JSON.parse(clean);
+      const weakPoints = parseAIJson(result, "[", "]");
       saveProfile({ weakPoints, createdAt: new Date().toISOString() });
       setShowQuestionnaire(false);
       setGenerating(false);
     } catch (e) {
       setGenerating(false);
-      notify("Could not generate coaching profile. Check your AI settings.");
+      notify("Could not generate coaching profile: " + String(e.message || e).replace(/^Error:\s*/, "").slice(0, 160));
     }
   }
 
@@ -8138,14 +8145,13 @@ Format:
 }`;
 
       const result = await callAI(
-        CLAUDE_MODEL, 1500,
+        CLAUDE_MODEL, 2500,
         [{ role: "user", content: prompt }],
         settings.anthropicApiKey,
         settings.aiProvider,
         settings.geminiApiKey
       );
-      const clean = result.replace(/```json|```/g, "").trim();
-      const newWp = JSON.parse(clean);
+      const newWp = parseAIJson(result, "{", "}");
       const updated = {
         ...profile,
         weakPoints: [...(profile?.weakPoints || []), newWp],
@@ -8157,7 +8163,7 @@ Format:
       setGeneratingWp(false);
     } catch (e) {
       setGeneratingWp(false);
-      notify("Could not generate coaching for this weak point. Check your AI settings.");
+      notify("Could not generate coaching for this weak point: " + String(e.message || e).replace(/^Error:\s*/, "").slice(0, 160));
     }
   }
 

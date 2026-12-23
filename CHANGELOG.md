@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.70
+- AI: callClaude used a fixed max_tokens of 900 regardless of what callAI was asked for, which truncated the coaching-profile JSON. callAI now passes max(900, requested); profile asks for 4000, single weak point 2500. parseAIJson extracts the JSON array/object from the reply; errors show the real reason.
+
 ## 1.3.69
 - Daily debriefs sync: stored in the existing journal_settings table as row id "debriefs" (no new SQL needed). Per-day newest `_at` wins; saved debriefs get an `_at` stamp, a debrief save triggers a sync after 5 s, open debrief reloads when a sync brings a newer copy. sync.js: mergeDebriefs, syncDebriefs. Not part of backups or restore points yet.
 

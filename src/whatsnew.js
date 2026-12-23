@@ -12,6 +12,10 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.3.70", title: "Coaching profile fix", items: [
+    "Fixed \"Generate My Coaching Profile\" (Psychology tab) failing: the AI answer was being cut short when you picked several weak points. It now gets enough room, and still works if the AI wraps its answer in extra text.",
+    "If it can't generate, the message now says why (for example \"No API key set\") instead of a generic error.",
+  ] },
   { v: "1.3.69", title: "Daily debriefs now sync", items: [
     "Your Daily Debriefs (Psychology tab) now sync between your phone and computer like trades do. Write one on the phone and it shows up on the PC a few seconds later, and the other way around.",
     "If you edit the same day on two devices, the most recent edit wins.",
