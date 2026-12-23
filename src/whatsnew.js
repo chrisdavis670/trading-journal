@@ -12,6 +12,10 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.3.75", title: "Saved trade reviews, phone AI fix", items: [
+    "AI trade reviews are now saved. Press Suggest on the same trade later and you get the same review straight away, without using AI again. If you edit the trade, or press Regenerate, it asks the AI for a fresh one.",
+    "Phone: a key pasted with a stray space or line break no longer breaks the AI call. If the phone really cannot reach Google, you now get a clear message saying so.",
+  ] },
   { v: "1.3.74", title: "AI key box on the phone", items: [
     "The phone app now has the AI Provider box in Settings (under Connections), so you can add your Gemini or Claude key on the phone. The key stays on that phone only.",
   ] },

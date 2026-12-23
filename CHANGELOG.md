@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.75
+- Per-trade AI review cached in localStorage (sugg_<id>, keyed by a signature of the trade fields); Regenerate button; not synced between devices.
+- Gemini: key stripped of whitespace and URL-encoded; network failures ("Load failed") give a plain explanation.
+
 ## 1.3.74
 - Settings: AI Provider section no longer hidden on the phone/web build.
 

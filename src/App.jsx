@@ -2844,11 +2844,14 @@ function TradeLog({ initialAcct, entries: allLogEntries, onDelete, onEditEntry, 
   const logAccounts = settings?.propAccounts || [];
   const entries = logAcct === "all" ? allLogEntries : allLogEntries.filter(e => (logAcct === "none" ? !e.accountId : e.accountId === logAcct));
 
-  async function handleSuggest(entry) {
+  async function handleSuggest(entry, force = false) {
+    const saved = force ? null : loadSuggestion(entry);
+    if (saved) { setSuggestionModal({ entry, text: saved.text, loading: false, savedAt: saved.at }); return; }
     setSuggestionModal({ entry, text: "", loading: true });
     try {
       const text = await getPerTradeSuggestion(entry, settings.tradingPlanText || null, settings.anthropicApiKey, settings.aiProvider, settings.geminiApiKey, entries);
-      setSuggestionModal({ entry, text, loading: false });
+      const o = saveSuggestion(entry, text);
+      setSuggestionModal({ entry, text, loading: false, savedAt: o.at, fresh: true });
     } catch(err) {
       const reason = String(err && err.message || err || "Unknown problem").replace(/^Error:\s*/, "").slice(0, 300);
       const pts = parseFloat(entry.tradePipCount) || 0;
@@ -2967,6 +2970,12 @@ TRADE:
                 lineHeight: 1.8, whiteSpace: "pre-wrap",
               }}>
                 {suggestionModal.text}
+              </div>
+            )}
+            {suggestionModal.savedAt && !suggestionModal.loading && (
+              <div style={{ marginTop: 12, display: "flex", gap: 10, alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", fontSize: 11, color: C.muted }}>
+                <span>{suggestionModal.fresh ? "Saved " : "Saved review from "}{new Date(suggestionModal.savedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}. Opening this trade again shows it without using AI.</span>
+                <button onClick={() => handleSuggest(suggestionModal.entry, true)} style={{ background: "transparent", color: C.accent, border: `1px solid ${C.accent}55`, borderRadius: 6, padding: "5px 12px", cursor: "pointer", fontSize: 11, fontWeight: 700, fontFamily: "inherit" }}>↻ Regenerate</button>
               </div>
             )}
             {!settings.tradingPlanText && !suggestionModal.loading && !suggestionModal.text.startsWith("__COPY_PROMPT__:") && (
@@ -6495,11 +6504,14 @@ function WeekModal({ weekStart, weekEnd, weekEntries, settings, onClose, onDelet
     setReviewing(false);
   }
 
-  async function handleTradeSuggest(entry) {
+  async function handleTradeSuggest(entry, force = false) {
+    const saved = force ? null : loadSuggestion(entry);
+    if (saved) { setSuggestionModal({ entry, text: saved.text, loading: false, savedAt: saved.at }); return; }
     setSuggestionModal({ entry, text: "", loading: true });
     try {
       const text = await getPerTradeSuggestion(entry, settings.tradingPlanText || null, settings.anthropicApiKey, settings.aiProvider, settings.geminiApiKey, weekEntries);
-      setSuggestionModal({ entry, text, loading: false });
+      const o = saveSuggestion(entry, text);
+      setSuggestionModal({ entry, text, loading: false, savedAt: o.at, fresh: true });
     } catch(err) {
       const reason = String(err && err.message || err || "Unknown problem").replace(/^Error:\s*/, "").slice(0, 300);
       const pts = parseFloat(entry.tradePipCount) || 0;
@@ -6548,6 +6560,12 @@ TRADE:
               ) : (
                 <div style={{ background: C.accentDim, border: `1px solid ${C.accent}33`, borderRadius: 10, padding: 16, fontSize: 13, lineHeight: 1.8, whiteSpace: "pre-wrap" }}>
                   {suggestionModal.text}
+                </div>
+              )}
+              {suggestionModal.savedAt && !suggestionModal.loading && (
+                <div style={{ marginTop: 12, display: "flex", gap: 10, alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", fontSize: 11, color: C.muted }}>
+                  <span>{suggestionModal.fresh ? "Saved " : "Saved review from "}{new Date(suggestionModal.savedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}.</span>
+                  <button onClick={() => handleTradeSuggest(suggestionModal.entry, true)} style={{ background: "transparent", color: C.accent, border: `1px solid ${C.accent}55`, borderRadius: 6, padding: "5px 12px", cursor: "pointer", fontSize: 11, fontWeight: 700, fontFamily: "inherit" }}>↻ Regenerate</button>
                 </div>
               )}
               <button onClick={() => setSuggestionModal(null)} style={{ marginTop: 16, background: "transparent", color: C.muted, border: `1px solid ${C.border}`, borderRadius: 8, padding: "8px 20px", cursor: "pointer", fontFamily: "inherit" }}>Close</button>
@@ -7005,8 +7023,9 @@ async function callGeminiOnce(prompt, apiKey, parts) {
     : JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] });
 
   let lastError = "";
+  const cleanKey = encodeURIComponent(String(apiKey || "").replace(/\s+/g, ""));   // a phone paste often adds a space or line break, which breaks the web address
   for (const model of MODELS) {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${cleanKey}`;
     try {
       const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body });
       const rawText = await res.text();
@@ -7023,6 +7042,7 @@ async function callGeminiOnce(prompt, apiKey, parts) {
     } catch(e) {
       const skipErrors = ["no longer available", "not found for API version", "not supported for generateContent", "deprecated", "invalid model", "high demand", "overloaded", "unavailable", "try again later", "resource has been exhausted"];
       if (skipErrors.some(s => e.message?.toLowerCase().includes(s.toLowerCase()))) { lastError = e.message; continue; }
+      if (/load failed|failed to fetch|networkerror|network request failed/i.test(String(e.message))) throw new Error("This device could not reach Google (" + e.message + "). Check the internet connection, turn off any VPN, private relay or ad blocker for this app, and make sure the key was pasted with no extra characters. Then try again.");
       throw e;
     }
   }
@@ -7067,6 +7087,11 @@ async function callAI(model, max_tokens, messages, apiKey, provider, geminiKey) 
   if (apiKey) return callClaude(prompt, apiKey, mt);
   throw new Error("No API key set. Add your Gemini or Claude key in Settings.");
 }
+
+// Saved AI trade reviews: the same trade gets the same review until the trade is edited or you press Regenerate.
+function suggestionSig(e) { return JSON.stringify([e.entryPrice, e.exitPrice, e.tpPrice, e.slPrice, e.result, e.tradePipCount, e.direction, e.instrument, e.entryType, e.candleReason, e.whatWentWrong, e.whatWentRight, e.htfTrend, e.ltfTrend]); }
+function loadSuggestion(e) { try { const o = JSON.parse(localStorage.getItem("sugg_" + e.id) || "null"); return o && o.sig === suggestionSig(e) && o.text ? o : null; } catch { return null; } }
+function saveSuggestion(e, text) { const o = { text, sig: suggestionSig(e), at: new Date().toISOString() }; try { localStorage.setItem("sugg_" + e.id, JSON.stringify(o)); } catch {} return o; }
 
 async function getPerTradeSuggestion(entry, planText, apiKey, provider, geminiKey, allEntries) {
   const discScore = calcScore(entry.disciplineScore);
