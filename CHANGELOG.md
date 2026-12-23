@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.69
+- Daily debriefs sync: stored in the existing journal_settings table as row id "debriefs" (no new SQL needed). Per-day newest `_at` wins; saved debriefs get an `_at` stamp, a debrief save triggers a sync after 5 s, open debrief reloads when a sync brings a newer copy. sync.js: mergeDebriefs, syncDebriefs. Not part of backups or restore points yet.
+
 ## 1.3.68
 - Week report: "Save week as PDF" in the week window (weekreport.js). Totals, day table with short debrief notes (read from localStorage debrief_<date>), weekly review facts, cached AI review if present, trade list. Optional "Hide dollar amounts". Electron prints a PDF; the browser downloads an .html file.
 - Phone layout: calendar compact so a month fits one screen; Analytics two-column cards stack on narrow screens; Log card width guard.

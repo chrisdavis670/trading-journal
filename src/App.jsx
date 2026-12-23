@@ -2498,23 +2498,23 @@ function Analytics({ entries: allEntries, settings, onDrillDown }) {
         ) : (
           <>
             {/* Summary cards */}
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 14, marginBottom: 24 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(250px, 100%), 1fr))", gap: 14, marginBottom: 24 }}>
               {gradeStats.map(g => (
                 <div key={g.grade} onClick={() => drillDown(`${g.grade} setups`, x => getEntryGrade(x) === g.grade)} style={{ background: C.panel, border: `2px solid ${gradeColor(g.grade)}55`, borderRadius: 12, padding: "18px 16px", cursor: "pointer" }}
                   onMouseEnter={el => el.currentTarget.style.border = `2px solid ${gradeColor(g.grade)}`}
                   onMouseLeave={el => el.currentTarget.style.border = `2px solid ${gradeColor(g.grade)}55`}>
                   <div style={{ fontSize: 28, fontWeight: 700, color: gradeColor(g.grade), fontFamily: "'DM Mono', monospace", marginBottom: 4 }}>{g.grade}</div>
                   <div style={{ fontSize: 12, color: C.muted, marginBottom: 12 }}>{g.total} trade{g.total!==1?"s":""}</div>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(2,minmax(0,1fr))", gap: 8 }}>
                     {[
                       { label: "Win Rate", val: g.winRate + "%", color: g.winRate >= 50 ? C.accent : C.loss },
                       { label: "P&L",      val: fmtDollar(g.pnl), color: g.pnl >= 0 ? C.accent : C.loss },
                       { label: "Wins",     val: g.wins, color: C.accent },
                       { label: "Avg RR",   val: g.avgRR ? "1:" + round2(g.avgRR) : "—", color: C.text },
                     ].map(s => (
-                      <div key={s.label} style={{ background: C.bg, borderRadius: 6, padding: "8px 10px" }}>
+                      <div key={s.label} style={{ background: C.bg, borderRadius: 6, padding: "8px 10px", minWidth: 0 }}>
                         <div style={{ fontSize: 9, color: C.muted, textTransform: "uppercase", letterSpacing: 1, marginBottom: 3 }}>{s.label}</div>
-                        <div style={{ fontSize: 14, fontWeight: 700, color: s.color, fontFamily: "'DM Mono', monospace" }}>{s.val}</div>
+                        <div style={{ fontSize: 14, fontWeight: 700, color: s.color, fontFamily: "'DM Mono', monospace", overflowWrap: "anywhere" }}>{s.val}</div>
                       </div>
                     ))}
                   </div>
@@ -7272,18 +7272,24 @@ function DailyDebriefModal({ date, entries, settings, onClose }) {
 
   function setD(k, v) {
     setDebrief(p => {
-      const updated = { ...p, [k]: v };
-      try { localStorage.setItem(STORAGE_KEY_DEBRIEF, JSON.stringify(updated)); } catch {}
+      const updated = { ...p, [k]: v, _at: new Date().toISOString() };
+      try { localStorage.setItem(STORAGE_KEY_DEBRIEF, JSON.stringify(updated)); window.dispatchEvent(new Event("tj-debrief-saved")); } catch {}
       return updated;
     });
   }
   function setNested(k, sub, v) {
     setDebrief(p => {
-      const updated = { ...p, [k]: { ...p[k], [sub]: v } };
-      try { localStorage.setItem(STORAGE_KEY_DEBRIEF, JSON.stringify(updated)); } catch {}
+      const updated = { ...p, [k]: { ...p[k], [sub]: v }, _at: new Date().toISOString() };
+      try { localStorage.setItem(STORAGE_KEY_DEBRIEF, JSON.stringify(updated)); window.dispatchEvent(new Event("tj-debrief-saved")); } catch {}
       return updated;
     });
   }
+
+  useEffect(() => {                                   // a sync brought in a newer copy of this day
+    const on = () => { try { const s = localStorage.getItem(STORAGE_KEY_DEBRIEF); if (s) setDebrief(JSON.parse(s)); } catch {} };
+    window.addEventListener("tj-debrief-synced", on);
+    return () => window.removeEventListener("tj-debrief-synced", on);
+  }, [STORAGE_KEY_DEBRIEF]);
 
   // Rule compliance per rule across all trades
   function ruleCompliance(ruleId) {
@@ -8776,6 +8782,15 @@ function App() {
         patch.syncState = { ...cur, seen: cur.seen || (r.summary.settings !== "none" && r.summary.settings !== "conflict") || !!r.settingsStamp, deleted: (cur.deleted || []).filter(d => !gone.has(String(d.id))) };   // seen = this device has exchanged settings with the cloud once
       }
       if (Object.keys(patch).length) saveSettingsQuiet(patch);
+      try {                                                    // daily debriefs: newest edit per day wins
+        const local = {};
+        for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith("debrief_")) { try { local[k.slice(8)] = JSON.parse(localStorage.getItem(k)); } catch {} } }
+        const dr = await Sync.syncDebriefs(supaCtx(), local);
+        if (dr && dr.changedLocal.length) {
+          dr.changedLocal.forEach(d => { try { localStorage.setItem("debrief_" + d, JSON.stringify(dr.merged[d])); } catch {} });
+          window.dispatchEvent(new Event("tj-debrief-synced"));
+        }
+      } catch (e) { logError("Debrief sync", e); }
       lastSyncAt.current = Date.now(); setLastSyncState(lastSyncAt.current); pausedToast.current = false;
       setSyncStatus("ok");
       const sm = r.summary;
@@ -8803,6 +8818,13 @@ function App() {
     const t = setTimeout(() => syncNowRef.current(false), 4000);
     return () => clearTimeout(t);
   }, [entries, loaded]);
+  useEffect(() => {
+    if (!loaded) return;
+    let t = null;
+    const onDeb = () => { clearTimeout(t); t = setTimeout(() => syncNowRef.current(false), 5000); };
+    window.addEventListener("tj-debrief-saved", onDeb);
+    return () => { clearTimeout(t); window.removeEventListener("tj-debrief-saved", onDeb); };
+  }, [loaded]);
   useEffect(() => {
     if (!loaded) return;
     const first = setTimeout(() => syncNowRef.current(false), 600);

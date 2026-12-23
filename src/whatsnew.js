@@ -12,6 +12,12 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.3.69", title: "Daily debriefs now sync", items: [
+    "Your Daily Debriefs (Psychology tab) now sync between your phone and computer like trades do. Write one on the phone and it shows up on the PC a few seconds later, and the other way around.",
+    "If you edit the same day on two devices, the most recent edit wins.",
+    "Existing debriefs upload the first time each device syncs after updating. Update the phone and the PC, then give each a sync.",
+    "Phone: the Setup Grades cards in Analytics no longer spill out of their boxes.",
+  ] },
   { v: "1.3.68", title: "Save your week as a PDF", items: [
     "Open any week from the Calendar and press \"Save week as PDF\". The report has your totals, each day, the weekly review points, and every trade. Short notes from your Daily Debriefs (grade, bias, how it felt, tomorrow's focus) are included for days that have them.",
     "Tick \"Hide dollar amounts\" first if you want to share it with a friend or mentor without showing money.",

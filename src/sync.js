@@ -386,3 +386,27 @@ export async function runSync(ctx, { readLocal, nowIso }) {
   // Every local delete was handled above (cloud copy removed and tombstone sent), so the pending list can be cleared.
   return { entries: nextEntries, settings: nextSettings, settingsStamp, deletedLog: tombsOk ? [] : (deletedLog || []), summary };
 }
+
+// ── Daily debriefs: one cloud row (journal_settings id "debriefs") holding { "YYYY-MM-DD": debrief }. Newest `_at` per day wins. ──
+export function mergeDebriefs(local, cloud) {
+  const out = {}, changedLocal = []; let push = false;
+  const days = new Set([...Object.keys(local || {}), ...Object.keys(cloud || {})]);
+  days.forEach(d => {
+    const l = (local || {})[d], c = (cloud || {})[d];
+    const la = (l && l._at) || "", ca = (c && c._at) || "";
+    if (l && !c) { out[d] = l; push = true; }
+    else if (c && !l) { out[d] = c; changedLocal.push(d); }
+    else if (ca > la) { out[d] = c; changedLocal.push(d); }
+    else if (la > ca) { out[d] = l; push = true; }
+    else out[d] = l;
+  });
+  return { merged: out, changedLocal, push };
+}
+export async function syncDebriefs(ctx, local) {
+  let row = null;
+  try { const r = await rest(ctx, "journal_settings?id=eq.debriefs&select=data"); row = r[0] || null; }
+  catch (e) { if (e.status === 404 || /PGRST205|does not exist/i.test(e.message)) return null; throw e; }
+  const { merged, changedLocal, push } = mergeDebriefs(local, row && row.data);
+  if (push) await rest(ctx, "journal_settings", { method: "POST", headers: upsertHdr, body: JSON.stringify({ id: "debriefs", data: merged, updated_at: new Date().toISOString() }) });
+  return { merged, changedLocal, pushed: push };
+}
