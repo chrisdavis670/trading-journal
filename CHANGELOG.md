@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.58
+- Contract month is now filled in from the trade's date for YM, MYM, ES, MES, NQ and MNQ when left empty (March, June, September, December; rolls 8 days before the third Friday). You can still type your own. The TradingView button uses it too, including for older trades with no contract.
+- Phone: sync now also runs when you switch back to the app (phones do not send the old "window focus" signal), at most every 20 seconds. This is what makes a delete or new trade from the PC show up without tapping Sync.
+
 ## 1.3.57
 - Settings, Cloud Sync: new button "Match the cloud, keep my screenshots", for a second PC. Trades and settings come from the cloud; the only thing this PC adds is its screenshots (on trades the cloud already has). Trades that exist only on that PC are removed from it, so make a Backup first.
 

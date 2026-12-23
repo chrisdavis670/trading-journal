@@ -1181,7 +1181,7 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
                   {futureInfo(entry.instrument) && (
                     <div style={{ marginTop: 10 }}>
                       <input type="text" value={entry.contract || ""} onChange={e => set("contract", e.target.value.toUpperCase())}
-                        placeholder="Contract month, optional (e.g. YMH7) — makes the chart link exact" style={inputStyle} />
+                        placeholder={`Contract month. Left empty it is filled in from the date${entry.dateTime ? " (" + frontContract(futureInfo(entry.instrument).sym, entry.dateTime) + ")" : ""}`} style={inputStyle} />
                     </div>
                   )}
                   {entry.instrument && entry.instrument!=="US30" && entry.instrument!=="XAUUSD" && !futureInfo(entry.instrument) && (
@@ -5298,13 +5298,27 @@ const TF_OPTIONS = [
   { label: "4H",  cap: "HOUR_4",    seconds: 14400 },
 ];
 
+// Front-month contract for a stock-index future on a given date. These trade March, June, September and December (H M U Z) and expire on the
+// third Friday; most traders roll to the next one about 8 days earlier (a Thursday), so that is the cut-off used here. A suggestion, not a promise.
+function frontContract(root, dateTime) {
+  const sym = String(root || "").toUpperCase();
+  const m = String(dateTime || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!sym || !m || !["YM", "MYM", "ES", "MES", "NQ", "MNQ"].includes(sym)) return "";   // only the quarterly stock-index contracts
+  const t = Date.UTC(+m[1], +m[2] - 1, +m[3]);
+  const codes = { 3: "H", 6: "M", 9: "U", 12: "Z" };
+  const thirdFriday = (y, mo) => { const first = new Date(Date.UTC(y, mo - 1, 1)).getUTCDay(); return Date.UTC(y, mo - 1, 1 + ((5 - first + 7) % 7) + 14); };
+  for (let y = +m[1]; y <= +m[1] + 1; y++) for (const mo of [3, 6, 9, 12]) {
+    if (t < thirdFriday(y, mo) - 8 * 86400000) return `${sym}${codes[mo]}${y % 10}`;
+  }
+  return "";
+}
 // Open a trade on TradingView in the browser. Uses the chart link saved for that market in Settings (Chart URLs for Replay)
 // with the symbol swapped to the trade's own contract; with no link saved it opens a plain chart of that contract.
 // Candle replay has no futures data source yet (Oanda is CFD only), so futures trades get a greyed Replay button.
 const NO_FUTURES_REPLAY = "No candle data for futures yet. Use the TradingView button.";
 const isFuturesTrade = e => !!futureInfo(e?.instrument);
 function openTradeOnTradingView(e, settings) {
-  const symbol = toTVSymbol(e.contract || e.instrument);   // exact contract (MYMH7 -> MYMH2027) when imported, otherwise the continuous chart
+  const symbol = toTVSymbol(e.contract || (futureInfo(e.instrument) ? frontContract(futureInfo(e.instrument).sym, e.dateTime) : "") || e.instrument);   // exact contract (MYMH7 -> MYMH2027) when imported, otherwise the continuous chart
   const urls = settings?.chartUrls || {};
   const root = String(futureInfo(e.instrument)?.sym || e.instrument || "").toUpperCase();
   const saved = String(urls[root] || "").trim();
@@ -8617,9 +8631,11 @@ function App() {
     if (!loaded) return;
     const first = setTimeout(() => syncNowRef.current(false), 600);
     const iv = setInterval(() => syncNowRef.current(false), 5 * 60 * 1000);
-    const onFocus = () => { if (Date.now() - lastSyncAt.current > 60000) syncNowRef.current(false); };
+    const onFocus = () => { if (Date.now() - lastSyncAt.current > 20000) syncNowRef.current(false); };
+    const onVisible = () => { if (document.visibilityState === "visible") onFocus(); };      // phones do not fire "focus" when you switch back to the app
     window.addEventListener("focus", onFocus);
-    return () => { clearTimeout(first); clearInterval(iv); window.removeEventListener("focus", onFocus); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => { clearTimeout(first); clearInterval(iv); window.removeEventListener("focus", onFocus); document.removeEventListener("visibilitychange", onVisible); };
   }, [loaded]);
   async function supaSignIn(email, password, url, anon) {
     const session = await Sync.signIn(String(url || "").replace(/\/+$/, ""), anon, email, password);   // throws a plain message on failure
@@ -8720,8 +8736,10 @@ function App() {
 
   function saveEntry(e) {
     // Snapshot current rules at save time so future settings changes don't affect this trade
+    const fut = futureInfo(e.instrument);
     const entryWithRules = {
       ...e,
+      contract: e.contract || (fut ? frontContract(fut.sym, e.dateTime) : "") || e.contract,
       snapshotRules: settings.disciplineRules ? [...settings.disciplineRules] : [],
       updatedAt: new Date().toISOString(),
     };
@@ -8736,6 +8754,7 @@ function App() {
   }
   function updateEntry(updated) {
     // Preserve snapshotRules on edit — don't overwrite with current settings
+    if (!updated.contract && futureInfo(updated.instrument)) updated = { ...updated, contract: frontContract(futureInfo(updated.instrument).sym, updated.dateTime) || updated.contract };
     const withRules = { ...(updated.snapshotRules ? updated : {
       ...updated,
       snapshotRules: settings.disciplineRules ? [...settings.disciplineRules] : [],
