@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.76
+- Sync: journal_settings row "extras" carries the coaching profile (psychology_profile), weekly reviews (wkreview_<week>) and trade reviews (sugg_<id>); newest timestamp wins (syncDebriefs generalised with row id and timestamp accessor). Profile gets `_at` on save.
+- pages.yml: deploy step retries once after 90 s inside the same run when GitHub's Pages service fails.
+
 ## 1.3.75
 - Per-trade AI review cached in localStorage (sugg_<id>, keyed by a signature of the trade fields); Regenerate button; not synced between devices.
 - Gemini: key stripped of whitespace and URL-encoded; network failures ("Load failed") give a plain explanation.

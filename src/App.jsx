@@ -6497,7 +6497,7 @@ function WeekModal({ weekStart, weekEnd, weekEntries, settings, onClose, onDelet
       if (text && !/^Error/i.test(text)) {
         aiBump();
         const info = { text, sig, at: new Date().toISOString() };
-        try { localStorage.setItem(CACHE_KEY, JSON.stringify(info)); } catch {}
+        try { localStorage.setItem(CACHE_KEY, JSON.stringify(info)); window.dispatchEvent(new Event("tj-debrief-saved")); } catch {}
         setCacheInfo(info);
       }
     } catch(err) { setReviewText("Error: " + (err.message || String(err))); }
@@ -7091,7 +7091,7 @@ async function callAI(model, max_tokens, messages, apiKey, provider, geminiKey) 
 // Saved AI trade reviews: the same trade gets the same review until the trade is edited or you press Regenerate.
 function suggestionSig(e) { return JSON.stringify([e.entryPrice, e.exitPrice, e.tpPrice, e.slPrice, e.result, e.tradePipCount, e.direction, e.instrument, e.entryType, e.candleReason, e.whatWentWrong, e.whatWentRight, e.htfTrend, e.ltfTrend]); }
 function loadSuggestion(e) { try { const o = JSON.parse(localStorage.getItem("sugg_" + e.id) || "null"); return o && o.sig === suggestionSig(e) && o.text ? o : null; } catch { return null; } }
-function saveSuggestion(e, text) { const o = { text, sig: suggestionSig(e), at: new Date().toISOString() }; try { localStorage.setItem("sugg_" + e.id, JSON.stringify(o)); } catch {} return o; }
+function saveSuggestion(e, text) { const o = { text, sig: suggestionSig(e), at: new Date().toISOString() }; try { localStorage.setItem("sugg_" + e.id, JSON.stringify(o)); window.dispatchEvent(new Event("tj-debrief-saved")); } catch {} return o; }
 
 async function getPerTradeSuggestion(entry, planText, apiKey, provider, geminiKey, allEntries) {
   const discScore = calcScore(entry.disciplineScore);
@@ -8143,6 +8143,11 @@ function PsychologyView({ entries, settings }) {
     try { const s = localStorage.getItem(PSYCH_KEY); if (s) return JSON.parse(s); } catch {}
     return null;
   });
+  useEffect(() => {                                   // a sync brought a newer coaching profile from another device
+    const on = () => { try { const s = localStorage.getItem(PSYCH_KEY); if (s) { setProfile(JSON.parse(s)); setShowQuestionnaire(false); } } catch {} };
+    window.addEventListener("tj-debrief-synced", on);
+    return () => window.removeEventListener("tj-debrief-synced", on);
+  }, []);
   const [showQuestionnaire, setShowQuestionnaire] = useState(!profile);
   const [showRedLine, setShowRedLine] = useState(false);
   const [answers, setAnswers] = useState({});
@@ -8157,8 +8162,9 @@ function PsychologyView({ entries, settings }) {
   const [generatingWp, setGeneratingWp] = useState(false);
 
   function saveProfile(p) {
-    setProfile(p);
-    try { localStorage.setItem(PSYCH_KEY, JSON.stringify(p)); } catch {}
+    const stamped = { ...p, _at: new Date().toISOString() };
+    setProfile(stamped);
+    try { localStorage.setItem(PSYCH_KEY, JSON.stringify(stamped)); window.dispatchEvent(new Event("tj-debrief-saved")); } catch {}
   }
 
   async function generateWeakPoints() {
@@ -8918,6 +8924,23 @@ function App() {
           window.dispatchEvent(new Event("tj-debrief-synced"));
         }
       } catch (e) { logError("Debrief sync", e); }
+      try {                                                    // coaching profile, weekly AI reviews and saved trade reviews: newest copy wins
+        const local = {}, get = k => { try { return JSON.parse(localStorage.getItem(k) || "null"); } catch { return null; } };
+        const ps = get("psychology_profile"); if (ps) local.psych = ps;
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i); if (!k) continue;
+          if (k.startsWith("wkreview_")) { const v = get(k); if (v) local["wk:" + k.slice(9)] = v; }
+          else if (k.startsWith("sugg_")) { const v = get(k); if (v) local["sg:" + k.slice(5)] = v; }
+        }
+        const ex = await Sync.syncDebriefs(supaCtx(), local, "extras", Sync.extrasAt);
+        if (ex && ex.changedLocal.length) {
+          ex.changedLocal.forEach(k => {
+            const key = k === "psych" ? "psychology_profile" : k.startsWith("wk:") ? "wkreview_" + k.slice(3) : k.startsWith("sg:") ? "sugg_" + k.slice(3) : null;
+            if (key) try { localStorage.setItem(key, JSON.stringify(ex.merged[k])); } catch {}
+          });
+          window.dispatchEvent(new Event("tj-debrief-synced"));
+        }
+      } catch (e) { logError("Extras sync", e); }
       lastSyncAt.current = Date.now(); setLastSyncState(lastSyncAt.current); pausedToast.current = false;
       setSyncStatus("ok");
       const sm = r.summary;

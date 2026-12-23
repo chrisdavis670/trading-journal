@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment2.outputs.page_url || steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -27,4 +27,10 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with: { path: dist }
       - id: deployment
+        uses: actions/deploy-pages@v4
+        continue-on-error: true            # GitHub's Pages service sometimes hiccups; wait and try once more in the same run
+      - if: steps.deployment.outcome == 'failure'
+        run: sleep 90
+      - id: deployment2
+        if: steps.deployment.outcome == 'failure'
         uses: actions/deploy-pages@v4

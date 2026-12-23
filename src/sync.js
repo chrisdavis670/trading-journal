@@ -388,12 +388,12 @@ export async function runSync(ctx, { readLocal, nowIso }) {
 }
 
 // ── Daily debriefs: one cloud row (journal_settings id "debriefs") holding { "YYYY-MM-DD": debrief }. Newest `_at` per day wins. ──
-export function mergeDebriefs(local, cloud) {
+export function mergeDebriefs(local, cloud, at = v => (v && v._at) || "") {
   const out = {}, changedLocal = []; let push = false;
   const days = new Set([...Object.keys(local || {}), ...Object.keys(cloud || {})]);
   days.forEach(d => {
     const l = (local || {})[d], c = (cloud || {})[d];
-    const la = (l && l._at) || "", ca = (c && c._at) || "";
+    const la = at(l), ca = at(c);
     if (l && !c) { out[d] = l; push = true; }
     else if (c && !l) { out[d] = c; changedLocal.push(d); }
     else if (ca > la) { out[d] = c; changedLocal.push(d); }
@@ -402,11 +402,12 @@ export function mergeDebriefs(local, cloud) {
   });
   return { merged: out, changedLocal, push };
 }
-export async function syncDebriefs(ctx, local) {
+export const extrasAt = v => (v && (v._at || v.at || v.createdAt)) || "";
+export async function syncDebriefs(ctx, local, rowId = "debriefs", at) {
   let row = null;
-  try { const r = await rest(ctx, "journal_settings?id=eq.debriefs&select=data"); row = r[0] || null; }
+  try { const r = await rest(ctx, "journal_settings?id=eq." + rowId + "&select=data"); row = r[0] || null; }
   catch (e) { if (e.status === 404 || /PGRST205|does not exist/i.test(e.message)) return null; throw e; }
-  const { merged, changedLocal, push } = mergeDebriefs(local, row && row.data);
-  if (push) await rest(ctx, "journal_settings", { method: "POST", headers: upsertHdr, body: JSON.stringify({ id: "debriefs", data: merged, updated_at: new Date().toISOString() }) });
+  const { merged, changedLocal, push } = mergeDebriefs(local, row && row.data, at);
+  if (push) await rest(ctx, "journal_settings", { method: "POST", headers: upsertHdr, body: JSON.stringify({ id: rowId, data: merged, updated_at: new Date().toISOString() }) });
   return { merged, changedLocal, pushed: push };
 }
