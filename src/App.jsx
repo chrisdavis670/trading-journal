@@ -3441,12 +3441,9 @@ function setAccountCfg(list) { const m = {}; (list || []).forEach(a => { m[a.id]
 function roundCents(x) { return isFinite(x) ? Math.sign(x) * Math.round(Math.abs(x) * 100 + 1e-7) / 100 : x; }
 function entryDollars(e, pts) {
   let base = pointsToDollars(pts, e.instrument, e.lotSize);
-  // If the broker's own file gave the profit and it matches our math to within a few cents, use the broker's cents exactly.
+  // If the broker's own file gave the profit, that is the real number (different brokers and account types price a "lot" differently): use it exactly.
   const bp = parseFloat(e.brokerPnl);
-  if (isFinite(bp)) {
-    const gross = base + futuresFee(e.instrument, parseFloat(e.lotSize) || 0);
-    if (Math.abs(bp - gross) <= 0.05) base = bp - futuresFee(e.instrument, parseFloat(e.lotSize) || 0);
-  }
+  if (isFinite(bp)) base = bp - futuresFee(e.instrument, parseFloat(e.lotSize) || 0);
   const a = ACCOUNT_CFG[e.accountId];
   const f = futureInfo(e.instrument);
   if (!a || !f || !(a.fees || []).length) return roundCents(base);

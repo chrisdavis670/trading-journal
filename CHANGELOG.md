@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.54
+- Trades imported with the broker's own profit (for example Plexy) now always use that exact profit, whatever dollars-per-point value is set. Prop trades without a broker profit still use the dollars-per-point settings, so a live account and a prop account can price a lot differently.
+
 ## 1.3.53
 - Settings, Trading Accounts: new "Trades not attached to any account" panel. If trades are tagged to an account that no longer exists (for example after re-creating accounts), pick which current account each group belongs to and tap Attach.
 
