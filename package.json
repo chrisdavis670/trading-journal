@@ -1,6 +1,6 @@
 {
   "name": "trading-journal",
-  "version": "1.3.77",
+  "version": "1.3.78",
   "description": "Personal Trading Journal",
   "main": "main.js",
   "scripts": {
@@ -39,6 +39,7 @@
       "main.js",
       "preload.js",
       "restorepoints.js",
+      "autocopy.js",
       "assets/**/*"
     ],
     "win": {

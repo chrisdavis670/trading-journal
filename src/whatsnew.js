@@ -12,6 +12,10 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.3.78", title: "Weekly copy to a folder (Windows)", items: [
+    "New in Settings, Backup & Restore: \"Weekly copy to a folder\". Pick a folder (a OneDrive or Dropbox folder gives you an off-computer copy) and turn it on. About once a week, while the app is open, it saves a full backup file there and keeps the newest 8.",
+    "It is off until you turn it on, and each computer has its own choice. You can also press \"Copy now\".",
+  ] },
   { v: "1.3.77", title: "Backups now include your notes", items: [
     "Backup files and Restore points now include your daily debriefs, Psychology coaching profile and saved AI reviews, not only your trades.",
     "Fixed: \"Restore from Backup File\" in Settings did not actually restore anything. It now asks first, adds back whatever is missing (and any trade the backup has a newer copy of), and never deletes what you have now. It also reads your older backup files.",

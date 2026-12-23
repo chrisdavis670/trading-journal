@@ -1,61 +1,48 @@
-# Trading Journal — Desktop App
+# Trading Journal
 
-A standalone desktop app for logging and reviewing your US30 & XAUUSD trades.
-No Claude required once built.
+A free, private trading journal for futures and CFD traders. It runs as a Windows desktop app and as an installable phone app, and your trades stay in your own storage.
 
----
+## Get it
 
-## Requirements
+- **Windows:** download the installer from the latest release:
+  https://github.com/chrisdavis670/trading-journal/releases/latest/download/Trading-Journal-Setup.exe
+  The app updates itself. A "What's new" card shows after each update.
+- **Phone (iPhone or Android):** open https://chrisdavis670.github.io/trading-journal/ in the phone's browser and use "Add to Home Screen". On iPhone, use Safari.
 
-- **Node.js** (free): https://nodejs.org — download the LTS version and install it
+No GitHub account is needed to use the app.
 
-That's it. One-time install.
+## What it does
 
----
+- Log trades with screenshots, notes, exits, mistakes and rules followed
+- Calendar, analytics, weekly review, and a shareable weekly PDF report
+- Psychology tab: daily debrief, tilt detector, and a built-in coaching profile
+- Restore points and backup files, plus automatic daily safety copies
+- Optional AI suggestions with your own free Gemini key or a Claude key
 
-## Build Instructions
+## Your data and privacy
 
-### Windows
-1. Double-click **BUILD_WINDOWS.bat**
-2. Wait ~2 minutes
-3. Find `release/Trading Journal Setup.exe`
-4. Run the installer — done!
+- Everything is stored on your own device. Nothing is sent anywhere unless you turn on Cloud Sync.
+- Cloud Sync uses **your own** free Supabase project, so your trades live in your account only. The app can set it up for you with one button (Settings, Cloud Sync, "Set up my cloud for me"), then link your phone with a QR code.
+- AI keys and login sessions stay on each device and are never uploaded. AI is only used when you press an AI button, and then the trade details in that request go to the AI company you chose.
+- The author of this app cannot see your data.
 
-### Mac
-1. Open Terminal in this folder
-2. Run: `chmod +x BUILD_MAC.sh && ./BUILD_MAC.sh`
-3. Find `release/Trading Journal.dmg`
-4. Open the DMG and drag to Applications
+## Build it yourself
 
----
+You need Node.js 20 or newer.
 
-## Features
+```
+npm install
+npm run vite       # web version in your browser (http://localhost:5173)
+npm run dev        # desktop app with live reload
+npm run build      # production build of the web version
+npm run dist:win   # Windows installer (run on Windows)
+```
 
-- Log trades with full details (instrument, direction, session, entry/TP/SL/exit)
-- Auto-calculated pip count, risk pips, and RR ratio
-- Upload chart screenshots (1m, 5m, 15m, 4H) per trade
-- AI chart analysis (requires internet)
-- Analytics dashboard: win rate, pip P&L curve, session breakdown
-- Import JSON files from the mobile capture form
-- Export CSV
-- Print/PDF individual trades
-- All data saved locally to your computer
+The Windows installer and the phone app are built automatically by GitHub Actions when `package.json` or `src/` changes on `main`.
 
----
+## Notes for developers
 
-## Mobile Workflow
-
-1. Open the **trade-capture-artifact** in Claude on your phone
-2. Fill in your trade and tap **Download Trade Entry (.json)**
-3. Transfer the .json file to your PC (email, AirDrop, etc.)
-4. In the desktop app, click **↑ Import JSON** and select the file
-
----
-
-## Data Location
-
-Your trade data is saved at:
-- **Windows**: `%APPDATA%\trading-journal\journal_entries.json`
-- **Mac**: `~/Library/Application Support/trading-journal/journal_entries.json`
-
-Back this file up occasionally to keep your trade history safe.
+- Electron 31, React 18, Vite 5, Recharts. Main process in `main.js`, bridge in `preload.js`, interface in `src/App.jsx`.
+- Sync engine: `src/sync.js` (newest edit wins, deleted trades stay deleted, mass-delete guard).
+- Release notes shown to users: `src/whatsnew.js`. Technical history: `CHANGELOG.md`.
+- This is a personal tool shared as is. It is not financial advice.

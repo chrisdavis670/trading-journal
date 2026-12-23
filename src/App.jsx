@@ -4014,6 +4014,34 @@ function LinkMyPhone({ url, anon, email, signInFn }) {
 }
 
 // Restore points (Windows app): automatic full copies kept in the person's own app folder
+function AutoCopy() {
+  const [st, setSt] = useState(null);
+  const [msg, setMsg] = useState("");
+  useEffect(() => { window.electronAPI.autoCopyGet().then(setSt).catch(() => {}); }, []);
+  if (!st) return null;
+  const fmt = d => d ? new Date(d).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric" }) : "never";
+  const btn = { background: "transparent", border: `1px solid ${C.border}`, color: C.text, borderRadius: 8, padding: "8px 14px", cursor: "pointer", fontFamily: "inherit", fontSize: 12, fontWeight: 600 };
+  return (
+    <div style={{ marginTop: 22 }}>
+      <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 8, fontWeight: 600 }}>Weekly copy to a folder</div>
+      <div style={{ fontSize: 12, color: C.muted, lineHeight: 1.7, marginBottom: 10 }}>
+        Off until you turn it on. When on, this computer saves a full backup file (trades, debriefs, coaching profile, saved reviews) into the folder you pick, about once a week, while the app is open. It keeps the newest 8 and never touches other files in that folder. A folder inside OneDrive or Dropbox also gives you an off-computer copy. Each computer has its own choice.
+      </div>
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", marginBottom: 10 }}>
+        <button style={btn} onClick={async () => { setSt(await window.electronAPI.autoCopyChoose()); setMsg(""); }}>📁 {st.folder ? "Change folder" : "Choose folder"}</button>
+        <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13, cursor: st.folder ? "pointer" : "not-allowed", opacity: st.folder ? 1 : 0.5 }}>
+          <input type="checkbox" disabled={!st.folder} checked={st.enabled} onChange={async e => setSt(await window.electronAPI.autoCopySet(e.target.checked))} /> Turn on weekly copy
+        </label>
+        <button style={{ ...btn, opacity: st.folder ? 1 : 0.5 }} disabled={!st.folder} onClick={async () => { const r = await window.electronAPI.autoCopyNow(); setSt(r.state); setMsg(r.ok ? `✓ Saved ${r.file} (${r.trades} trades)` : "✗ " + r.error); }}>Copy now</button>
+      </div>
+      {st.folder && <div style={{ fontSize: 11, color: C.muted, wordBreak: "break-all", marginBottom: 4 }}>Folder: {st.folder}</div>}
+      <div style={{ fontSize: 11, color: C.muted }}>Last copy: {fmt(st.last)}</div>
+      {st.lastError && <div style={{ fontSize: 12, color: C.loss, marginTop: 6, wordBreak: "break-word" }}>Last attempt failed: {st.lastError}</div>}
+      {msg && <div style={{ fontSize: 12, color: msg.startsWith("✓") ? C.accent : C.loss, marginTop: 6, wordBreak: "break-word" }}>{msg}</div>}
+    </div>
+  );
+}
+
 function RestorePoints({ settings }) {
   const [list, setList] = useState(null);
   const [msg, setMsg] = useState("");
@@ -4954,6 +4982,7 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore, sync
           ↑ Restore from Backup File
         </button>
         {IS_ELECTRON && window.electronAPI?.restorePointsList && <RestorePoints settings={settings} />}
+        {IS_ELECTRON && window.electronAPI?.autoCopyGet && <AutoCopy />}
 
         {backupStatus && (
           <div style={{

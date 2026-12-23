@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.78
+- Weekly automatic copy: `autocopy.js` (listed in electron-builder files), config `auto_copy.json` in userData (folder path never synced), IPC auto-copy-get/choose/set/now, hourly due-check plus one a minute after start. Writes `trading_journal_auto_YYYY-MM-DD.json` (backup v2), keeps newest 8 of that pattern only, never creates the folder, records lastError. UI: AutoCopy in Settings, Backup & Restore (Windows app only, off by default).
+- README rewritten (current install, privacy, build commands).
+
 ## 1.3.77
 - Backups: file format v2 `{app, version, exportedAt, entries, extras}` (old array / `{entries}` files still read). `src/extras.js`: collectExtras/applyExtras/parseBackup/buildBackup/mergeEntries.
 - Restore points include `journal_extras.json` (debriefs, psychology_profile, wkreview_*, sugg_*), mirrored from localStorage every 5 s by the renderer (IPC extras-get/set/ack). After a restore the file carries a `.restored` flag so the next start replaces the device's extras with the restored set.

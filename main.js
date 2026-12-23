@@ -163,6 +163,7 @@ function writeSettings(s) { backupSettingsBeforeWrite(s); fs.writeFileSync(SETTI
 // Restore points: a full copy of trades and settings, made the first time a new version opens, or on request.
 const RP = require('./restorepoints.js');
 const EXTRAS_FILE = path.join(app.getPath('userData'), 'journal_extras.json');
+const AC = require('./autocopy.js');
 const RP_SRC = { trades: DATA_FILE, settings: SETTINGS_FILE, extras: EXTRAS_FILE };
 try { RP.versionCheck(app.getPath('userData'), app.getVersion(), RP_SRC); } catch (e) { console.error('restore point failed', e); }
 ipcMain.handle('restore-points-list', () => { try { return RP.list(app.getPath('userData')); } catch { return []; } });
@@ -187,6 +188,17 @@ ipcMain.handle('extras-get', () => {                 // debriefs, coaching profi
 });
 ipcMain.handle('extras-set', (_, data) => { try { fs.writeFileSync(EXTRAS_FILE, JSON.stringify(data)); return true; } catch { return false; } });
 ipcMain.handle('extras-ack', () => { try { fs.unlinkSync(EXTRAS_FILE + '.restored'); } catch {} return true; });
+ipcMain.handle('auto-copy-get', () => AC.get(app.getPath('userData')));
+ipcMain.handle('auto-copy-choose', async () => {
+  const { filePaths } = await dialog.showOpenDialog(mainWindow, { title: 'Choose a folder for the weekly copy', properties: ['openDirectory', 'createDirectory'] });
+  if (!filePaths || !filePaths.length) return AC.get(app.getPath('userData'));
+  return AC.set(app.getPath('userData'), { folder: filePaths[0], lastError: '' });
+});
+ipcMain.handle('auto-copy-set', (_, enabled) => AC.set(app.getPath('userData'), { enabled: !!enabled }));
+ipcMain.handle('auto-copy-now', () => { const r = AC.run(app.getPath('userData'), RP_SRC, app.getVersion()); return { ...r, state: AC.get(app.getPath('userData')) }; });
+function autoCopyTick() { try { const base = app.getPath('userData'); if (AC.isDue(AC.get(base), Date.now())) AC.run(base, RP_SRC, app.getVersion()); } catch {} }
+setTimeout(autoCopyTick, 60 * 1000);                 // a minute after start, so the app has finished saving its extras file
+setInterval(autoCopyTick, 60 * 60 * 1000);           // then check hourly while the app stays open
 ipcMain.handle('storage-get',       ()           => readData());
 ipcMain.handle('storage-set',       (_, entries) => { writeData(entries); return true; });
 ipcMain.handle('settings-get',      ()           => readSettings());
