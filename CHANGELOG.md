@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.61
+- Guide: removed the "install on Windows" steps, since you only see the Guide once the app is installed.
+
 ## 1.3.60
 - The Guide tab is rewritten to match the app today: install, phone app, cloud sync setup (with the setup code), backups and tips. The old steps about Claude artifacts, zip files and the mobile capture form are gone.
 

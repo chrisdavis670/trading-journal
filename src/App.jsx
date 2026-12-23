@@ -6541,7 +6541,7 @@ function InstructionsView() {
   const [tab, setTab] = useState("start");
 
   const TABS = [
-    ["start",    "🚀 Get Started"],
+    ["start",    "🚀 Getting Started"],
     ["phone",    "📱 Phone App"],
     ["cloud",    "☁️ Cloud Sync"],
     ["tips",     "💡 Tips & Backups"],
@@ -6601,11 +6601,9 @@ create policy "me screenshots" on storage.objects for all to authenticated using
   const views = {
     "start": (
       <div>
-        <Section title="Install on a Windows computer">
-          <Step n="1">Open <Code>github.com/chrisdavis670/trading-journal/releases</Code> and download the newest <Code>Trading-Journal-Setup-….exe</Code>.</Step>
-          <Step n="2">Run it. Windows may warn about an unknown publisher: click More info, then Run anyway. The app is not code signed.</Step>
-          <Step n="3">Open Trading Journal from the desktop shortcut. It starts empty. The app updates itself later: when it says "Update ready", click Restart.</Step>
-          <Note>Your trades are saved on this computer only (until you turn on Cloud Sync). Mac: there is no ready-made Mac installer yet. Use the phone app, which works on any computer's browser.</Note>
+        <Section title="Updates">
+          <Step n="→">The Windows app updates itself. When it says "Update ready", click Restart.</Step>
+          <Note>Your trades are saved on this computer only, until you turn on Cloud Sync.</Note>
         </Section>
         <Section title="First things to do">
           <Step n="1">Settings → Trading Accounts: add each account (eval, funded or live) with its start balance.</Step>
