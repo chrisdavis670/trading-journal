@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.48
+- Fix: the phone/web version opened to a black screen because it had no place to save data. It now saves in the browser's own storage (IndexedDB). The desktop app is unchanged.
+
 ## 1.3.47
 - Phone app: the journal can now be installed on a phone from a web address (GitHub Pages) with "Add to Home screen". Works with a weak signal, opens full screen, has its own icon. No keys or trades are stored on the web page itself; you type your Supabase address, key and password once on the phone.
 - Phone bottom menu and the Sync button tidied to fit small screens.
