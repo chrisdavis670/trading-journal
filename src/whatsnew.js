@@ -12,6 +12,9 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.3.74", title: "AI key box on the phone", items: [
+    "The phone app now has the AI Provider box in Settings (under Connections), so you can add your Gemini or Claude key on the phone. The key stays on that phone only.",
+  ] },
   { v: "1.3.73", title: "Gemini AI handles busy times", items: [
     "If Google's AI says it is busy, the app now tries another Gemini model and waits a few seconds to try again, instead of giving up. If it is still busy you get a plain message to try again in a minute.",
     "The app remembers which Gemini model worked last and tries it first, so answers come back faster.",

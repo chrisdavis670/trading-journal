@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.74
+- Settings: AI Provider section no longer hidden on the phone/web build.
+
 ## 1.3.73
 - Gemini: busy/overloaded errors skip to the next model; whole list retried once after 4 s; friendly "busy" message; last working model remembered (localStorage gemini_model_ok) and tried first.
 

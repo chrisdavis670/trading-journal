@@ -4745,7 +4745,7 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore, sync
       </div>
 
       {/* AI Provider Settings */}
-      {IS_ELECTRON && (
+      {(
         <CollapsibleSection title="🤖 AI Provider" defaultOpen={false}>
           <div style={{ fontSize: 12, color: C.muted, marginBottom: 14, lineHeight: 1.6 }}>
             Used for trade suggestions, weekly reviews, and chart analysis.
@@ -4793,7 +4793,7 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore, sync
           )}
 
           <div style={{ fontSize:11, color:C.muted, marginTop:10 }}>
-            Keys are stored locally on your machine only.
+            Keys stay on this device only. They are never synced or uploaded, so type it on each device you want AI on.
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 14, fontSize: 13 }}>
             <span>AI weekly reviews allowed per month</span>
