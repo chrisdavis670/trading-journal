@@ -27,7 +27,7 @@ function notify(msg) {
 let _supaSettings = { url: "", key: "", session: null };
 let _supaOnSession = null;
 function supaCtx() {
-  const ctx = { url: String(_supaSettings.url || "").replace(/\/+$/, ""), anon: _supaSettings.key, session: _supaSettings.session || null };
+  const ctx = { url: String(_supaSettings.url || "").replace(/\/+$/, ""), anon: _supaSettings.key, session: _supaSettings.session || null, forceSettings: !!_supaSettings.forceSettings };
   ctx.onSession = s => { _supaSettings.session = s; if (_supaOnSession) _supaOnSession(s); };
   return ctx;
 }
@@ -3888,6 +3888,7 @@ function SupaLogin({ settings, sync, url, anon }) {
           <div style={{ color: "#22c55e", fontSize: 13, fontWeight: 600, marginBottom: 10 }}>✓ Signed in as {settings.supabaseSession.email}</div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <button onClick={() => sync.syncNow(true)} style={btn}>↻ Sync now</button>
+            <button onClick={() => sync.pushMySettings()} title="Makes this device's settings the master copy for every device" style={{ ...btn, color: C.muted, border: `1px solid ${C.border}` }}>Use this device's settings everywhere</button>
             <button onClick={() => sync.signOut()} style={{ ...btn, color: C.muted, border: `1px solid ${C.border}` }}>Sign out</button>
           </div>
         </div>
@@ -8549,16 +8550,17 @@ function App() {
       const patch = {};
       if (r.settings) Object.assign(patch, r.settings);
       if (r.settingsStamp) patch.settingsUpdatedAt = r.settingsStamp;
-      if (readIds.length) {
+      {
         const cur = settingsLive.current.syncState || {};
         const gone = new Set(readIds);
-        patch.syncState = { ...cur, deleted: (cur.deleted || []).filter(d => !gone.has(String(d.id))) };
+        patch.syncState = { ...cur, seen: cur.seen || (r.summary.settings !== "none" && r.summary.settings !== "conflict") || !!r.settingsStamp, deleted: (cur.deleted || []).filter(d => !gone.has(String(d.id))) };   // seen = this device has exchanged settings with the cloud once
       }
       if (Object.keys(patch).length) saveSettingsQuiet(patch);
       lastSyncAt.current = Date.now(); setLastSyncState(lastSyncAt.current);
       setSyncStatus("ok");
       const sm = r.summary;
       if (sm.warnings.length) showToast("Sync note: " + sm.warnings[0], true);
+      else if (sm.settings === "conflict" && manual) showToast("Trades synced. Settings were NOT compared: this device and the cloud both have settings. In Settings, Cloud Sync, use \"Use this device's settings everywhere\" if this is the right device.", true);
       else if (manual || sm.pulled || sm.deleted) showToast(`✓ Synced (${sm.pushed} sent, ${sm.pulled} received${sm.deleted ? `, ${sm.deleted} deleted elsewhere` : ""})`);
     } catch (err) {
       logError("Supabase Sync", err); setSyncStatus("error");
@@ -8584,6 +8586,11 @@ function App() {
     saveSettingsQuiet({ supabaseUrl: url, supabaseKey: anon, supabaseSession: session });
     setTimeout(() => syncNowRef.current(true), 200);
   }
+  async function pushMySettings() {
+    if (!window.confirm("Use THIS device's settings (accounts, dollars per point, chart links, rules) for all your devices? Other devices will take these on their next sync. The cloud keeps one undo copy of what it replaces.")) return;
+    _supaSettings.forceSettings = true;
+    try { await syncNow(true); } finally { _supaSettings.forceSettings = false; }
+  }
   function supaSignOut() { _supaSettings.session = null; saveSettingsQuiet({ supabaseSession: null }); setSyncStatus("idle"); showToast("Signed out of cloud sync"); }
   _supaOnSession = s => saveSettingsQuiet({ supabaseSession: s });
 
@@ -8591,7 +8598,8 @@ function App() {
   function saveSettings(s) {
     saveSettingsRef.current = saveSettings;
     const cur = settingsLive.current || {};
-    persistSettings({ ...s, supabaseSession: cur.supabaseSession || null, syncState: cur.syncState, settingsUpdatedAt: new Date().toISOString() });
+    const changed = JSON.stringify(Sync.syncableSettings(s)) !== JSON.stringify(Sync.syncableSettings(cur));   // typing a key or password is not a settings change
+    persistSettings({ ...s, supabaseSession: cur.supabaseSession || null, syncState: cur.syncState, settingsUpdatedAt: changed ? new Date().toISOString() : cur.settingsUpdatedAt });
   }
   function saveSettingsQuiet(patch) { persistSettings({ ...settingsLive.current, ...patch }); }   // internal changes: no edit stamp
   function persistSettings(s) {
@@ -8923,7 +8931,7 @@ function App() {
         {view === "analytics" && <Analytics entries={entries} settings={settings} onDrillDown={(filter) => { setAnalyticsFilter(filter); setFilterDay(null); setLogAcctKeep("all"); setView("log"); }} />}
         {view === "accounts"     && <AccountsView entries={entries} settings={settings} />}
         {view === "psychology"   && <PsychologyView entries={entries} settings={settings} />}
-        {view === "settings"      && <SettingsView settings={settings} onSave={saveSettingsWithAlert} onSaveSilent={saveSettings} entries={entries} onRestore={restoreBackup} sync={{ signIn: supaSignIn, signOut: supaSignOut, syncNow, lastSync: lastSyncState }} />}
+        {view === "settings"      && <SettingsView settings={settings} onSave={saveSettingsWithAlert} onSaveSilent={saveSettings} entries={entries} onRestore={restoreBackup} sync={{ signIn: supaSignIn, signOut: supaSignOut, syncNow, pushMySettings, lastSync: lastSyncState }} />}
         {view === "instructions"  && <InstructionsView />}
       </div>
 

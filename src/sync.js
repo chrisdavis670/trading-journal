@@ -198,9 +198,17 @@ export function syncableSettings(s) {
   return o;
 }
 // action: "push" (ours is newer or the cloud has none), "pull" (cloud is newer), "none"
-export function planSettings(localSettings, cloudRow) {
+export function planSettings(localSettings, cloudRow, force) {
   const lt = ms(localSettings && localSettings.settingsUpdatedAt);
   if (!cloudRow || !cloudRow.data) return { action: "push" };
+  if (force) return { action: "push" };
+  // A device that has never exchanged settings with the cloud takes the cloud's: a fresh phone must never overwrite real settings.
+  if (!(localSettings && localSettings.syncState && localSettings.syncState.seen)) {
+    const ls = localSettings || {};
+    const hasReal = (Array.isArray(ls.propAccounts) && ls.propAccounts.length) || Object.keys(ls.customPipValues || {}).length || Object.keys(ls.chartUrls || {}).length;
+    if (!hasReal) return { action: "pull", data: cloudRow.data, t: ms(cloudRow.data.settingsUpdatedAt) || ms(cloudRow.updated_at) };
+    return { action: "none", conflict: true };          // both sides have settings and this device never compared: ask, do not guess
+  }
   const ct = ms(cloudRow.data.settingsUpdatedAt) || ms(cloudRow.updated_at);
   if (lt > ct) return { action: "push" };
   if (ct > lt) return { action: "pull", data: cloudRow.data, t: ct };
@@ -322,12 +330,15 @@ export async function runSync(ctx, { readLocal, nowIso }) {
 
   let nextSettings = null, settingsStamp = null;
   if (settingsOk) {
-    const sp = planSettings(settings, settingsRow);
+    const sp = planSettings(settings, settingsRow, ctx.forceSettings);
     if (sp.action === "push") {
-      const stamp = (settings && settings.settingsUpdatedAt) || (nowIso || new Date().toISOString());
+      const stamp = ctx.forceSettings ? (nowIso || new Date().toISOString()) : ((settings && settings.settingsUpdatedAt) || (nowIso || new Date().toISOString()));
+      if (settingsRow && settingsRow.data) await rest(ctx, "journal_settings", { method: "POST", headers: upsertHdr, body: JSON.stringify({ id: "prev", data: settingsRow.data, updated_at: nowIso || new Date().toISOString() }) });   // one-step undo copy of what is being replaced
       const data = { ...syncableSettings(settings), settingsUpdatedAt: stamp };
       await rest(ctx, "journal_settings", { method: "POST", headers: upsertHdr, body: JSON.stringify({ id: "main", data, updated_at: stamp }) });
       settingsStamp = stamp; summary.settings = "pushed";
+    } else if (sp.conflict) {
+      summary.settings = "conflict";
     } else if (sp.action === "pull") {
       nextSettings = applyCloudSettings({}, sp.data); summary.settings = "pulled";   // only the keys the cloud sent, never secrets
     }
