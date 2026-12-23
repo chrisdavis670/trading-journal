@@ -6601,6 +6601,13 @@ create policy "me screenshots" on storage.objects for all to authenticated using
   const views = {
     "start": (
       <div>
+        <Section title="Giving the app to a friend">
+          <Step n="1">On their Windows PC, open <Code>github.com/chrisdavis670/trading-journal/releases</Code> and download the newest <Code>Trading-Journal-Setup-….exe</Code>.</Step>
+          <Step n="2">Run it. Windows may warn about an unknown publisher: click More info, then Run anyway.</Step>
+          <Step n="3">It starts empty, with none of your data. Phone: open <Code>https://chrisdavis670.github.io/trading-journal/</Code> and Add to Home Screen.</Step>
+          <Step n="4">To make their phone and PC match, they follow the Cloud Sync tab with their own free Supabase project.</Step>
+          <Note>There is no Mac installer yet. A Mac user can use the phone app in a browser.</Note>
+        </Section>
         <Section title="Updates">
           <Step n="→">The Windows app updates itself. When it says "Update ready", click Restart.</Step>
           <Note>Your trades are saved on this computer only, until you turn on Cloud Sync.</Note>
@@ -6655,8 +6662,8 @@ create policy "me screenshots" on storage.objects for all to authenticated using
     "tips": (
       <div>
         <Section title="Backups">
-          <Step n="→">Use Settings → Backup & Restore → Export Desktop regularly and keep the file somewhere safe (it contains your trades, not your settings).</Step>
-          <Step n="→">The Windows app also keeps its own daily copies in <Code>%APPDATA%\trading-journal</Code> (settings_backups and data_backups folders).</Step>
+          <Step n="→">The Windows app saves copies by itself: a copy of your trades once a day (the last 7 are kept) and copies of your settings (the last 25 are kept). They are in <Code>%APPDATA%\\trading-journal</Code>, in the data_backups and settings_backups folders. The phone app does not make copies, so it relies on Cloud Sync.</Step>
+          <Step n="→">Those copies sit on the same computer. Now and then, use Settings → Backup & Restore → Export Desktop and keep that file somewhere else too, such as a USB drive or cloud storage. It holds trades only, not settings.</Step>
         </Section>
         <Section title="Handy things">
           <Step n="→">Futures contract month fills in from the trade date if you leave it empty.</Step>

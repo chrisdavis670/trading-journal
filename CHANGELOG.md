@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.62
+- Guide: backups now lead with the automatic daily copies; the steps for giving the app to a friend are back, under their own heading.
+
 ## 1.3.61
 - Guide: removed the "install on Windows" steps, since you only see the Guide once the app is installed.
 
