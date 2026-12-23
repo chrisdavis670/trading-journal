@@ -12,6 +12,11 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.3.67", title: "Restore points", items: [
+    "The Windows app now saves a full copy of your trades and settings the first time a new version opens. If an update ever causes a problem, go to Settings, Backup & Restore, Restore points and press Restore.",
+    "You can also save a restore point yourself at any time. Restoring saves your current data first, so it can be undone.",
+    "Long messages (like the cloud problem notices) are now fully visible and stay on screen longer.",
+  ] },
   { v: "1.3.66", title: "Link your phone with a QR code", items: [
     "After the one-click cloud setup, the PC shows a QR code. Scan it from the phone app and the phone is signed in. You can show it again with Settings, Cloud Sync, Link my phone.",
     "On a phone browser, a short banner now shows how to install the app on the home screen.",

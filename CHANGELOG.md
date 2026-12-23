@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.67
+- Windows app: Restore points. A full copy of trades and settings is saved the first time each new version opens (restorepoints.js, in the app's own folder, newest 12 kept), plus a Save now button. Settings, Backup & Restore lists them with a Restore button; a restore first saves the current data and restarts the app.
+- Fix: long notice messages were cut off at both edges. They now wrap and stay up longer.
+
 ## 1.3.66
 - Phone link: QR code (PC, after one-click setup or Settings, Cloud Sync, Link my phone; asks for the password again, hides after 2 minutes) and Scan QR / paste link on the phone. The code holds the project address, the public key and a sign-in for the phone only, never the password.
 - Install helper banner on phone browsers (iPhone: Share, Add to Home Screen; Android: Install button).

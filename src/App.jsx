@@ -3998,6 +3998,40 @@ function LinkMyPhone({ url, anon, email, signInFn }) {
   );
 }
 
+// Restore points (Windows app): automatic full copies kept in the person's own app folder
+function RestorePoints({ settings }) {
+  const [list, setList] = useState(null);
+  const [msg, setMsg] = useState("");
+  const load = async () => { try { setList(await window.electronAPI.restorePointsList()); } catch { setList([]); } };
+  useEffect(() => { load(); }, []);
+  const small = { background: "transparent", border: `1px solid ${C.accent}`, color: C.accent, borderRadius: 8, padding: "6px 12px", cursor: "pointer", fontFamily: "inherit", fontSize: 12, fontWeight: 600 };
+  async function save() { const id = await window.electronAPI.restorePointsCreate(); setMsg(id ? "✓ Restore point saved" : "Nothing to save yet"); load(); }
+  async function restore(p) {
+    const synced = !!settings.supabaseSession;
+    const ok = window.confirm(`Go back to "${p.label}" (${p.trades} trades, saved ${new Date(p.createdAt).toLocaleString()})?\n\nYour current data is saved as a new restore point first, so you can undo this. The app will restart.` + (synced ? "\n\nCloud Sync is on: newer copies of your trades in the cloud can replace the restored ones at the next sync. For a true rollback, sign out of Cloud Sync first (Settings, Cloud Sync, Sign out)." : ""));
+    if (!ok) return;
+    const r = await window.electronAPI.restorePointsRestore(p.id);
+    if (!r || !r.ok) setMsg((r && r.error) || "Could not restore");
+  }
+  return (
+    <div style={{ marginTop: 22 }}>
+      <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 8, fontWeight: 600 }}>Restore points</div>
+      <div style={{ fontSize: 11, color: C.muted, marginBottom: 10, lineHeight: 1.6 }}>The app saves a full copy of your trades and settings by itself the first time a new version opens. They stay on this computer, in your own app folder. The newest 12 are kept.</div>
+      <button style={small} onClick={save}>Save a restore point now</button>
+      {msg && <span style={{ fontSize: 12, color: C.muted, marginLeft: 10 }}>{msg}</span>}
+      <div style={{ marginTop: 10 }}>
+        {list && list.length === 0 && <div style={{ fontSize: 12, color: C.muted }}>No restore points yet.</div>}
+        {(list || []).map(p => (
+          <div key={p.id} style={{ display: "flex", gap: 10, alignItems: "center", justifyContent: "space-between", padding: "8px 0", borderBottom: `1px solid ${C.border}` }}>
+            <div style={{ fontSize: 12, lineHeight: 1.5 }}><div style={{ fontWeight: 600 }}>{p.label}</div><div style={{ color: C.muted }}>{p.createdAt ? new Date(p.createdAt).toLocaleString() : ""} · {p.trades} trades</div></div>
+            <button style={small} onClick={() => restore(p)}>Restore</button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 // One-click cloud setup (PC app only). Makes the person's own Supabase project and connects this app to it.
 function AutoSetup({ sync, set, onClose }) {
   const [token, setToken] = useState("");
@@ -4886,6 +4920,7 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore, sync
         <button onClick={handleRestore} style={{ ...btnBase, background: "transparent", color: C.text, border: `1px solid ${C.border}` }}>
           ↑ Restore from Backup File
         </button>
+        {IS_ELECTRON && window.electronAPI?.restorePointsList && <RestorePoints settings={settings} />}
 
         {backupStatus && (
           <div style={{
@@ -6877,6 +6912,7 @@ function InstructionsView() {
       <div>
         <Section title="Backups">
           <Step n="→">The Windows app saves copies by itself: a copy of your trades once a day (the last 7 are kept) and copies of your settings (the last 25 are kept). They are in <Code>%APPDATA%\\trading-journal</Code>, in the data_backups and settings_backups folders. The phone app does not make copies, so it relies on Cloud Sync.</Step>
+          <Step n="→">Restore points: the first time a new version opens, the app saves a full copy of your trades and settings (newest 12 kept). To go back, open Settings, Backup & Restore, Restore points, and press Restore. Your current data is saved first, so a restore can be undone.</Step>
           <Step n="→">Those copies sit on the same computer. Now and then, use Settings → Backup & Restore → Export Desktop and keep that file somewhere else too, such as a USB drive or cloud storage. It holds trades only, not settings.</Step>
         </Section>
         <Section title="Handy things">
@@ -8613,7 +8649,7 @@ function App() {
 
   function showToast(msg, isError = false) {
     setToast({ msg, isError });
-    setTimeout(() => setToast(null), isError ? 6000 : 3000);
+    setTimeout(() => setToast(null), Math.min(14000, (isError ? 6000 : 3000) + String(msg).length * 40));
   }
 
   // Messages sent from anywhere in the app (replaces alert() popups)
@@ -9241,9 +9277,9 @@ function App() {
         <div style={{
           position: "fixed", bottom: 90, left: "50%", transform: "translateX(-50%)",
           background: toast.isError ? C.loss : C.accent, color: "#000",
-          borderRadius: 10, padding: "14px 28px", fontWeight: 700, fontSize: 15,
+          borderRadius: 10, padding: "14px 24px", fontWeight: 700, fontSize: 15,
           boxShadow: "0 8px 32px #000c", zIndex: 99999,
-          whiteSpace: "nowrap", pointerEvents: "none",
+          whiteSpace: "normal", textAlign: "center", lineHeight: 1.45, width: "max-content", maxWidth: "min(560px, calc(100vw - 32px))", pointerEvents: "none",
         }}>
           {toast.msg}
         </div>

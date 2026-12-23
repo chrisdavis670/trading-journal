@@ -160,6 +160,18 @@ function backupSettingsBeforeWrite(next) {
 }
 function writeSettings(s) { backupSettingsBeforeWrite(s); fs.writeFileSync(SETTINGS_FILE, JSON.stringify(s, null, 2)); }
 
+// Restore points: a full copy of trades and settings, made the first time a new version opens, or on request.
+const RP = require('./restorepoints.js');
+const RP_SRC = { trades: DATA_FILE, settings: SETTINGS_FILE };
+try { RP.versionCheck(app.getPath('userData'), app.getVersion(), RP_SRC); } catch (e) { console.error('restore point failed', e); }
+ipcMain.handle('restore-points-list', () => { try { return RP.list(app.getPath('userData')); } catch { return []; } });
+ipcMain.handle('restore-points-create', () => { try { return RP.createPoint(app.getPath('userData'), RP_SRC, 'Saved by you', app.getVersion()); } catch (e) { return null; } });
+ipcMain.handle('restore-points-restore', (_, id) => {
+  try { RP.restorePoint(app.getPath('userData'), id, RP_SRC, app.getVersion()); } catch (e) { return { ok: false, error: String(e.message || e) }; }
+  setTimeout(() => { app.relaunch(); app.exit(0); }, 300);   // restart so the app loads the restored files
+  return { ok: true };
+});
+
 function readPDF() {
   try { if (fs.existsSync(PDF_FILE)) return fs.readFileSync(PDF_FILE, 'utf8'); } catch {}
   return null;
