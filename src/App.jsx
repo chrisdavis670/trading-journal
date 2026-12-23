@@ -8791,7 +8791,7 @@ function App() {
     <div data-theme={theme} style={{
       background: C.bg, minHeight: "100vh", color: C.text,
       fontFamily: "'DM Sans', 'Segoe UI', sans-serif",
-      paddingBottom: phone && view !== "new" ? 72 : 0, // room for the bottom tab bar
+      paddingBottom: phone && view !== "new" ? "calc(72px + env(safe-area-inset-bottom, 0px))" : 0, // room for the bottom tab bar
     }}>
       {showStart && loaded && settings.startScreen !== false && <StartScreen settings={settings} entries={entries} onOpen={() => setShowStart(false)} />}
       <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;600;700&display=swap" rel="stylesheet"/>
@@ -9048,7 +9048,7 @@ function App() {
       {/* Bottom tab bar (narrow window / phone only) */}
       {phone && view !== "new" && (
         <nav style={{
-          position: "fixed", bottom: 0, left: 0, right: 0, height: 64, background: C.tabBar,
+          position: "fixed", bottom: 0, left: 0, right: 0, height: "calc(64px + env(safe-area-inset-bottom, 0px))", boxSizing: "border-box", background: C.tabBar,
           borderTop: `1px solid ${C.border}`, display: "flex", zIndex: 200, backdropFilter: "blur(12px)",
           paddingBottom: "env(safe-area-inset-bottom)",
         }}>

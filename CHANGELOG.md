@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.49
+- Phone: the bottom tab bar now makes room for the phone's own bottom edge (home bar), so the icons and labels are not cut off.
+
 ## 1.3.48
 - Fix: the phone/web version opened to a black screen because it had no place to save data. It now saves in the browser's own storage (IndexedDB). The desktop app is unchanged.
 
