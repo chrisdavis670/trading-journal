@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { analyze, buildTrades, missingFields, toNewYork, resolvedZone, FIELD_LABELS, FIELDS_BY_MODE, hashAccount } from "./importer.js";
+import * as Sync from "./sync.js";
 import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, LineChart, Line, CartesianGrid } from "recharts";
 
 const STORAGE_KEY = "trading_journal_entries";
@@ -20,60 +21,26 @@ function notify(msg) {
 }
 
 // ── Supabase Cloud Sync ───────────────────────────────────────────────────────
-// Credentials stored per-user in settings (supabaseUrl + supabaseKey).
-// Functions read from _supaSettings which is updated on settings load/save.
-let _supaSettings = { url: "", key: "" };
-
-function sbHeaders(key) {
-  return {
-    "Content-Type": "application/json",
-    "apikey": key,
-    "Authorization": `Bearer ${key}`,
-    "Prefer": "return=representation",
-  };
+// The project URL and key are stored per device in settings (supabaseUrl + supabaseKey).
+// Signing in (email + password, your own Supabase user) gives a session that is kept on this device only.
+// The sync engine itself lives in sync.js. Nothing secret is ever uploaded.
+let _supaSettings = { url: "", key: "", session: null };
+let _supaOnSession = null;
+function supaCtx() {
+  const ctx = { url: String(_supaSettings.url || "").replace(/\/+$/, ""), anon: _supaSettings.key, session: _supaSettings.session || null };
+  ctx.onSession = s => { _supaSettings.session = s; if (_supaOnSession) _supaOnSession(s); };
+  return ctx;
 }
-
-// Strip screenshots before cloud sync — too large, kept local only
-function stripScreenshots(entry) {
-  const { screenshots, ...rest } = entry;
-  return { ...rest, screenshots: (screenshots || []).map(s => ({ label: s.label, data: null })) };
-}
-
-async function sbFetch(path, options = {}) {
-  const { url, key } = _supaSettings;
-  if (!url || !key) return null; // no credentials — silent skip
-  const res = await fetch(`${url}/rest/v1/${path}`, {
-    ...options,
-    headers: { ...sbHeaders(key), ...(options.headers || {}) },
-  });
-  if (!res.ok) {
-    const err = await res.text();
-    throw new Error(`Supabase ${options.method || "GET"} /${path}: ${err}`);
-  }
-  const text = await res.text();
-  return text ? JSON.parse(text) : [];
-}
-
-async function sbLoadAll() {
-  const rows = await sbFetch("trades?order=updated_at.asc&select=*");
-  if (!Array.isArray(rows)) return [];
-  // Support both schemas: new { id, data } and old flat columns
-  return rows
-    .map(r => r.data && typeof r.data === "object" ? { ...r.data, id: r.id } : r)
-    .filter(r => r.instrument && r.dateTime); // skip malformed rows
-}
+const supaReady = () => !!(_supaSettings.url && _supaSettings.key);
 
 async function sbUpsert(entry) {
-  // Store trade as { id, data: {...} } — single jsonb column avoids schema mismatch
-  return sbFetch("trades", {
-    method: "POST",
-    headers: { "Prefer": "resolution=merge-duplicates,return=representation" },
-    body: JSON.stringify({ id: entry.id, data: stripScreenshots(entry), updated_at: new Date().toISOString() }),
-  });
+  const e = entry.updatedAt ? entry : { ...entry, updatedAt: new Date().toISOString() };
+  return Sync.pushTrades(supaCtx(), [e]);
 }
-
 async function sbDelete(id) {
-  return sbFetch(`trades?id=eq.${encodeURIComponent(id)}`, { method: "DELETE" });
+  const ctx = supaCtx();
+  await Sync.deleteTrades(ctx, [id]);
+  try { await Sync.pushTombs(ctx, [{ id, at: new Date().toISOString() }]); } catch (e) { /* the deleted_items table may not exist yet; the full sync will retry */ }
 }
 
 // ── Candle Cache ──────────────────────────────────────────────────────────────
@@ -3870,69 +3837,6 @@ function CacheAllCandlesButton({ entries, apiKey }) {
   );
 }
 
-function PushAllButton({ entries, supabaseUrl, supabaseKey }) {
-  const [status, setStatus] = useState("idle"); // idle | pushing | done | error
-  const [progress, setProgress] = useState(0);
-
-  // Only valid trades — must have instrument and dateTime
-  const validEntries = entries.filter(e => e.instrument && e.dateTime);
-
-  async function pushAll() {
-    if (!supabaseUrl || !supabaseKey) { setStatus("error"); setTimeout(() => setStatus("idle"), 3000); return; }
-    setStatus("pushing");
-    setProgress(0);
-
-    // Temporarily override _supaSettings with the current credentials from the settings form
-    const prev = { ..._supaSettings };
-    _supaSettings = { url: supabaseUrl, key: supabaseKey };
-
-    let succeeded = 0, failed = 0;
-    for (let i = 0; i < validEntries.length; i++) {
-      try {
-        await sbUpsert(validEntries[i]);
-        succeeded++;
-      } catch {
-        failed++;
-      }
-      setProgress(i + 1);
-    }
-
-    _supaSettings = prev; // restore
-
-    if (failed === 0) {
-      setStatus("done");
-    } else if (succeeded === 0) {
-      setStatus("error");
-    } else {
-      setStatus("partial");
-    }
-    setTimeout(() => { setStatus("idle"); setProgress(0); }, 4000);
-  }
-
-  const label = () => {
-    if (status === "pushing") return `↻ Uploading… ${progress} / ${validEntries.length}`;
-    if (status === "done")    return `✓ All ${validEntries.length} trades synced to Supabase`;
-    if (status === "error")   return "⚠ Upload failed — check credentials";
-    if (status === "partial") return `⚠ Partial upload — check Errors tab`;
-    return `☁ Push all ${validEntries.length} trades to Supabase`;
-  };
-
-  const bg    = status === "done" || status === "partial" ? C.accentDim : status === "error" ? C.lossDim : C.panel;
-  const color = status === "done" || status === "partial" ? C.accent    : status === "error" ? C.loss    : C.text;
-  const bdr   = status === "done" || status === "partial" ? C.accent+"55" : status === "error" ? C.loss+"55" : C.border;
-
-  return (
-    <button onClick={pushAll} disabled={status === "pushing"} style={{
-      background: bg, color, border: `1px solid ${bdr}`,
-      borderRadius: 8, padding: "9px 18px", cursor: status === "pushing" ? "default" : "pointer",
-      fontSize: 13, fontWeight: 600, fontFamily: "inherit", opacity: status === "pushing" ? 0.7 : 1,
-      width: "100%", transition: "all 0.2s",
-    }}>
-      {label()}
-    </button>
-  );
-}
-
 // ── Collapsible Section ───────────────────────────────────────────────────────
 // A box where each line is one option. Keeps what you type, saves the list as you go.
 function LinesEditor({ value, onChange, rows = 4 }) {
@@ -3960,7 +3864,46 @@ function CollapsibleSection({ title, children, defaultOpen = true }) {
   );
 }
 
-function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
+function SupaLogin({ settings, sync, url, anon }) {
+  const [email, setEmail] = useState((settings.supabaseSession && settings.supabaseSession.email) || "");
+  const [pw, setPw] = useState("");
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+  const signed = !!settings.supabaseSession;
+  async function doSignIn() {
+    if (!email.trim() || !pw) { setMsg("Type your email and password."); return; }
+    setBusy(true); setMsg("");
+    try { await sync.signIn(email.trim(), pw, url, anon); setPw(""); setMsg("✓ Signed in"); }
+    catch (e) { setMsg(String(e.message || e).replace(/^Error:\s*/, "")); }
+    setBusy(false);
+  }
+  const btn = { background: "transparent", border: `1px solid ${C.accent}`, color: C.accent, borderRadius: 8, padding: "8px 14px", cursor: "pointer", fontFamily: "inherit", fontSize: 12, fontWeight: 600 };
+  return (
+    <div style={{ marginTop: 6 }}>
+      <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 8, fontWeight: 600 }}>Your sign in</div>
+      {signed ? (
+        <div>
+          <div style={{ color: "#22c55e", fontSize: 13, fontWeight: 600, marginBottom: 10 }}>✓ Signed in as {settings.supabaseSession.email}</div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <button onClick={() => sync.syncNow(true)} style={btn}>↻ Sync now</button>
+            <button onClick={() => sync.signOut()} style={{ ...btn, color: C.muted, border: `1px solid ${C.border}` }}>Sign out</button>
+          </div>
+        </div>
+      ) : (
+        <div>
+          <div style={{ fontSize: 12, color: C.muted, marginBottom: 10, lineHeight: 1.6 }}>Use the email and password of the user you created in your Supabase project (Authentication, Users). The password is only used to sign in and is never saved. Only a sign-in token stays on this device.</div>
+          <input type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="Email" autoComplete="username" style={{ ...inputStyle, marginBottom: 8 }} />
+          <input type="password" value={pw} onChange={e => setPw(e.target.value)} onKeyDown={e => { if (e.key === "Enter") doSignIn(); }} placeholder="Password" autoComplete="current-password" style={{ ...inputStyle, marginBottom: 10 }} />
+          <button onClick={doSignIn} disabled={busy} style={btn}>{busy ? "Signing in…" : "Sign in"}</button>
+        </div>
+      )}
+      {msg && <div style={{ fontSize: 12, marginTop: 8, color: msg.startsWith("✓") ? "#22c55e" : C.loss }}>{msg}</div>}
+      {sync.lastSync ? <div style={{ fontSize: 11, color: C.muted, marginTop: 8 }}>Last synced {new Date(sync.lastSync).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</div> : null}
+    </div>
+  );
+}
+
+function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore, sync }) {
   const [local, setLocal] = useState(settings);
   const [openAccts, setOpenAccts] = useState({});   // which account cards are expanded
   const [backupStatus, setBackupStatus] = useState("");
@@ -4628,7 +4571,7 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
       )}
 
       {/* Cloud Sync */}
-      {IS_ELECTRON && (
+      {true && (
         <CollapsibleSection title="☁️ Cloud Sync (Supabase)" defaultOpen={false}>
           <div style={{ fontSize: 12, color: C.muted, marginBottom: 14, lineHeight: 1.6 }}>
             Sync your trades to the cloud. Create a free project at <span style={{ color: C.accent }}>supabase.com</span> and paste your credentials below.
@@ -4653,7 +4596,7 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore }) {
               placeholder="eyJ..." style={inputStyle} />
           </div>
           {(local.supabaseUrl && local.supabaseKey) && (
-            <PushAllButton entries={entries} supabaseUrl={local.supabaseUrl} supabaseKey={local.supabaseKey} />
+            <SupaLogin settings={settings} sync={sync} url={local.supabaseUrl} anon={local.supabaseKey} />
           )}
         </CollapsibleSection>
       )}
@@ -8460,7 +8403,7 @@ function App() {
       entriesLive.current.forEach(e => {
         if (!e.imported || (e.tpPrice && e.slPrice)) return;
         const out = applyDefaultStops(e, settingsLive.current);
-        if (out !== e) changed[e.id] = out;
+        if (out !== e) changed[e.id] = { ...out, updatedAt: new Date().toISOString() };
       });
       const ids = Object.keys(changed);
       if (!ids.length) { showToast("Nothing to fill"); return; }
@@ -8552,7 +8495,7 @@ function App() {
           const s = await window.electronAPI.settingsGet();
           if (s) {
             setSettings(prev => ({ ...prev, ...s }));
-            _supaSettings = { url: s.supabaseUrl || "", key: s.supabaseKey || "" };
+            _supaSettings = { url: s.supabaseUrl || "", key: s.supabaseKey || "", session: s.supabaseSession || null };
           }
           // Load candle cache
           if (window.electronAPI.candleCacheGet) {
@@ -8566,7 +8509,7 @@ function App() {
           if (s) {
             const parsed = JSON.parse(s.value);
             setSettings(prev => ({ ...prev, ...parsed }));
-            _supaSettings = { url: parsed.supabaseUrl || "", key: parsed.supabaseKey || "" };
+            _supaSettings = { url: parsed.supabaseUrl || "", key: parsed.supabaseKey || "", session: parsed.supabaseSession || null };
           }
         }
       } catch (err) { logError("Storage Load", err); }
@@ -8580,51 +8523,77 @@ function App() {
     else window.storage.set(STORAGE_KEY, JSON.stringify(entries), SHARED).catch(()=>{});
   }, [entries, loaded]);
 
-  // Background Supabase sync — pulls cloud trades and merges with local after startup
+  // ── Cloud sync (newest edit wins, deletes stay deleted; see sync.js) ──
+  const syncBusy = useRef(false), resyncSoon = useRef(false), lastSyncAt = useRef(0);
+  const [lastSyncState, setLastSyncState] = useState(0);
+  async function syncNow(manual) {
+    if (!supaReady()) { if (manual) showToast("Add your Supabase address and key in Settings, Cloud Sync", true); return; }
+    if (syncBusy.current) return;
+    syncBusy.current = true; setSyncStatus("syncing");
+    let readIds = [];
+    try {
+      let snap = null;
+      const r = await Sync.runSync(supaCtx(), { readLocal: () => {
+        snap = entriesLive.current; const st = settingsLive.current;
+        readIds = ((st.syncState && st.syncState.deleted) || []).map(d => String(d.id));
+        return { entries: snap, settings: st, deletedLog: (st.syncState && st.syncState.deleted) || [] };
+      } });
+      if (entriesLive.current === snap) {
+        const next = r.entries.map(normaliseEntry);
+        const same = next.length === snap.length && next.every((e, i) => e === snap[i]);
+        if (!same) setEntries(next);
+      } else resyncSoon.current = true;              // you edited while syncing: run again in a moment
+      const patch = {};
+      if (r.settings) Object.assign(patch, r.settings);
+      if (r.settingsStamp) patch.settingsUpdatedAt = r.settingsStamp;
+      if (readIds.length) {
+        const cur = settingsLive.current.syncState || {};
+        const gone = new Set(readIds);
+        patch.syncState = { ...cur, deleted: (cur.deleted || []).filter(d => !gone.has(String(d.id))) };
+      }
+      if (Object.keys(patch).length) saveSettingsQuiet(patch);
+      lastSyncAt.current = Date.now(); setLastSyncState(lastSyncAt.current);
+      setSyncStatus("ok");
+      const sm = r.summary;
+      if (sm.warnings.length) showToast("Sync note: " + sm.warnings[0], true);
+      else if (manual || sm.pulled || sm.deleted) showToast(`✓ Synced (${sm.pushed} sent, ${sm.pulled} received${sm.deleted ? `, ${sm.deleted} deleted elsewhere` : ""})`);
+    } catch (err) {
+      logError("Supabase Sync", err); setSyncStatus("error");
+      if (manual) showToast("Sync problem: " + String(err.message || err).slice(0, 180), true);
+    } finally {
+      syncBusy.current = false;
+      if (resyncSoon.current) { resyncSoon.current = false; setTimeout(() => syncNowRef.current(false), 1500); }
+    }
+  }
+  const syncNowRef = useRef(syncNow); syncNowRef.current = syncNow;
   useEffect(() => {
     if (!loaded) return;
-    if (!_supaSettings.url || !_supaSettings.key) return;
+    const first = setTimeout(() => syncNowRef.current(false), 600);
+    const iv = setInterval(() => syncNowRef.current(false), 5 * 60 * 1000);
+    const onFocus = () => { if (Date.now() - lastSyncAt.current > 60000) syncNowRef.current(false); };
+    window.addEventListener("focus", onFocus);
+    return () => { clearTimeout(first); clearInterval(iv); window.removeEventListener("focus", onFocus); };
+  }, [loaded]);
+  async function supaSignIn(email, password, url, anon) {
+    const session = await Sync.signIn(String(url || "").replace(/\/+$/, ""), anon, email, password);   // throws a plain message on failure
+    _supaSettings = { url: url, key: anon, session };
+    saveSettingsQuiet({ supabaseUrl: url, supabaseKey: anon, supabaseSession: session });
+    setTimeout(() => syncNowRef.current(true), 200);
+  }
+  function supaSignOut() { _supaSettings.session = null; saveSettingsQuiet({ supabaseSession: null }); setSyncStatus("idle"); showToast("Signed out of cloud sync"); }
+  _supaOnSession = s => saveSettingsQuiet({ supabaseSession: s });
 
-    setSyncStatus("syncing");
-    (async () => {
-      try {
-        const rows = await sbLoadAll();
-        if (!Array.isArray(rows) || rows.length === 0) { setSyncStatus("ok"); return; }
-
-        setEntries(local => {
-          const localMap = {};
-          local.forEach(e => { localMap[String(e.id)] = e; });
-
-          let changed = false;
-          rows.forEach(cloud => {
-            const cloudId = String(cloud.id);
-            const existing = localMap[cloudId];
-            if (!existing) {
-              localMap[cloudId] = normaliseEntry({ ...cloud, screenshots: [] });
-              changed = true;
-            } else {
-              // Cloud wins on all fields; local screenshots preserved
-              const { screenshots: localScreenshots } = existing;
-              const merged = { ...existing, ...cloud, screenshots: localScreenshots && localScreenshots.some(s => s.data) ? localScreenshots : (cloud.screenshots || []) };
-              const isDiff = JSON.stringify(merged) !== JSON.stringify(existing);
-              if (isDiff) { localMap[cloudId] = normaliseEntry(merged); changed = true; }
-            }
-          });
-
-          return changed ? Object.values(localMap).sort((a, b) => (b.dateTime || "").localeCompare(a.dateTime || "")) : local.map(normaliseEntry);
-        });
-        setSyncStatus("ok");
-      } catch (err) {
-        logError("Supabase Sync", err);
-        setSyncStatus("error");
-      }
-    })();
-  }, [loaded]); // only run once after initial load
-
+  // Settings screens send back a whole copy; the sign-in session and the pending-deletes list must always come from the live copy.
   function saveSettings(s) {
     saveSettingsRef.current = saveSettings;
+    const cur = settingsLive.current || {};
+    persistSettings({ ...s, supabaseSession: cur.supabaseSession || null, syncState: cur.syncState, settingsUpdatedAt: new Date().toISOString() });
+  }
+  function saveSettingsQuiet(patch) { persistSettings({ ...settingsLive.current, ...patch }); }   // internal changes: no edit stamp
+  function persistSettings(s) {
+    settingsLive.current = s;
     setSettings(s);
-    _supaSettings = { url: s.supabaseUrl || "", key: s.supabaseKey || "" };
+    _supaSettings = { url: s.supabaseUrl || "", key: s.supabaseKey || "", session: s.supabaseSession || null };
     const { tradingPlanText, ...settingsWithoutPDF } = s;
     if (IS_ELECTRON) {
       window.electronAPI.settingsSet(s).catch(()=>{});
@@ -8647,6 +8616,7 @@ function App() {
   }
 
   function restoreBackup(restoredEntries) {
+    restoredEntries = restoredEntries.map(e => ({ ...e, updatedAt: new Date().toISOString() }));   // a restore counts as a fresh edit
     setEntries(restoredEntries);
     window.storage.set(STORAGE_KEY, JSON.stringify(restoredEntries), SHARED).catch(()=>{});
   }
@@ -8679,6 +8649,7 @@ function App() {
     const entryWithRules = {
       ...e,
       snapshotRules: settings.disciplineRules ? [...settings.disciplineRules] : [],
+      updatedAt: new Date().toISOString(),
     };
     setEntries(p => [...p, entryWithRules]);
     if (e.accountId && e.accountId !== settings.lastAccountId) saveSettings({ ...settings, lastAccountId: e.accountId });
@@ -8691,16 +8662,16 @@ function App() {
   }
   function updateEntry(updated) {
     // Preserve snapshotRules on edit — don't overwrite with current settings
-    const withRules = updated.snapshotRules ? updated : {
+    const withRules = { ...(updated.snapshotRules ? updated : {
       ...updated,
       snapshotRules: settings.disciplineRules ? [...settings.disciplineRules] : [],
-    };
+    }), updatedAt: new Date().toISOString() };
     setEntries(p => p.map(e => e.id === withRules.id ? withRules : e));
     setEditingEntry(null);
     setView("log");
     if (_supaSettings.url && _supaSettings.key) {
       setSyncStatus("syncing");
-      sbUpsert(updated).then(() => setSyncStatus("ok")).catch(err => { logError("Supabase Update", err); setSyncStatus("error"); });
+      sbUpsert(withRules).then(() => setSyncStatus("ok")).catch(err => { logError("Supabase Update", err); setSyncStatus("error"); });
     }
   }
   function logError(source, err) {
@@ -8713,6 +8684,8 @@ function App() {
   }
   function deleteEntry(id) {
     setEntries(p => p.filter(e => e.id !== id));
+    { const cur = settingsLive.current.syncState || {};                      // remember the delete until the cloud has been told
+      saveSettingsQuiet({ syncState: { ...cur, deleted: [...(cur.deleted || []).filter(d => String(d.id) !== String(id)), { id, at: new Date().toISOString() }] } }); }
     if (_supaSettings.url && _supaSettings.key) {
       setSyncStatus("syncing");
       sbDelete(id).then(() => setSyncStatus("ok")).catch(err => { logError("Supabase Delete", err); setSyncStatus("error"); });
@@ -8874,16 +8847,13 @@ function App() {
           )}
         </div>
         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-          {syncStatus !== "idle" && IS_ELECTRON && (
-            <div onClick={() => syncStatus === "error" && setShowErrorLog(true)} style={{
-              fontSize: 11, fontWeight: 600, borderRadius: 6, padding: "3px 10px",
+          {supaReady() && (
+            <button onClick={() => syncNow(true)} title={lastSyncState ? `Last synced ${new Date(lastSyncState).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. Click to sync now.` : "Click to sync now"} style={{
+              fontSize: 11, padding: "4px 10px", borderRadius: 20, fontWeight: 600, cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap",
               background: syncStatus === "error" ? C.lossDim : C.accentDim,
               color: syncStatus === "error" ? C.loss : C.accent,
               border: `1px solid ${syncStatus === "error" ? C.loss + "33" : C.accent + "33"}`,
-              cursor: syncStatus === "error" ? "pointer" : "default",
-            }}>
-              {syncStatus === "syncing" ? "↻ syncing" : syncStatus === "ok" ? "☁ Synced" : "⚠ Sync error"}
-            </div>
+            }}>{syncStatus === "syncing" ? "↻ Syncing…" : syncStatus === "error" ? "⚠ Sync error, tap to retry" : syncStatus === "ok" ? "☁ Synced" : "☁ Sync"}</button>
           )}
           <button onClick={() => setShowImportMenu(m => !m)} style={{
             background: "transparent", color: C.accent, border: `1px solid ${C.accent}55`,
@@ -8949,7 +8919,7 @@ function App() {
         {view === "analytics" && <Analytics entries={entries} settings={settings} onDrillDown={(filter) => { setAnalyticsFilter(filter); setFilterDay(null); setLogAcctKeep("all"); setView("log"); }} />}
         {view === "accounts"     && <AccountsView entries={entries} settings={settings} />}
         {view === "psychology"   && <PsychologyView entries={entries} settings={settings} />}
-        {view === "settings"      && <SettingsView settings={settings} onSave={saveSettingsWithAlert} onSaveSilent={saveSettings} entries={entries} onRestore={restoreBackup} />}
+        {view === "settings"      && <SettingsView settings={settings} onSave={saveSettingsWithAlert} onSaveSilent={saveSettings} entries={entries} onRestore={restoreBackup} sync={{ signIn: supaSignIn, signOut: supaSignOut, syncNow, lastSync: lastSyncState }} />}
         {view === "instructions"  && <InstructionsView />}
       </div>
 

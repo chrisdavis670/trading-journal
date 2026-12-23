@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.44
+- Cloud sync rebuilt. Sign in once with your own Supabase email and password (Settings, Cloud Sync). The password is never saved; only a sign-in token stays on that device.
+- Newest edit wins between your PC and phone. Deleted trades stay deleted on every device. Screenshots stay on the device they were taken on.
+- Safe settings (not keys, not the sign-in) now sync too.
+- Header button "Sync" shows the state and syncs on tap. Syncs on start, after saves, when you come back to the window, and every 5 minutes.
+- Safety guard: a sync will not remove a large share of your trades on a device; it stops and tells you instead.
+- Cloud Sync settings now also appear outside the desktop app.
+
 ## 1.3.43
 - Removed the old "Partial Close, link to parent trade" picker from the trade form (order imports already join partial exits into one trade). Trades that were already linked keep working, and show an Unlink button when edited.
 
