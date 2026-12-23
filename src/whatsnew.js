@@ -12,6 +12,12 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.3.71", title: "Coaching profile with no AI key", items: [
+    "The Psychology coaching profile now builds instantly from coaching that is built into the app. No AI key, no internet, no cost.",
+    "Each weak point also shows \"What your journal says\": real numbers from your own trades (for example how many trades were taken right after a loss and what they cost).",
+    "If you have an AI key, a button on each weak point can rewrite it with AI. It is optional and counts toward your monthly AI limit.",
+    "The Guide has a new section about AI keys, including how to get a free Gemini key.",
+  ] },
   { v: "1.3.70", title: "Coaching profile fix", items: [
     "Fixed \"Generate My Coaching Profile\" (Psychology tab) failing: the AI answer was being cut short when you picked several weak points. It now gets enough room, and still works if the AI wraps its answer in extra text.",
     "If it can't generate, the message now says why (for example \"No API key set\") instead of a generic error.",

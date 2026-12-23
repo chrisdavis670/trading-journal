@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.71
+- Psychology: built-in coaching (src/coaching.js) for the six questionnaire weak points, generated with no AI. coachFacts() adds a "What your journal says" box from the user's own trades (tags, tilt flags, exit answers). Optional per-weak-point AI rewrite (counts toward aiCap). "Write it with AI instead" checkbox appears only when a key exists. Guide: AI features section. Phone: warning-sign rows wrap properly.
+
 ## 1.3.70
 - AI: callClaude used a fixed max_tokens of 900 regardless of what callAI was asked for, which truncated the coaching-profile JSON. callAI now passes max(900, requested); profile asks for 4000, single weak point 2500. parseAIJson extracts the JSON array/object from the reply; errors show the real reason.
 

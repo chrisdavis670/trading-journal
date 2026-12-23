@@ -1,9 +1,10 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
 import { analyze, buildTrades, missingFields, toNewYork, resolvedZone, FIELD_LABELS, FIELDS_BY_MODE, hashAccount } from "./importer.js";
 import * as Sync from "./sync.js";
 import { WELCOME, RELEASES, newer } from "./whatsnew.js";
 import { SETUP_SQL, STEP_NAMES, runSetup } from "./supasetup.js";
 import { buildWeekReportHtml } from "./weekreport.js";
+import { builtinProfile } from "./coaching.js";
 import { makeLink, decodeLink, friendlySyncProblem } from "./phonelink.js";
 import QRCode from "qrcode";
 import jsQR from "jsqr";
@@ -6937,6 +6938,12 @@ function InstructionsView() {
           <Step n="→">Restore points: the first time a new version opens, the app saves a full copy of your trades and settings (newest 12 kept). To go back, open Settings, Backup & Restore, Restore points, and press Restore. Your current data is saved first, so a restore can be undone.</Step>
           <Step n="→">Those copies sit on the same computer. Now and then, use Settings → Backup & Restore → Export Desktop and keep that file somewhere else too, such as a USB drive or cloud storage. It holds trades only, not settings.</Step>
         </Section>
+        <Section title="AI features (optional)">
+          <Step n="→">The journal works fully without AI. The coaching profile, the Tilt tab, the weekly review facts and the reports are all built in and free.</Step>
+          <Step n="→">AI is only used when you press a button that says AI, for things like the written weekly review or "Make this more personal". It needs a key for the AI company. Keys are never synced, so each device needs its own, typed in Settings → Connections → AI Provider.</Step>
+          <Step n="→">Free option: a Google Gemini key. Go to <Code>aistudio.google.com/apikey</Code>, sign in with a Google account, press Create API key, copy it, and paste it in the Gemini box in the app. Google has a free allowance, but its limits can change, so check the page. Claude keys use paid credits.</Step>
+          <Step n="→">When you use AI, the trade details in that one request go to Google or Anthropic. Nothing is sent unless you press an AI button. A monthly limit in Settings stops runaway use.</Step>
+        </Section>
         <Section title="Handy things">
           <Step n="→">Futures contract month fills in from the trade date if you leave it empty.</Step>
           <Step n="→">Settings → Trading Accounts has a panel for trades not attached to any account.</Step>
@@ -8046,6 +8053,31 @@ function DailyDebriefModal({ date, entries, settings, onClose }) {
 }
 
 // ── PSYCHOLOGY VIEW ───────────────────────────────────────────────────────────
+// "What your journal says": plain facts from your own trades for each built-in weak point. No AI.
+function coachFacts(entries, settings) {
+  const money = e => entryDollars(e, parseFloat(e.tradePipCount) || 0);
+  const tags = e => (e.whatWentWrong || "").split(",").map(x => x.trim()).filter(Boolean);
+  const tagStat = names => { let n = 0, pnl = 0; entries.forEach(e => { if (tags(e).some(t => names.includes(t))) { n++; pnl += money(e); } }); return { n, pnl }; };
+  const dollars = v => fmtDollar(v);
+  const tilt = detectTilt(entries, settings);
+  const flagCount = code => tilt.reduce((s, d) => s + d.flags.filter(f => f.code === code).length, 0);
+  const flagCost = code => { const ids = new Set(); tilt.forEach(d => d.flags.forEach(f => { if (f.code === code && f.tradeId != null) ids.add(String(f.tradeId)); })); let pnl = 0; entries.forEach(e => { if (ids.has(String(e.id))) pnl += money(e); }); return { n: ids.size, pnl }; };
+  const out = {};
+  if (!entries.length) return out;
+  const early = tagStat(["Early exit"]), fear = entries.filter(e => e.exitWhy === "Fear of giving back profit").length, short = entries.filter(e => e.exitAfter === "Went my way, short of TP").length;
+  out.q_cut = [early.n && `You tagged ${early.n} trade${early.n === 1 ? "" : "s"} as an early exit (${dollars(early.pnl)} on those trades).`, fear && `You said fear of giving back profit was the reason for ${fear} exit${fear === 1 ? "" : "s"}.`, short && `After ${short} of your exits, price kept going your way but did not reach your target.`].filter(Boolean);
+  const over = tagStat(["Overtraded"]), overDays = tilt.filter(d => d.flags.some(f => f.code === "over")).length;
+  out.q_over = [over.n && `${over.n} trade${over.n === 1 ? "" : "s"} tagged Overtraded (${dollars(over.pnl)}).`, overDays && `${overDays} day${overDays === 1 ? "" : "s"} went over your trade cap.`].filter(Boolean);
+  const rev = tagStat(["Revenge trade"]), quick = flagCost("quick");
+  out.q_rev = [quick.n && `${quick.n} trade${quick.n === 1 ? " was" : "s were"} taken within your cooldown after a loss (${dollars(quick.pnl)} on those trades).`, rev.n && `${rev.n} trade${rev.n === 1 ? "" : "s"} tagged Revenge trade (${dollars(rev.pnl)}).`, flagCount("streak") && `You traded again after a losing streak ${flagCount("streak")} time${flagCount("streak") === 1 ? "" : "s"}.`].filter(Boolean);
+  const fo = tagStat(["FOMO entry", "Chased price"]);
+  out.q_fomo = [fo.n && `${fo.n} trade${fo.n === 1 ? "" : "s"} tagged FOMO entry or Chased price (${dollars(fo.pnl)}).`].filter(Boolean);
+  const sz = flagCost("size");
+  out.q_size = [sz.n && `${sz.n} trade${sz.n === 1 ? "" : "s"} used a bigger size right after a loss (${dollars(sz.pnl)} on those trades).`, flagCount("limit") && `You traded after hitting your daily loss limit ${flagCount("limit")} time${flagCount("limit") === 1 ? "" : "s"}.`].filter(Boolean);
+  out.q_hes = ["Your journal does not record trades you skipped. When you miss a valid setup, add a quick note in the Daily Debrief (\"Hesitated on a setup\") so this section can show a pattern."];
+  return out;
+}
+
 const WEAK_POINT_QUESTIONS = [
   { id: "q_cut", text: "Do you sometimes close winning trades before they hit your target, driven by fear of giving back profit?" },
   { id: "q_over", text: "Do you find yourself taking trades out of boredom, or when there isn't a clear setup?" },
@@ -8076,6 +8108,10 @@ function PsychologyView({ entries, settings }) {
   const [showRedLine, setShowRedLine] = useState(false);
   const [answers, setAnswers] = useState({});
   const [generating, setGenerating] = useState(false);
+  const hasAIKey = !!(settings.geminiApiKey || settings.anthropicApiKey);
+  const [useAI, setUseAI] = useState(false);
+  const [refining, setRefining] = useState(-1);
+  const facts = useMemo(() => coachFacts(entries, settings), [entries, settings]);
   const [activeWp, setActiveWp] = useState(null);
   const [addingWp, setAddingWp] = useState(false);
   const [customWpInput, setCustomWpInput] = useState("");
@@ -8089,6 +8125,7 @@ function PsychologyView({ entries, settings }) {
   async function generateWeakPoints() {
     const yesAnswers = WEAK_POINT_QUESTIONS.filter(q => answers[q.id] === true);
     if (!yesAnswers.length) { notify("Please answer Yes to at least one question to identify your weak points."); return; }
+    if (!useAI) { saveProfile({ weakPoints: builtinProfile(yesAnswers.map(q => q.id)), createdAt: new Date().toISOString() }); setShowQuestionnaire(false); return; }
     setGenerating(true);
     try {
       const prompt = `You are a professional trading coach. A trader has identified these psychological weak points through a questionnaire:
@@ -8122,6 +8159,32 @@ Format:
       setGenerating(false);
       notify("Could not generate coaching profile: " + String(e.message || e).replace(/^Error:\s*/, "").slice(0, 160));
     }
+  }
+
+  async function refineWithAI(i) {
+    const wp = (profile.weakPoints || [])[i]; if (!wp) return;
+    const cap = aiCap(settings);
+    if (aiUsed() >= cap) { notify(`You have used your ${cap} AI uses for this month. You can raise the limit in Settings, Connections, AI Provider.`); return; }
+    setRefining(i);
+    try {
+      const facts1 = (facts[wp.qid || wp.id] || []).join("\n- ");
+      const prompt = `You are a professional trading coach. Rewrite this trader's coaching for the weak point "${wp.label}" so it speaks to their real numbers.
+
+Facts from their journal:
+- ${facts1 || "No trades logged for this yet."}
+
+Current coaching:
+${wp.coachingResponse}
+
+Return ONLY a JSON object with no markdown: {"rootCause": "2-3 sentences", "coachingResponse": "3-4 short paragraphs, specific and actionable, mention their numbers where useful", "mantra": "under 12 words"}`;
+      const res = await callAI(CLAUDE_MODEL, 2500, [{ role: "user", content: prompt }], settings.anthropicApiKey, settings.aiProvider, settings.geminiApiKey);
+      const o = parseAIJson(res, "{", "}");
+      if (!o.coachingResponse) throw new Error("The AI answer was missing the coaching text. Try again.");
+      aiBump();
+      const list = (profile.weakPoints || []).map((w, k) => k === i ? { ...w, rootCause: o.rootCause || w.rootCause, coachingResponse: o.coachingResponse, mantra: o.mantra || w.mantra, aiRefined: true } : w);
+      saveProfile({ ...profile, weakPoints: list });
+    } catch (e) { notify("Could not rewrite with AI: " + String(e.message || e).replace(/^Error:\s*/, "").slice(0, 160)); }
+    setRefining(-1);
   }
 
   async function addCustomWeakPoint() {
@@ -8204,8 +8267,15 @@ Format:
         ))}
         <button onClick={generateWeakPoints} disabled={generating || !Object.values(answers).some(v => v === true)}
           style={{ width: "100%", padding: "14px 0", background: C.accent, color: C.bg, border: "none", borderRadius: 10, fontWeight: 700, fontSize: 15, cursor: generating ? "wait" : "pointer", fontFamily: "inherit", marginTop: 8, opacity: generating ? 0.7 : 1 }}>
-          {generating ? "⚡ Generating your coaching profile..." : "⚡ Generate My Coaching Profile"}
+          {generating ? "⚡ Generating your coaching profile..." : useAI ? "⚡ Generate with AI" : "⚡ Generate My Coaching Profile"}
         </button>
+        {hasAIKey ? (
+          <label style={{ display: "flex", gap: 8, alignItems: "center", justifyContent: "center", fontSize: 12, color: C.muted, margin: "12px 0", cursor: "pointer" }}>
+            <input type="checkbox" checked={useAI} onChange={e => setUseAI(e.target.checked)} /> Write it with AI instead (uses your AI key)
+          </label>
+        ) : (
+          <div style={{ fontSize: 12, color: C.muted, textAlign: "center", margin: "12px 0", lineHeight: 1.6 }}>Free and instant: built-in coaching, no AI key needed. Your own numbers are added once you have trades logged.</div>
+        )}
         {profile && (
           <button onClick={() => setShowQuestionnaire(false)} style={{ width: "100%", padding: "12px 0", background: "transparent", color: C.muted, border: `1px solid ${C.border}`, borderRadius: 10, fontWeight: 600, fontSize: 13, cursor: "pointer", fontFamily: "inherit", marginTop: 10 }}>
             ← Back to my profile
@@ -8494,14 +8564,26 @@ Format:
                 {(wp.warningSigns || []).map((s, j) => (
                   <div key={j} style={{ display: "flex", gap: 10, marginBottom: 8, alignItems: "flex-start" }}>
                     <span style={{ color: C.loss, marginTop: 2, flexShrink: 0 }}>⚠</span>
-                    <span style={{ fontSize: 13, color: C.muted, lineHeight: 1.6 }}>{s}</span>
+                    <span style={{ fontSize: 13, color: C.muted, lineHeight: 1.6, flex: 1, minWidth: 0 }}>{s}</span>
                   </div>
                 ))}
               </div>
 
+              {(facts[wp.qid || wp.id] || []).length > 0 && (
+                <div style={{ marginBottom: 20, background: C.accentDim, border: `1px solid ${C.accent}44`, borderRadius: 10, padding: 16 }}>
+                  <div style={{ fontSize: 10, color: C.accent, textTransform: "uppercase", letterSpacing: 2, fontWeight: 700, marginBottom: 8 }}>What your journal says</div>
+                  {facts[wp.qid || wp.id].map((l, j) => <div key={j} style={{ fontSize: 13, color: C.text, lineHeight: 1.7, marginBottom: 4 }}>• {l}</div>)}
+                </div>
+              )}
               <div style={{ marginBottom: 20 }}>
-                <div style={{ fontSize: 10, color: "#a78bfa", textTransform: "uppercase", letterSpacing: 2, fontWeight: 700, marginBottom: 10 }}>Coaching Response</div>
+                <div style={{ fontSize: 10, color: "#a78bfa", textTransform: "uppercase", letterSpacing: 2, fontWeight: 700, marginBottom: 10 }}>Coaching Response{wp.aiRefined ? " · AI-written" : ""}</div>
                 <div style={{ fontSize: 13, color: C.text, lineHeight: 1.8, whiteSpace: "pre-wrap" }}>{wp.coachingResponse}</div>
+                {hasAIKey && wp.builtin && !wp.aiRefined && (
+                  <button onClick={() => refineWithAI(i)} disabled={refining === i}
+                    style={{ marginTop: 12, background: "transparent", border: "1px solid #7c3aed55", color: "#a78bfa", borderRadius: 8, padding: "7px 14px", cursor: refining === i ? "wait" : "pointer", fontFamily: "inherit", fontSize: 12, fontWeight: 700 }}>
+                    {refining === i ? "Writing…" : "✨ Make this more personal with AI (uses your AI key)"}
+                  </button>
+                )}
               </div>
 
               {wp.mantra && (
