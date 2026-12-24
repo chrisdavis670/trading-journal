@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.5.10
+- The Sync message now also says what happened with settings (sent, received, or already match with both times), so a goal that does not travel can be traced.
+
 ## 1.5.9
 - Settings changes (goals, rules, accounts) now go to the cloud about 4 seconds after you make them, and every device checks for new settings every 2 minutes (was 5).
 

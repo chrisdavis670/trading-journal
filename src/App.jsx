@@ -9743,7 +9743,11 @@ function App() {
       if (sm.warnings.length) showToast("Sync note: " + sm.warnings[0], true);
       else if (sm.adopted) showToast(`✓ This device now matches the cloud (${sm.pulled} trades${sm.dropped ? `, ${sm.dropped} local-only removed` : ""}, ${sm.shotsUp || 0} screenshots uploaded)`);
       else if (sm.settings === "conflict" && manual) showToast("Trades synced. Settings were NOT compared: this device and the cloud both have settings. In Settings, Cloud Sync, use \"Use this device's settings everywhere\" if this is the right device.", true);
-      else if (manual || sm.pulled || sm.deleted) showToast(`✓ Synced (${sm.pushed} sent, ${sm.pulled} received${sm.deleted ? `, ${sm.deleted} deleted elsewhere` : ""})`);
+      else if (manual || sm.pulled || sm.deleted) {
+        const si = sm.settingsInfo, tm = v => { const d = new Date(v); return isNaN(d) ? "none" : d.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" }); };
+        const setTxt = sm.settings === "pushed" ? "settings SENT to the cloud" : sm.settings === "pulled" ? "settings RECEIVED from the cloud" : si ? `settings already match (this device ${tm(si.local)}, cloud ${tm(si.cloud)})` : "";
+        showToast(`✓ Synced (${sm.pushed} trades sent, ${sm.pulled} received${sm.deleted ? `, ${sm.deleted} deleted elsewhere` : ""})${setTxt ? " · " + setTxt : ""}`);
+      }
     } catch (err) {
       logError("Supabase Sync", err); setSyncStatus("error");
       const em = String(err.message || err);

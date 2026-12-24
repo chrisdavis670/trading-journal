@@ -12,6 +12,7 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.5.10", title: "Sync says what happened to settings", items: ["The sync message now tells you if your settings (goals, rules) were sent, received or already matched."] },
   { v: "1.5.9", title: "Settings reach your other devices faster", items: ["A goal or setting you change is sent to the cloud a few seconds later, and your other devices check for changes every 2 minutes."] },
   { v: "1.5.8", title: "Goals no longer disappear", items: ["Fixed: goals or settings added on one device could be wiped by another device that had Settings open. Settings now saves only what you change, and new settings from a sync appear on the screen."] },
   { v: "1.5.7", title: "Tilt label follows your streak setting", items: [

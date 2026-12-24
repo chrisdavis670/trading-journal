@@ -371,6 +371,7 @@ export async function runSync(ctx, { readLocal, nowIso }) {
   let nextSettings = null, settingsStamp = null;
   if (settingsOk) {
     const sp = planSettings(settings, settingsRow, ctx.forceSettings);
+    summary.settingsInfo = { local: (settings && settings.settingsUpdatedAt) || "", cloud: (settingsRow && settingsRow.data && (settingsRow.data.settingsUpdatedAt || settingsRow.updated_at)) || "", action: sp.action };
     if (sp.action === "push") {
       const stamp = ctx.forceSettings ? (nowIso || new Date().toISOString()) : ((settings && settings.settingsUpdatedAt) || (nowIso || new Date().toISOString()));
       if (settingsRow && settingsRow.data) await rest(ctx, "journal_settings", { method: "POST", headers: upsertHdr, body: JSON.stringify({ id: "prev", data: settingsRow.data, updated_at: nowIso || new Date().toISOString() }) });   // one-step undo copy of what is being replaced
