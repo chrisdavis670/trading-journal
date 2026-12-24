@@ -251,25 +251,6 @@ async function analyzeCharts(screenshots, tradeContext, provider, geminiKey, cla
   return d.content.map(i => i.text || "").join("");
 }
 
-function exportCSV(entries) {
-  const headers = ["Date","Instrument","Direction","Session","EntryType","Result","Entry","TP","SL","Exit","TradePts","RiskPts","RR","LotSize","HTFTrend","LTFTrend","EntryType","CandleReason","PriceContinued","WentWrong","WentRight","Charts"];
-  const rows = entries.map(e => [
-    e.dateTime, e.instrument, e.direction, e.session, e.entryType||"", e.result,
-    e.entryPrice, e.tpPrice, e.slPrice, e.exitPrice,
-    e.tradePipCount, e.riskPips, e.rrRatio, e.lotSize,
-    e.htfTrend, e.ltfTrend, e.entryType, e.candleReason, e.priceContinued,
-    e.whatWentWrong, e.whatWentRight,
-    (e.screenshots||[]).filter(s=>s.data).map(s=>s.label).join("|")
-  ].map(v => `"${(v||"").replace(/"/g,'""')}"`).join(","));
-  const csv = [headers.join(","), ...rows].join("\n");
-  if (typeof window !== "undefined" && window.electronAPI?.isElectron) {
-    window.electronAPI.exportCSV(csv);
-  } else {
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
-    a.download = "trading_journal.csv"; a.click();
-  }
-}
 
 function buildTradePDFHtml(entry) {
   const charts = (entry.screenshots || []).filter(s => s.data);
@@ -10046,13 +10027,6 @@ function App() {
                 </button>
               </div>
             </div>
-          )}
-          {entries.length > 0 && (
-            <button onClick={() => exportCSV(entries)} style={{
-              background: "transparent", color: C.muted, border: `1px solid ${C.border}`,
-              borderRadius: 8, padding: "6px 10px", cursor: "pointer", fontSize: 12,
-              fontFamily: "'DM Sans', sans-serif", fontWeight: 600, whiteSpace: "nowrap", flexShrink: 0,
-            }}>↓ CSV</button>
           )}
           <button onClick={() => setView("new")} style={{
             background: C.accent, color: C.onAccent, border: "none",

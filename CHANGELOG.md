@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.97
+- Removed the old forex-era "↓ CSV" export button and exportCSV (import is unchanged).
+
 ## 1.3.96
 - Analytics menu: Setups moved from "When and where" to Quality.
 - Removed the AI Fill tab (and parseTradeFromText) from the new-trade form; it opens on the manual form.

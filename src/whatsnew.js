@@ -12,6 +12,9 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.3.97", title: "CSV export button removed", items: [
+    "The ↓ CSV button is gone. Backup & Restore keeps your data safe, and the weekly PDF is for sharing. Importing a broker CSV still works.",
+  ] },
   { v: "1.3.96", title: "Tidier menu, AI Fill removed", items: [
     "Setups now sits in the Quality group of the Analytics menu, next to Setup Grades.",
     "The AI Fill tab on New trade is gone (it did not work and was built for forex). New trade opens straight to the form.",
