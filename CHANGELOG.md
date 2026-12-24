@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.4.3
+- Phone: new trade form Back/Save bar sits at the bottom (was 64px up, overlapping the last fields). Week review pop-up (WeekModal) locks the page behind it (`useBodyLock`), scrolls inside itself (dvh, overscroll contain), has a sticky header with Close, sits above the tab bar; html/body no longer pan sideways on phone widths.
+
 ## 1.4.2
 - New trade default `dateTime` is the New York clock (`easternNowLocal`), not UTC; session is set at creation. Found by looking at the real app: the form showed 5:36 AM at 12:36 AM Eastern.
 - The automatic re-session now includes trades flagged `timeIsClose` (24 trades stayed on "London/NY Overlap").

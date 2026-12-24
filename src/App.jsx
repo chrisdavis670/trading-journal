@@ -1676,8 +1676,8 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
       )}
       {(tab === "manual" || initialEntry) && (
         <div style={{
-          position: "sticky", bottom: formPhone ? 64 : 0, zIndex: 40, display: "flex", gap: 10, alignItems: "center", justifyContent: "space-between",
-          background: C.panel, borderTop: `1px solid ${C.border}`, padding: "10px 12px", margin: "16px -12px 0", boxShadow: "0 -6px 14px rgba(0,0,0,0.12)",
+          position: "sticky", bottom: 0, zIndex: 40, display: "flex", gap: 10, alignItems: "center", justifyContent: "space-between",
+          background: C.panel, borderTop: `1px solid ${C.border}`, padding: "10px 12px calc(10px + env(safe-area-inset-bottom, 0px))", margin: "16px -12px 0", boxShadow: "0 -6px 14px rgba(0,0,0,0.12)",
         }}>
           <button onClick={onCancel} style={{ background: "transparent", color: C.muted, border: `1px solid ${C.border}`, borderRadius: 6, padding: "10px 18px", fontFamily: "'DM Mono', monospace", fontSize: 13, cursor: "pointer" }}>← Back</button>
           <button onClick={() => onSave(entry)} style={{ background: C.accent, color: C.onAccent || C.bg, border: "none", borderRadius: 6, padding: "10px 26px", fontFamily: "'DM Mono', monospace", fontWeight: 700, fontSize: 13, cursor: "pointer" }}>Save Trade</button>
@@ -6985,7 +6985,18 @@ function TradeDetailModal({ entry: e, settings, onClose, onSuggest, onViewPlan, 
 
 
 // ── WEEK MODAL ────────────────────────────────────────────────────────────────
+// Keeps the page behind a pop-up from scrolling or sliding sideways while it is open
+function useBodyLock() {
+  useEffect(() => {
+    const b = document.body, h = document.documentElement;
+    const prev = [b.style.overflow, h.style.overflow, b.style.touchAction];
+    b.style.overflow = "hidden"; h.style.overflow = "hidden";
+    return () => { b.style.overflow = prev[0]; h.style.overflow = prev[1]; b.style.touchAction = prev[2]; };
+  }, []);
+}
+
 function WeekModal({ weekStart, weekEnd, weekEntries, settings, onClose, onDelete }) {
+  useBodyLock();
   const [lightbox, setLightbox] = useState(null);
   const [reviewText, setReviewText] = useState("");
   const [reviewing, setReviewing] = useState(false);
@@ -7068,12 +7079,13 @@ TRADE:
 
   return (
     <div onClick={onClose} style={{
-      position: "fixed", inset: 0, background: "rgba(0,0,0,0.75)", zIndex: 200,
-      display: "flex", alignItems: "center", justifyContent: "center", padding: 16,
+      position: "fixed", inset: 0, background: "rgba(0,0,0,0.75)", zIndex: 250, touchAction: "none",
+      display: "flex", alignItems: "center", justifyContent: "center", padding: 12,
     }}>
       <div onClick={e => e.stopPropagation()} style={{
-        background: C.panel, border: `1px solid ${C.border}`, borderRadius: 14,
-        width: "100%", maxWidth: 800, maxHeight: "90vh", overflow: "auto", padding: 24,
+        background: C.panel, border: `1px solid ${C.border}`, borderRadius: 14, touchAction: "pan-y",
+        width: "100%", maxWidth: 800, maxHeight: "calc(100dvh - 24px)", overflowY: "auto", overflowX: "hidden",
+        overscrollBehavior: "contain", WebkitOverflowScrolling: "touch", padding: 20, overflowWrap: "anywhere",
       }}>
         {lightbox && <Lightbox screenshots={lightbox} onClose={() => setLightbox(null)} />}
 
@@ -7111,7 +7123,7 @@ TRADE:
         )}
 
         {/* Header */}
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 20 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 20, position: "sticky", top: -20, zIndex: 5, background: C.panel, padding: "12px 0", marginTop: -12, borderBottom: `1px solid ${C.border}` }}>
           <div>
             <div style={{ fontSize: 20, fontWeight: 700 }}>Week of {startLabel} – {endLabel}</div>
             <div style={{ fontSize: 13, color: C.muted, marginTop: 2 }}>{weekEntries.length} trade{weekEntries.length !== 1 ? "s" : ""}</div>
@@ -9925,6 +9937,7 @@ function App() {
         @media (max-width: 900px) {
           input:not([type=checkbox]):not([type=radio]), select, textarea { font-size: 16px !important; }
           /* Button rows and card rows wrap instead of running off the side */
+          html, body { overflow-x: clip; overscroll-behavior-x: none; }
           .tj-main { overflow-x: clip; }
           .tj-main > * { min-width: 0; max-width: 100%; }
           .tj-main [style*="display: flex"]:not(.no-wrap):not([style*="flex-direction: column"]) { flex-wrap: wrap; }

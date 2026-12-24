@@ -12,6 +12,10 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.4.3", title: "Phone scrolling fixed", items: [
+    "The Back and Save buttons on the new trade form now sit at the very bottom of the phone screen instead of floating over the last fields.",
+    "The week review pop-up scrolls on its own, keeps its Close button at the top, covers the tab bar, and the page behind it no longer slides sideways or gets stuck.",
+  ] },
   { v: "1.4.2", title: "New trade time and sessions fixed", items: [
     "A new trade now starts at the current New York time. It was starting at universal time, hours ahead of your clock.",
     "Trades that only have a close time are now moved to the new session hours too, so the Old overlap bar in Analytics, Sessions empties out.",
