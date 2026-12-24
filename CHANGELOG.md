@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.5.12
+- Fix: Analytics Overview showed breakdown cards only for US30 and XAUUSD, so a trade in any other instrument (MYM, say) was counted in the total but had no card. It now shows a card for every instrument in your trades, most-traded first.
+
 ## 1.5.11
 - Fix: a goal you add from the list now starts with its suggested number as a real saved value. Before, the box only showed a grey suggestion, so the goal never saved or synced until you typed a number.
 

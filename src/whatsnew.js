@@ -12,6 +12,7 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.5.12", title: "Every instrument gets a breakdown", items: ["Analytics Overview now shows a breakdown card for every instrument you trade (MYM, futures, anything), not just US30 and gold."] },
   { v: "1.5.11", title: "New goals now save right away", items: ["A goal you add starts with a real number (you can change it), so it saves and shows up on your other devices straight away."] },
   { v: "1.5.10", title: "Sync says what happened to settings", items: ["The sync message now tells you if your settings (goals, rules) were sent, received or already matched."] },
   { v: "1.5.9", title: "Settings reach your other devices faster", items: ["A goal or setting you change is sent to the cloud a few seconds later, and your other devices check for changes every 2 minutes."] },

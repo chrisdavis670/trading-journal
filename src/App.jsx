@@ -1886,14 +1886,15 @@ function Analytics({ entries: allEntries, settings, onDrillDown, nav, hideTabs }
     return { name: p.label, range: `${p.start}–${p.end}`, wins, losses, total: wins + losses, pnl, winRate: pct(wins, wins + losses) };
   }).filter(p => p.total > 0);
 
-  const instrData = ["US30", "XAUUSD"].map(inst => ({
+  const _instCount = {}; entries.forEach(e => { const n = e.instrument || "Other"; _instCount[n] = (_instCount[n] || 0) + 1; });
+  const instrData = Object.keys(_instCount).sort((a, b) => _instCount[b] - _instCount[a] || a.localeCompare(b)).map(inst => ({
     name: inst,
-    wins: entries.filter(e => e.instrument === inst && e.result === "WIN").length,
-    losses: entries.filter(e => e.instrument === inst && e.result === "LOSS").length,
-    pnl: Math.round(entries.filter(e => e.instrument === inst).reduce((sum, e) => {
+    wins: entries.filter(e => (e.instrument || "Other") === inst && e.result === "WIN").length,
+    losses: entries.filter(e => (e.instrument || "Other") === inst && e.result === "LOSS").length,
+    pnl: Math.round(entries.filter(e => (e.instrument || "Other") === inst).reduce((sum, e) => {
       return sum + entryDollars(e, parseFloat(e.tradePipCount) || 0);
     }, 0)),
-    total: entries.filter(e => e.instrument === inst).length,
+    total: entries.filter(e => (e.instrument || "Other") === inst).length,
   })).filter(i => i.total > 0);
 
   const candleFreq = {};
@@ -2108,7 +2109,7 @@ function Analytics({ entries: allEntries, settings, onDrillDown, nav, hideTabs }
         </Card>
 
         {instrData.map(inst => (
-          <Card key={inst.name} title={`${inst.name} Breakdown`} onClick={() => drillDown(`${inst.name} trades`, x => x.instrument === inst.name)}>
+          <Card key={inst.name} title={`${inst.name} Breakdown`} onClick={() => drillDown(`${inst.name} trades`, x => (x.instrument || "Other") === inst.name)}>
             <StatRow label="Trades" val={inst.total} />
             <StatRow label="Win Rate" val={`${pct(inst.wins, inst.total)}%`} color={pct(inst.wins, inst.total) >= 50 ? C.accent : C.loss} />
             <StatRow label="Net P&L" val={fmtDollar(inst.pnl)} color={inst.pnl >= 0 ? C.accent : C.loss} />
