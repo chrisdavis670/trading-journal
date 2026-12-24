@@ -7577,9 +7577,9 @@ function InstructionsView({ nav, hideTabs }) {
           <button onClick={() => { try { window.dispatchEvent(new Event("tj-show-welcome")); } catch {} }} style={{ background: C.panel, color: C.accent, border: `1px solid ${C.accent}55`, borderRadius: 8, padding: "9px 14px", cursor: "pointer", fontFamily: "inherit", fontWeight: 700, fontSize: 13 }}>Show the welcome card again</button>
         </Section>
         <Section title="Giving the app to a friend">
-          <Step n="1">On their Windows PC, open <Code>github.com/chrisdavis670/trading-journal/releases</Code> and download the newest <Code>Trading-Journal-Setup-….exe</Code>.</Step>
+          <Step n="1">On their Windows PC, click <a href="https://github.com/chrisdavis670/trading-journal/releases/latest/download/Trading-Journal-Setup.exe" target="_blank" rel="noopener noreferrer" style={{ color: C.accent, fontWeight: 600 }}>Download the Windows installer</a>. It always gives the newest version. If the download does not start, the <a href="https://github.com/chrisdavis670/trading-journal/releases/latest" target="_blank" rel="noopener noreferrer" style={{ color: C.accent, fontWeight: 600 }}>newest release page</a> has the same file.</Step>
           <Step n="2">Run it. Windows may warn about an unknown publisher: click More info, then Run anyway.</Step>
-          <Step n="3">It starts empty, with none of your data. Phone: open <Code>https://chrisdavis670.github.io/trading-journal/</Code> and Add to Home Screen.</Step>
+          <Step n="3">It starts empty, with none of your data. Phone: open <a href="https://chrisdavis670.github.io/trading-journal/" target="_blank" rel="noopener noreferrer" style={{ color: C.accent, fontWeight: 600 }}>chrisdavis670.github.io/trading-journal</a> and Add to Home Screen.</Step>
           <Step n="4">To make their phone and PC match, they follow the Cloud Sync tab with their own free Supabase project.</Step>
           <Note>There is no Mac installer yet. A Mac user can use the phone app in a browser.</Note>
         </Section>

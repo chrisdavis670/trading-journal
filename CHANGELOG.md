@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.5.5
+- Guide, Giving the app to a friend: step 1 links to `releases/latest/download/Trading-Journal-Setup.exe` (stable asset name uploaded by the workflow) plus the latest-release page as fallback; phone address is a link.
+
 ## 1.5.4
 - Fonts bundled: @fontsource dm-sans (400/600/700), dm-mono (400/500) latin CSS imported in main.jsx; Inter (400/600/700/800) woff2 imported in App.jsx and embedded as `INTER_FACE` data URIs in the printed report; Google Fonts link and @import removed; vite `assetsInlineLimit: 30000`. Only remaining googleapis URL is the optional Gemini AI call.
 

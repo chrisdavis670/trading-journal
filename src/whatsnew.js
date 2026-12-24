@@ -12,6 +12,9 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.5.5", title: "Guide links you can click", items: [
+    "Guide, Giving the app to a friend: step 1 is now a link that downloads the newest Windows installer straight away, and the phone address is a link too.",
+  ] },
   { v: "1.5.4", title: "Fonts now live inside the app", items: [
     "The app's fonts are now built in. It no longer contacts Google when it opens, so nothing leaves your device unless you turn on your own cloud sync. Looks are the same, and text no longer flickers on first load.",
     "The printed weekly report has its font built in as well.",
