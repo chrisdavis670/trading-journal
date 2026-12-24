@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.79
+- `src/scoring.js`: `tradeR` (from saved entry/stop/exit prices), 0-100 trade score (rules 60: setup grade 15, checks 10, mistakes 15, tilt 10, exit 10; money 40 from R, or from the trade's rank within its month when no stop), partial rule (missing pieces are not counted, trade can't be best/worst), best/worst per month (needs 5 fully scored trades, ties go to bigger win/loss), `monthStats`, `rReport`. `exitWhyKinds` setting (good/neutral/bad per "Why I exited" option; new options neutral).
+- UI: score badge, R and breakdown in the Log; 🏆 and red L on the calendar and month line; Analytics tabs "R & Score" and "Monthly".
+
 ## 1.3.78
 - Weekly automatic copy: `autocopy.js` (listed in electron-builder files), config `auto_copy.json` in userData (folder path never synced), IPC auto-copy-get/choose/set/now, hourly due-check plus one a minute after start. Writes `trading_journal_auto_YYYY-MM-DD.json` (backup v2), keeps newest 8 of that pattern only, never creates the folder, records lastError. UI: AutoCopy in Settings, Backup & Restore (Windows app only, off by default).
 - README rewritten (current install, privacy, build commands).

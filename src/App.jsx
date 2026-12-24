@@ -4,6 +4,7 @@ import * as Sync from "./sync.js";
 import { WELCOME, RELEASES, newer } from "./whatsnew.js";
 import { SETUP_SQL, STEP_NAMES, runSetup } from "./supasetup.js";
 import { buildWeekReportHtml } from "./weekreport.js";
+import { scoreAll, monthStats, rReport, tradeR, exitWhyKind } from "./scoring.js";
 import { builtinProfile } from "./coaching.js";
 import { collectExtras, applyExtras, parseBackup, buildBackup, mergeEntries } from "./extras.js";
 import { makeLink, decodeLink, friendlySyncProblem } from "./phonelink.js";
@@ -1887,6 +1888,8 @@ function Analytics({ entries: allEntries, settings, onDrillDown }) {
   const anNarrow = useMedia("(max-width: 700px)");
   const [sub, setSub] = useState("overview");
   const [acct, setAcct] = useState("all");
+  const [monthSel, setMonthSel] = useState("");
+  const scoreData = useMemo(() => computeScores(allEntries, settings), [allEntries, settings]);
   const acctList = settings?.propAccounts || [];
   const entries = acct === "all" ? allEntries : allEntries.filter(e => (acct === "none" ? !e.accountId : e.accountId === acct));
 
@@ -1905,6 +1908,8 @@ function Analytics({ entries: allEntries, settings, onDrillDown }) {
     ["winloss",   "Win / Loss"],
     ["setups",    "Setups"],
     ["grades",    "Setup Grades"],
+    ["rscore",    "R & Score"],
+    ["monthly",   "Monthly"],
     ["mistakes",  "Mistakes"],
     ["tilt",      "Tilt"],
     ["accounts",  "Accounts"],
@@ -2340,6 +2345,135 @@ function Analytics({ entries: allEntries, settings, onDrillDown }) {
         ))}
       </div>
     ),
+
+    get rscore() { return (() => {
+      const rep = rReport(entries, scoreData.dollars);
+      const f1 = v => v == null ? "—" : (v >= 0 ? "+" : "") + (Math.round(v * 100) / 100);
+      const Table = ({ head, rows }) => (
+        <div style={{ overflowX: "auto" }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+            <thead><tr>{head.map((h, i) => <th key={i} style={{ textAlign: i ? "right" : "left", color: C.muted, fontWeight: 600, fontSize: 11, padding: "6px 8px", borderBottom: `1px solid ${C.border}`, whiteSpace: "nowrap" }}>{h}</th>)}</tr></thead>
+            <tbody>{rows.map((r2, ri) => <tr key={ri}>{r2.map((c, i) => <td key={i} style={{ textAlign: i ? "right" : "left", padding: "7px 8px", borderBottom: `1px solid ${C.border}`, fontFamily: i ? "'DM Mono', monospace" : "inherit", color: c && c.color ? c.color : C.text, whiteSpace: "nowrap" }}>{c && c.v !== undefined ? c.v : c}</td>)}</tr>)}</tbody>
+          </table>
+        </div>
+      );
+      const scored = entries.map(e => ({ e, s: scoreData.byId[e.id] })).filter(x => x.s);
+      const complete = scored.filter(x => !x.s.partial);
+      const avgScore = scored.length ? Math.round(scored.reduce((s, x) => s + x.s.score, 0) / scored.length) : null;
+      const sortedS = complete.slice().sort((x, y) => y.s.score - x.s.score);
+      const rowOf = x => `${(x.e.dateTime || "").slice(0, 10)} ${x.e.instrument || ""} · ${x.s.score}`;
+      return (
+        <div style={{ display: "grid", gridTemplateColumns: anNarrow ? "minmax(0,1fr)" : "1fr 1fr", gap: 14 }}>
+          <Card title="Results in R" full>
+            <div style={{ fontSize: 12, color: C.muted, lineHeight: 1.6, marginBottom: 10 }}>R compares each result with what you risked: 1R is the distance from your entry to your saved stop. +2R means you made twice what you risked, -1R means a full stop-out. Partial exits count as one trade (total result divided by total risk).</div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(max(230px, 45%), 1fr))", columnGap: 28 }}>
+              <StatRow label="Trades with a stop price" val={`${rep.withR} of ${rep.count}`} />
+              <StatRow label="Average R per trade" val={f1(rep.avgR) + (rep.avgR == null ? "" : "R")} color={rep.avgR == null ? C.text : rep.avgR >= 0 ? C.accent : C.loss} />
+              <StatRow label="Average winner" val={f1(rep.avgWinR) + (rep.avgWinR == null ? "" : "R")} color={C.accent} />
+              <StatRow label="Average loser" val={f1(rep.avgLossR) + (rep.avgLossR == null ? "" : "R")} color={C.loss} />
+              <StatRow label="Total R" val={rep.withR ? f1(rep.totalR) + "R" : "—"} color={rep.totalR >= 0 ? C.accent : C.loss} />
+              <StatRow label="Share of target taken on winners" val={rep.takenShare == null ? "—" : Math.round(rep.takenShare * 100) + "%"} />
+              <StatRow label="Average result per trade" val={rep.expectancy == null ? "—" : fmtDollar(rep.expectancy)} color={rep.expectancy >= 0 ? C.accent : C.loss} />
+              <StatRow label="Profit factor (gross wins / gross losses)" val={rep.profitFactor == null ? "—" : (Math.round(rep.profitFactor * 100) / 100)} />
+            </div>
+            {rep.missingStop > 0 && <div style={{ fontSize: 12, color: C.yellow, marginTop: 10, lineHeight: 1.5 }}>{rep.missingStop} trade{rep.missingStop === 1 ? " has" : "s have"} no usable stop price, so {rep.missingStop === 1 ? "it is" : "they are"} left out of the R numbers. Open {rep.missingStop === 1 ? "it" : "them"} in the Log and add the stop.</div>}
+          </Card>
+          <Card title="Average R by setup grade">
+            {rep.byGrade.length ? <Table head={["Grade", "Trades", "Avg R"]} rows={rep.byGrade.map(g => [g.grade, g.n, { v: f1(g.avgR) + "R", color: g.avgR >= 0 ? C.accent : C.loss }])} /> : <div style={{ color: C.muted, fontSize: 13 }}>No trades with a stop price yet.</div>}
+          </Card>
+          <Card title="Results by weekday">
+            {rep.byWeekday.length ? <Table head={["Day", "Trades", "Win rate", "Net"]} rows={rep.byWeekday.map(d => [d.name, d.trades, Math.round(d.wins / d.trades * 100) + "%", { v: fmtDollar(d.net), color: d.net >= 0 ? C.accent : C.loss }])} /> : <div style={{ color: C.muted, fontSize: 13 }}>No trades yet.</div>}
+          </Card>
+          <Card title="Trade scores (0 to 100)" full>
+            <div style={{ fontSize: 12, color: C.muted, lineHeight: 1.6, marginBottom: 10 }}>Each trade is scored on your rules (setup grade, checks, mistakes, tilt warnings, why you exited) and on its result in R. Tap the score on a trade in the Log to see how it was worked out. A * means something was missing; those trades can't be picked as best or worst.</div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(max(230px, 45%), 1fr))", columnGap: 28 }}>
+              <StatRow label="Average score" val={avgScore == null ? "—" : avgScore} />
+              <StatRow label="Fully scored trades" val={`${complete.length} of ${scored.length}`} />
+            </div>
+            {complete.length >= 2 && (
+              <div style={{ display: "grid", gridTemplateColumns: anNarrow ? "minmax(0,1fr)" : "1fr 1fr", gap: 20, marginTop: 14 }}>
+                {[["Highest scores", sortedS.slice(0, 5)], ["Lowest scores", sortedS.slice(-5).reverse()]].map(([t, list]) => (
+                  <div key={t}>
+                    <div style={{ fontSize: 11, color: C.muted, textTransform: "uppercase", letterSpacing: 1, marginBottom: 6 }}>{t}</div>
+                    {list.map(x => (
+                      <div key={x.e.id} onClick={() => drillDown(rowOf(x), z => z.id === x.e.id)} style={{ cursor: "pointer", padding: "6px 0", borderBottom: `1px solid ${C.border}`, fontSize: 13, display: "flex", justifyContent: "space-between", gap: 10 }}>
+                        <span>{rowOf(x).split(" · ")[0]}</span><span style={{ fontFamily: "'DM Mono', monospace", color: x.s.score >= 70 ? C.accent : x.s.score >= 45 ? C.yellow : C.loss }}>{x.s.score}</span>
+                      </div>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+        </div>
+      );
+    })(); },
+
+    get monthly() { return (() => {
+      const months = [...new Set(entries.map(e => (e.dateTime || "").slice(0, 7)).filter(Boolean))].sort();
+      if (!months.length) return <Card title="Monthly scorecard" full><div style={{ color: C.muted, textAlign: "center", padding: "40px 0" }}>No trades yet.</div></Card>;
+      const cur = months.includes(monthSel) ? monthSel : months[months.length - 1];
+      const idx = months.indexOf(cur);
+      const prevM = (() => { const [y, m] = cur.split("-").map(Number); const d = new Date(y, m - 2, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; })();
+      const acctObj = acctList.find(x => x.id === acct);
+      const es = settingsForAccount(settings, acctObj, allEntries);
+      const dll = es.dllForDay ? es.dllForDay : (parseFloat(es.dailyLossLimit) > 0 ? () => parseFloat(es.dailyLossLimit) : null);
+      const opts = { dollars: scoreData.dollars, tiltIds: scoreData.tiltIds, wrongTags: scoreData.wrongTags, scores: scoreData.byId, debriefDays: debriefDaySet(), dllForDay: dll };
+      const A = monthStats(entries, cur, opts), B = monthStats(entries, prevM, opts);
+      const name = m => { const [y, mo] = m.split("-").map(Number); return new Date(y, mo - 1, 1).toLocaleDateString("en-GB", { month: "long", year: "numeric" }); };
+      const pct = v => v == null ? "—" : Math.round(v) + "%";
+      const rr = v => v == null ? "—" : (v >= 0 ? "+" : "") + (Math.round(v * 100) / 100) + "R";
+      // [label, A value, B value, text fn, higherIsBetter]
+      const rows = [
+        ["Net P&L", A.net, B.trades ? B.net : null, v => fmtDollar(v), true],
+        ["Trades", A.trades, B.trades || null, v => String(v), null],
+        ["Win rate", A.winRate, B.winRate, pct, true],
+        ["Trades with no mistake or tilt warning", A.cleanRate, B.cleanRate, pct, true],
+        ["Mistake tags", A.mistakes, B.trades ? B.mistakes : null, v => String(v), false],
+        ["Average R", A.avgR, B.avgR, rr, true],
+        ["Average setup grade", A.avgGrade, B.avgGrade, v => v, "grade"],
+        ["Average trade score", A.avgScore, B.avgScore, v => String(Math.round(v)), true],
+        ["Days within your loss limit", A.limitDays ? A.limitDays.within / A.limitDays.of * 100 : null, B.limitDays ? B.limitDays.within / B.limitDays.of * 100 : null, (v, S) => S && S.limitDays ? `${S.limitDays.within} of ${S.limitDays.of}` : pct(v), true],
+        ["Debriefs done", A.debriefs && A.debriefs.of ? A.debriefs.done / A.debriefs.of * 100 : null, B.debriefs && B.debriefs.of ? B.debriefs.done / B.debriefs.of * 100 : null, (v, S) => S && S.debriefs ? `${S.debriefs.done} of ${S.debriefs.of} days` : pct(v), true],
+      ];
+      const GN = { "A+": 4, "B+": 3, "C+": 2, "F": 1 };
+      const arrow = (av, bv, hib) => {
+        if (av == null || bv == null || hib === null) return null;
+        const x = hib === "grade" ? GN[av] : av, y = hib === "grade" ? GN[bv] : bv;
+        if (x === y) return { t: "=", c: C.muted };
+        const up = x > y, good = hib === false ? !up : up;
+        return { t: up ? "▲" : "▼", c: good ? C.accent : C.loss };
+      };
+      return (
+        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          <Card title="Monthly scorecard" full>
+            <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginBottom: 12 }}>
+              <button disabled={idx <= 0} onClick={() => setMonthSel(months[idx - 1])} style={{ background: "transparent", color: C.muted, border: `1px solid ${C.border}`, borderRadius: 6, padding: "5px 12px", cursor: idx <= 0 ? "default" : "pointer", opacity: idx <= 0 ? 0.4 : 1 }}>←</button>
+              <select value={cur} onChange={e => setMonthSel(e.target.value)} style={{ ...inputStyle, width: "auto" }}>{months.slice().reverse().map(m => <option key={m} value={m}>{name(m)}</option>)}</select>
+              <button disabled={idx >= months.length - 1} onClick={() => setMonthSel(months[idx + 1])} style={{ background: "transparent", color: C.muted, border: `1px solid ${C.border}`, borderRadius: 6, padding: "5px 12px", cursor: idx >= months.length - 1 ? "default" : "pointer", opacity: idx >= months.length - 1 ? 0.4 : 1 }}>→</button>
+              <span style={{ fontSize: 12, color: C.muted }}>compared with {name(prevM)}</span>
+            </div>
+            <div style={{ overflowX: "auto" }}>
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+                <thead><tr>{["", name(cur), name(prevM), ""].map((h, i) => <th key={i} style={{ textAlign: i ? "right" : "left", color: C.muted, fontWeight: 600, fontSize: 11, padding: "6px 8px", borderBottom: `1px solid ${C.border}`, whiteSpace: "nowrap" }}>{h}</th>)}</tr></thead>
+                <tbody>{rows.map(([label, av, bv, fn, hib]) => {
+                  const ar = arrow(av, bv, hib);
+                  return (
+                    <tr key={label}>
+                      <td style={{ padding: "8px", borderBottom: `1px solid ${C.border}`, color: C.muted }}>{label}</td>
+                      <td style={{ padding: "8px", borderBottom: `1px solid ${C.border}`, textAlign: "right", fontFamily: "'DM Mono', monospace", fontWeight: 700 }}>{av == null ? "—" : fn(av, A)}</td>
+                      <td style={{ padding: "8px", borderBottom: `1px solid ${C.border}`, textAlign: "right", fontFamily: "'DM Mono', monospace", color: C.muted }}>{bv == null ? "—" : fn(bv, B)}</td>
+                      <td style={{ padding: "8px", borderBottom: `1px solid ${C.border}`, textAlign: "right", color: ar ? ar.c : C.muted, width: 28 }}>{ar ? ar.t : ""}</td>
+                    </tr>
+                  );
+                })}</tbody>
+              </table>
+            </div>
+            <div style={{ fontSize: 11, color: C.muted, marginTop: 10, lineHeight: 1.5 }}>Green arrows mean better than the month before, red mean worse. {A.rCount < A.trades ? `Average R counts ${A.rCount} of ${A.trades} trades (the rest have no stop price). ` : ""}The loss-limit row needs a daily loss limit in Settings, and "Debriefs done" counts days with a saved debrief on this device.</div>
+          </Card>
+        </div>
+      );
+    })(); },
 
     timeofday: (
       <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -2843,6 +2977,8 @@ function TradeLog({ initialAcct, entries: allLogEntries, onDelete, onEditEntry, 
   const [showDebrief, setShowDebrief] = useState(false);
   const [logAcct, setLogAcct] = useState(initialAcct || "all");
   const logAccounts = settings?.propAccounts || [];
+  const scoreData = useMemo(() => computeScores(allLogEntries, settings), [allLogEntries, settings]);
+  const [openScore, setOpenScore] = useState(null);
   const entries = logAcct === "all" ? allLogEntries : allLogEntries.filter(e => (logAcct === "none" ? !e.accountId : e.accountId === logAcct));
 
   async function handleSuggest(entry, force = false) {
@@ -3236,6 +3372,23 @@ TRADE:
                     return <span key={k} style={{ fontSize: 10, fontWeight: 700, color: col, border: `1px solid ${col}`, borderRadius: 4, padding: "2px 7px", fontFamily: "'DM Mono', monospace", whiteSpace: "nowrap" }}>{nice}</span>;
                   })}
 
+                  {(() => {
+                    const sc = scoreData.byId[entry.id]; if (!sc) return null;
+                    const mo = scoreData.months[(entry.dateTime || "").slice(0, 7)] || {};
+                    const best = mo.best === entry.id, worst = mo.worst === entry.id;
+                    const col = worst ? C.loss : best ? C.accent : sc.score >= 70 ? C.accent : sc.score >= 45 ? C.yellow : C.loss;
+                    return (
+                      <button title="Tap to see how this score was worked out" onClick={ev => { ev.stopPropagation(); setOpenScore(openScore === entry.id ? null : entry.id); }} style={{
+                        display: "flex", alignItems: "center", gap: 5, background: col + "18", border: `1px solid ${col}66`, color: col,
+                        borderRadius: 6, padding: "3px 9px", fontSize: 12, fontWeight: 700, fontFamily: "'DM Mono', monospace", cursor: "pointer",
+                      }}>
+                        {best && <span>🏆</span>}
+                        {worst && <span style={{ background: C.loss, color: "#fff", borderRadius: 3, padding: "0 5px", fontSize: 11 }}>L</span>}
+                        <span>{sc.score}{sc.partial ? "*" : ""}</span>
+                      </button>
+                    );
+                  })()}
+
                   <div>
                     <div style={{ fontSize: 14, fontWeight: 600 }}>{entry.instrument||"—"}</div>
                     <div style={{ fontSize: 11, color: C.muted }}>{entry.dateTime?.slice(0,10)} · {entry.timeIsClose ? "closed " : ""}{entry.dateTime?.slice(11,16)} · {entry.session||"—"}</div>
@@ -3248,6 +3401,7 @@ TRADE:
 
                   <div style={{ fontFamily: "'DM Mono', monospace", fontSize: 13, color: entry.result==="WIN"?C.accent:C.loss }}>
                     {entry.tradePipCount ? `${entry.result==="WIN" ? "+" : ""}${entry.tradePipCount} pts` : "—"}
+                    {(() => { const rr = scoreData.byId[entry.id]?.r; return rr == null ? null : <span style={{ color: C.muted, marginLeft: 8 }}>{rr >= 0 ? "+" : ""}{rr}R</span>; })()}
                   </div>
 
                   {entry.tradePipCount && (
@@ -3362,6 +3516,25 @@ TRADE:
                     borderRadius: 6, padding: "6px 12px", cursor: "pointer", fontSize: 11,
                   }}>✕</button>
                 </div>
+                {openScore === entry.id && scoreData.byId[entry.id] && (() => {
+                  const sc = scoreData.byId[entry.id];
+                  const mo = scoreData.months[(entry.dateTime || "").slice(0, 7)] || {};
+                  return (
+                    <div onClick={ev => ev.stopPropagation()} style={{ flexBasis: "100%", borderTop: `1px solid ${C.border}`, paddingTop: 10, fontSize: 12, cursor: "default" }}>
+                      <div style={{ fontWeight: 700, marginBottom: 6 }}>Score {sc.score} out of 100{sc.partial ? " (partial: some information is missing)" : ""}</div>
+                      {sc.parts.map(pt => (
+                        <div key={pt.key} style={{ display: "flex", justifyContent: "space-between", gap: 12, padding: "3px 0", color: pt.na ? C.muted : pt.missing && pt.key !== "money" ? C.yellow : C.text }}>
+                          <span>{pt.label}{pt.note ? ` · ${pt.note}` : ""}</span>
+                          <span style={{ fontFamily: "'DM Mono', monospace", whiteSpace: "nowrap" }}>{pt.na ? "n/a" : pt.missing && pt.key !== "money" ? "not counted" : `${pt.got} / ${pt.max}`}</span>
+                        </div>
+                      ))}
+                      <div style={{ color: C.muted, marginTop: 6, lineHeight: 1.5 }}>
+                        {sc.partial ? "A * means a piece is missing, so this trade can't be picked as best or worst of the month. Add: " + sc.missing.join("; ") + ". " : ""}
+                        {mo.marks === false ? `Best and worst for this month show once ${5} trades are fully scored (${mo.scored} of ${mo.total} so far).` : ""}
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
             );
           }
@@ -3600,6 +3773,30 @@ function detectTilt(entries, settings) {
     days.push({ day, trades: list, flags, pnl: running });
   });
   return days;
+}
+
+// Trade scores (0-100), best/worst of each month. Cached for the last entries + settings it saw.
+let _scoreCache = { e: null, s: null, v: null };
+function computeScores(entries, settings) {
+  if (_scoreCache.e === entries && _scoreCache.s === settings) return _scoreCache.v;
+  const wrongTags = new Set([...WRONG_CHIPS, ...(settings?.mistakeTags || []), ...(settings?.retiredTags || [])]);
+  const tiltIds = new Set();
+  const groups = {};
+  (entries || []).forEach(e => { (groups[e.accountId || ""] = groups[e.accountId || ""] || []).push(e); });
+  Object.entries(groups).forEach(([id, list]) => {
+    const acc = (settings?.propAccounts || []).find(x => x.id === id);
+    detectTilt(list, settingsForAccount(settings, acc, entries)).forEach(d => d.flags.forEach(f => { if (f.tradeId) tiltIds.add(f.tradeId); }));
+  });
+  const dollars = e => entryDollars(e, parseFloat(e.tradePipCount) || 0);
+  const v = scoreAll(entries || [], { dollars, tiltIds, wrongTags, settings });
+  v.tiltIds = tiltIds; v.wrongTags = wrongTags; v.dollars = dollars;
+  _scoreCache = { e: entries, s: settings, v };
+  return v;
+}
+function debriefDaySet() {
+  const s = new Set();
+  try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && /^(S_)?debrief_\d{4}-\d\d-\d\d$/.test(k)) s.add(k.slice(-10)); } } catch {}
+  return s;
 }
 
 function pipValuePerLot(instrument, settings) {
@@ -4629,6 +4826,26 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore, sync
           <div key={g.k} style={{ marginBottom: 14 }}>
             <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6 }}>{g.label}</div>
             <LinesEditor value={local[g.k]?.length ? local[g.k] : g.def} onChange={v => set(g.k, v)} />
+            {g.k === "exitWhyOptions" && (
+              <div style={{ marginTop: 8 }}>
+                <div style={{ fontSize: 11, color: C.muted, lineHeight: 1.5, marginBottom: 6 }}>Optional: how each reason counts in the trade score (Analytics, R &amp; Score). New reasons count as neutral unless you change them here. You never have to touch this.</div>
+                {(local.exitWhyOptions?.length ? local.exitWhyOptions : EXIT_WHY_DEFAULT).map(opt => {
+                  const kind = exitWhyKind(opt, local);
+                  return (
+                    <div key={opt} style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", padding: "4px 0" }}>
+                      <span style={{ fontSize: 12, flex: "1 1 180px", minWidth: 0 }}>{opt}</span>
+                      {[["good", "Good"], ["neutral", "Neutral"], ["bad", "Bad"]].map(([k2, l2]) => (
+                        <button key={k2} onClick={() => set("exitWhyKinds", { ...(local.exitWhyKinds || {}), [opt]: k2 })} style={{
+                          background: kind === k2 ? (k2 === "good" ? C.accent : k2 === "bad" ? C.loss : C.muted) : "transparent",
+                          color: kind === k2 ? C.bg : C.muted, border: `1px solid ${kind === k2 ? "transparent" : C.border}`,
+                          borderRadius: 6, padding: "3px 10px", fontSize: 11, fontWeight: 700, cursor: "pointer", fontFamily: "inherit",
+                        }}>{l2}</button>
+                      ))}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         ))}
         {[
@@ -5038,6 +5255,7 @@ function CalendarView({ entries: allEntries, settings, onSelectDay, onSelectWeek
   const entries = acct === "all" ? allEntries : allEntries.filter(e => (acct === "none" ? !e.accountId : e.accountId === acct));
   const selAcct = accountsList.find(a => a.id === acct);
   const bal = selAcct ? accountBalance(selAcct, allEntries) : null;
+  const scoreData = useMemo(() => computeScores(allEntries, settings), [allEntries, settings]);
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth()); // 0-indexed
   const narrow = useMedia("(max-width: 900px)");
@@ -5174,9 +5392,29 @@ function CalendarView({ entries: allEntries, settings, onSelectDay, onSelectWeek
 
       {(hasGoals || Object.keys(tiltByDay).length) ? (
         <div style={{ fontSize: 11, color: C.muted, marginBottom: 10, textAlign: "center", display: narrow ? "none" : "block" }}>
-          🎯 target reached &nbsp;·&nbsp; 🛑 loss limit reached &nbsp;·&nbsp; ⚠️ tilt or overtrading (see Analytics, Tilt)
+          🎯 target reached &nbsp;·&nbsp; 🛑 loss limit reached &nbsp;·&nbsp; ⚠️ tilt or overtrading (see Analytics, Tilt) &nbsp;·&nbsp; 🏆 best trade of the month &nbsp;·&nbsp; <span style={{ background: C.loss, color: "#fff", borderRadius: 3, padding: "0 4px", fontSize: 10, fontWeight: 700 }}>L</span> worst trade of the month
         </div>
       ) : null}
+      {(() => {
+        const mk = `${year}-${String(month + 1).padStart(2, "0")}`;
+        const mo = scoreData.months[mk];
+        if (!mo) return null;
+        const find = id => allEntries.find(e => e.id === id);
+        const be = mo.best && find(mo.best), we = mo.worst && find(mo.worst);
+        const line = (e, tag) => e && (
+          <span onClick={() => onSelectDay((e.dateTime || "").slice(0, 10), allEntries.filter(x => (x.dateTime || "").slice(0, 10) === (e.dateTime || "").slice(0, 10)), "all")} style={{ cursor: "pointer", whiteSpace: "nowrap" }}>
+            {tag} {(e.dateTime || "").slice(8, 10)}/{(e.dateTime || "").slice(5, 7)} {e.instrument} · score {scoreData.byId[e.id].score}
+          </span>
+        );
+        return (
+          <div style={{ fontSize: 11, color: C.muted, marginBottom: 10, display: "flex", gap: 14, justifyContent: "center", flexWrap: "wrap" }}>
+            {mo.marks ? <>
+              {line(be, "🏆")}
+              {line(we, <span style={{ background: C.loss, color: "#fff", borderRadius: 3, padding: "0 4px", fontSize: 10, fontWeight: 700 }}>L</span>)}
+            </> : <span>Best and worst trade of the month appear once 5 trades are fully scored ({mo.scored} of {mo.total} so far)</span>}
+          </div>
+        );
+      })()}
 
       {/* Day headers */}
       <div style={{ display: "grid", gridTemplateColumns: calCols, gap: 4, marginBottom: 4 }}>
@@ -5247,6 +5485,18 @@ function CalendarView({ entries: allEntries, settings, onSelectDay, onSelectWeek
                         {netPts >= 0 ? "+" : ""}{round2(netPts)} pts
                       </div>
                       {tilted && <div title={tilted} style={{ fontSize: narrow ? 10 : 11, marginTop: 2 }}>⚠️</div>}
+                      {(() => {
+                        const mo = scoreData.months[key.slice(0, 7)];
+                        if (!mo || !mo.marks) return null;
+                        const hb = dayEntries.some(e => e.id === mo.best), hw = dayEntries.some(e => e.id === mo.worst);
+                        if (!hb && !hw) return null;
+                        return (
+                          <div style={{ display: "flex", gap: 3, marginTop: 2, alignItems: "center" }}>
+                            {hb && <span title="Best trade of the month" style={{ fontSize: narrow ? 10 : 12 }}>🏆</span>}
+                            {hw && <span title="Worst trade of the month" style={{ background: C.loss, color: "#fff", borderRadius: 3, padding: narrow ? "0 3px" : "0 5px", fontSize: narrow ? 9 : 11, fontWeight: 700, lineHeight: narrow ? "12px" : "15px" }}>L</span>}
+                          </div>
+                        );
+                      })()}
                       {flag && <div title={flag === "hit" ? "Daily point target reached" : "Daily loss limit reached"} style={{ fontSize: narrow ? 10 : 11, marginTop: 2 }}>{flag === "hit" ? "🎯" : "🛑"}</div>}
                     </div>
                   )}

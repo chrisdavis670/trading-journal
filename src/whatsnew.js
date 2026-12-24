@@ -12,6 +12,13 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.3.79", title: "Trade scores, best and worst of the month, R, monthly scorecard", items: [
+    "Every trade now gets a score out of 100 that looks at your rules (setup grade, checks, mistake tags, tilt warnings, why you exited) and its result. Tap the score on a trade in the Log to see exactly how it was worked out.",
+    "The best trade of each month gets a 🏆 and the worst gets a red L, on the calendar day and in the Log. A trade with something missing shows a * and can't win either mark.",
+    "New in Analytics: R & Score (results in R, average R by setup grade, results by weekday, highest and lowest scores) and Monthly (this month against last month, with up and down arrows).",
+    "R compares a result with what you risked, using the stop price saved on the trade. Trades with no stop price are listed so you can add it.",
+    "Settings, Exit & Debrief Quick Picks: an optional Good / Neutral / Bad switch for each \"Why I exited\" reason. You never have to touch it; new reasons count as neutral.",
+  ] },
   { v: "1.3.78", title: "Weekly copy to a folder (Windows)", items: [
     "New in Settings, Backup & Restore: \"Weekly copy to a folder\". Pick a folder (a OneDrive or Dropbox folder gives you an off-computer copy) and turn it on. About once a week, while the app is open, it saves a full backup file there and keeps the newest 8.",
     "It is off until you turn it on, and each computer has its own choice. You can also press \"Copy now\".",
