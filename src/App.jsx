@@ -119,7 +119,8 @@ function NavIcon({ v, size = 22 }) {
 }
 
 const TIMEFRAMES = ["1m — Entry", "5m", "15m", "4H"];
-const SESSIONS = ["London", "New York", "Asian", "London/NY Overlap"];
+const SESSIONS = ["Asian", "London", "New York"];
+const sessLabel = x => x === "London/NY Overlap" ? "Old overlap" : x.replace("New York", "NY");
 const EXIT_AFTER_DEFAULT = ["Reached my TP", "Went my way, short of TP", "Went against me", "Chopped sideways"];
 const EXIT_WHY_DEFAULT = ["Hit my plan target", "Plan reason (structure / invalidation)", "Fear of giving back profit", "Impatience", "Other"];
 const DEBRIEF_PICKS_DEFAULT = {
@@ -556,17 +557,47 @@ function ScreenshotUploader({ screenshots, onChange }) {
 
 // ── FORM ──────────────────────────────────────────────────────────────────────
 
-// Determine trading session from UTC hour
-function sessionFromTime(dateTimeStr) {
-  if (!dateTimeStr) return "";
-  const d = new Date(dateTimeStr);
-  if (isNaN(d)) return "";
-  const h = d.getUTCHours();
-  // All times UTC
-  if (h >= 8  && h < 13) return "London";
-  if (h >= 13 && h < 16) return "London/NY Overlap";
-  if (h >= 16 && h < 21) return "New York";
-  return "Asian";
+// Session from the entry time, read as Eastern (New York) clock time. Same hours all year.
+// A trade belongs to the newest session that has opened: Asian 5pm-3am, London 3-8am, New York 8am-5pm.
+export const SESSION_WINDOWS = [["Asian", "5pm to 3am"], ["London", "3am to 8am"], ["New York", "8am to 5pm"]];
+export function sessionFromTime(dateTimeStr) {
+  const m = /[T ](\d{2}):(\d{2})/.exec(dateTimeStr || "");
+  if (!m) return "";
+  const mins = +m[1] * 60 + +m[2];
+  if (mins >= 17 * 60 || mins < 3 * 60) return "Asian";
+  if (mins < 8 * 60) return "London";
+  return "New York";
+}
+// Which market an account trades: set in Settings, else guessed from its trades (futures when it has none).
+function acctMarket(a, entries) {
+  if (!a) return "";
+  if (a.market === "forex" || a.market === "futures") return a.market;
+  const ts = (entries || []).filter(e => e.accountId === a.id);
+  if (!ts.length) return "futures";
+  return ts.some(e => futureInfo(e.instrument)) ? "futures" : "forex";
+}
+// Minis or micros, from the contract list (MNQ is the micro of NQ).
+function contractNoun(sym) {
+  if (!sym) return "";
+  const has = x => FUTURES_TABLE.some(f => f.sym === x);
+  if (/^M/.test(sym) && has(sym.slice(1))) return " (micros)";
+  if (has("M" + sym)) return " (minis)";
+  return "";
+}
+
+// A section the form keeps folded until you open it.
+function FormFold({ title, hint, startOpen, children }) {
+  const [open, setOpen] = useState(!!startOpen);
+  return (
+    <div style={{ background: C.bg, border: `1px solid ${C.border}`, borderRadius: 10, marginBottom: 16 }}>
+      <button type="button" onClick={() => setOpen(o => !o)} style={{ width: "100%", display: "flex", alignItems: "center", gap: 10, background: "transparent", border: "none", cursor: "pointer", padding: "14px 16px", fontFamily: "inherit", color: C.text, textAlign: "left" }}>
+        <span style={{ fontSize: 14, fontWeight: 700, flex: 1 }}>{title}</span>
+        <span style={{ fontSize: 11, color: C.muted }}>{hint}</span>
+        <span style={{ fontSize: 10, color: C.muted, transform: open ? "rotate(180deg)" : "none" }}>▼</span>
+      </button>
+      {open && <div style={{ padding: "0 16px 16px" }}>{children}</div>}
+    </div>
+  );
 }
 
 
@@ -1012,6 +1043,10 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
 
             const Divider = () => <div style={{ height: 1, background: C.border, margin: "20px 0" }} />;
 
+            const curAcct = (settings.propAccounts || []).find(a => a.id === entry.accountId);
+            const market = curAcct ? acctMarket(curAcct, entries) : "";
+            const showForex = market !== "futures" || (!!entry.instrument && !futureInfo(entry.instrument));
+            const showFutures = market !== "forex" || !!futureInfo(entry.instrument);
             const AutoStat = ({ label, val }) => {
               const num = parseFloat(val);
               const color = !val ? C.border : num >= 0 ? C.accent : C.loss;
@@ -1041,14 +1076,30 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
                   <input type="datetime-local" value={entry.exitDateTime || ""} onChange={e => set("exitDateTime", e.target.value)} style={inputStyle} />
                 </div>
 
+                {(settings.propAccounts || []).length > 0 && (
+                  <div style={{ marginBottom: 16 }}>
+                    <SectionTitle>Account</SectionTitle>
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      {settings.propAccounts.filter(a => !a.closed || entry.accountId === a.id).map(a => {
+                        const on = entry.accountId === a.id;
+                        return (
+                          <button key={a.id} onClick={() => set("accountId", on ? "" : a.id)} style={{ padding: "8px 14px", borderRadius: 20, fontSize: 13, fontWeight: 600, cursor: "pointer", fontFamily: "inherit",
+                            border: `1px solid ${on ? C.accent : C.border}`, background: on ? C.accent + "18" : "transparent", color: on ? C.accent : C.muted }}>{a.nickname || "Account"}</button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 {/* Instrument */}
                 <div style={{ marginBottom: 16 }}>
                   <SectionTitle>Instrument</SectionTitle>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10 }}>
+                  {showForex && <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10 }}>
                     <BB label="🇺🇸 US30"   active={entry.instrument==="US30"}   colorKey="blue" onClick={()=>setEntry(p=>({...p,instrument:"US30",   lotSize: p.lotSize || String(settings.defaultUS30Lots)}))} />
                     <BB label="🥇 XAUUSD" active={entry.instrument==="XAUUSD"} colorKey="blue" onClick={()=>setEntry(p=>({...p,instrument:"XAUUSD", lotSize: p.lotSize || String(settings.defaultXAULots)}))} />
                     <BB label="+ Other" active={!!entry.instrument && entry.instrument!=="US30" && entry.instrument!=="XAUUSD" && !futureInfo(entry.instrument)} colorKey="blue" onClick={()=>setEntry(p=>({ ...p, instrument: (p.instrument && p.instrument!=="US30" && p.instrument!=="XAUUSD") ? p.instrument : "Other", lotSize: (p.instrument && p.instrument!=="US30" && p.instrument!=="XAUUSD") ? p.lotSize : "" }))} />
-                  </div>
+                  </div>}
+                  {showFutures && <>
                   <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, margin: "12px 0 6px", fontWeight: 600 }}>Futures</div>
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 10 }}>
                     {FUTURES_TABLE.map(f => (
@@ -1056,13 +1107,14 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
                         onClick={()=>setEntry(p=>({...p, instrument: f.sym, lotSize: (futureInfo(p.instrument) ? p.lotSize : "") || String(settings.defaultFuturesContracts || 1)}))} />
                     ))}
                   </div>
+                  </>}
                   {futureInfo(entry.instrument) && (
                     <div style={{ marginTop: 10 }}>
                       <input type="text" value={entry.contract || ""} onChange={e => set("contract", e.target.value.toUpperCase())}
                         placeholder={`Contract month. Left empty it is filled in from the date${entry.dateTime ? " (" + frontContract(futureInfo(entry.instrument).sym, entry.dateTime) + ")" : ""}`} style={inputStyle} />
                     </div>
                   )}
-                  {entry.instrument && entry.instrument!=="US30" && entry.instrument!=="XAUUSD" && !futureInfo(entry.instrument) && (
+                  {showForex && entry.instrument && entry.instrument!=="US30" && entry.instrument!=="XAUUSD" && !futureInfo(entry.instrument) && (
                     <select autoFocus value={entry.instrument==="Other"?"":entry.instrument} onChange={e=>setEntry(p=>({...p,instrument:e.target.value||"Other"}))} style={{...inputStyle, marginTop:8, cursor:"pointer", border:`1px solid ${C.accent}`, background: C.bg, color: C.text}}>
                       <option value="">— Select instrument —</option>
                       <optgroup label="Major Forex">
@@ -1085,7 +1137,7 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
 
                 {/* Lot Size */}
                 <div style={{ marginBottom: 16 }}>
-                  <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 6, fontWeight: 600 }}>{futureInfo(entry.instrument) ? "Contracts" : "Lot Size"}</div>
+                  <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 6, fontWeight: 600 }}>{futureInfo(entry.instrument) ? "Contracts" + contractNoun(futureInfo(entry.instrument).sym) : "Lot Size"}</div>
                   <input
                     type="text" inputMode="decimal"
                     value={entry.lotSize}
@@ -1107,21 +1159,6 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
                   })()}
                 </div>
 
-                {(settings.propAccounts || []).length > 0 && (
-                  <div style={{ marginBottom: 16 }}>
-                    <SectionTitle>Account</SectionTitle>
-                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                      {settings.propAccounts.filter(a => !a.closed || entry.accountId === a.id).map(a => {
-                        const on = entry.accountId === a.id;
-                        return (
-                          <button key={a.id} onClick={() => set("accountId", on ? "" : a.id)} style={{ padding: "8px 14px", borderRadius: 20, fontSize: 13, fontWeight: 600, cursor: "pointer", fontFamily: "inherit",
-                            border: `1px solid ${on ? C.accent : C.border}`, background: on ? C.accent + "18" : "transparent", color: on ? C.accent : C.muted }}>{a.nickname || "Account"}</button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
                 {/* Direction */}
                 <div style={{ marginBottom: 16 }}>
                   <SectionTitle>Trade Direction</SectionTitle>
@@ -1133,14 +1170,11 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
                   </div>
                 </div>
 
-                {/* Session */}
-                <div style={{ marginBottom: 16 }}>
+                {/* Session: set from the entry time */}
+                <div style={{ marginBottom: 16, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
                   <SectionTitle>Session</SectionTitle>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-                    {SESSIONS.map(s => (
-                      <BB key={s} label={s} active={entry.session===s} colorKey="blue" onClick={()=>set("session",s)} />
-                    ))}
-                  </div>
+                  <span style={{ background: C.accentDim, color: C.accent, borderRadius: 8, padding: "6px 12px", fontSize: 13, fontWeight: 700 }}>{entry.session || "Set by the time above"}</span>
+                  <span style={{ fontSize: 11, color: C.muted }}>Automatic, from your entry time (Eastern)</span>
                 </div>
 
                 <Divider />
@@ -1259,6 +1293,7 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
 
                 <Divider />
 
+                <FormFold title="Market read" hint="trend, structure, entry type, candle" startOpen={!!(entry.htfTrend || entry.ltfTrend || entry.structureReason || entry.entryType || entry.candleReason)}>
                 {/* HTF */}
                 <SectionTitle>HTF Trend — 1hr / 4hr</SectionTitle>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10, marginBottom: 12 }}>
@@ -1351,6 +1386,7 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
                     </optgroup>
                   </select>
                 </div>
+                </FormFold>
 
                 <Divider />
 
@@ -1389,102 +1425,19 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
                 <div style={{ marginBottom: 16 }}>
                   <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 8, fontWeight: 600 }}>What Went Right?</div>
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
-                    <button key="Followed plan" onClick={() => {
-                      const cur = (entry.whatWentRight||"").split(", ").filter(Boolean);
-                      const i = cur.indexOf("Followed plan");
-                      const next = i === -1 ? [...cur, "Followed plan"] : cur.filter(x => x !== "Followed plan");
-                      set("whatWentRight", next.join(", "));
-                    }} style={{
-                      padding: "6px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600,
-                      cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s",
-                      border: `1px solid ${(entry.whatWentRight||"").includes("Followed plan") ? "#00e5a088" : C.border}`,
-                      background: (entry.whatWentRight||"").includes("Followed plan") ? "#00e5a018" : "transparent",
-                      color: (entry.whatWentRight||"").includes("Followed plan") ? "#00e5a0" : C.muted,
-                    }}>Followed plan</button>
-                    <button key="Good RR" onClick={() => {
-                      const cur = (entry.whatWentRight||"").split(", ").filter(Boolean);
-                      const i = cur.indexOf("Good RR");
-                      const next = i === -1 ? [...cur, "Good RR"] : cur.filter(x => x !== "Good RR");
-                      set("whatWentRight", next.join(", "));
-                    }} style={{
-                      padding: "6px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600,
-                      cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s",
-                      border: `1px solid ${(entry.whatWentRight||"").includes("Good RR") ? "#00e5a088" : C.border}`,
-                      background: (entry.whatWentRight||"").includes("Good RR") ? "#00e5a018" : "transparent",
-                      color: (entry.whatWentRight||"").includes("Good RR") ? "#00e5a0" : C.muted,
-                    }}>Good RR</button>
-                    <button key="HTF aligned" onClick={() => {
-                      const cur = (entry.whatWentRight||"").split(", ").filter(Boolean);
-                      const i = cur.indexOf("HTF aligned");
-                      const next = i === -1 ? [...cur, "HTF aligned"] : cur.filter(x => x !== "HTF aligned");
-                      set("whatWentRight", next.join(", "));
-                    }} style={{
-                      padding: "6px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600,
-                      cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s",
-                      border: `1px solid ${(entry.whatWentRight||"").includes("HTF aligned") ? "#00e5a088" : C.border}`,
-                      background: (entry.whatWentRight||"").includes("HTF aligned") ? "#00e5a018" : "transparent",
-                      color: (entry.whatWentRight||"").includes("HTF aligned") ? "#00e5a0" : C.muted,
-                    }}>HTF aligned</button>
-                    <button key="Patient entry" onClick={() => {
-                      const cur = (entry.whatWentRight||"").split(", ").filter(Boolean);
-                      const i = cur.indexOf("Patient entry");
-                      const next = i === -1 ? [...cur, "Patient entry"] : cur.filter(x => x !== "Patient entry");
-                      set("whatWentRight", next.join(", "));
-                    }} style={{
-                      padding: "6px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600,
-                      cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s",
-                      border: `1px solid ${(entry.whatWentRight||"").includes("Patient entry") ? "#00e5a088" : C.border}`,
-                      background: (entry.whatWentRight||"").includes("Patient entry") ? "#00e5a018" : "transparent",
-                      color: (entry.whatWentRight||"").includes("Patient entry") ? "#00e5a0" : C.muted,
-                    }}>Patient entry</button>
-                    <button key="Confirmation present" onClick={() => {
-                      const cur = (entry.whatWentRight||"").split(", ").filter(Boolean);
-                      const i = cur.indexOf("Confirmation present");
-                      const next = i === -1 ? [...cur, "Confirmation present"] : cur.filter(x => x !== "Confirmation present");
-                      set("whatWentRight", next.join(", "));
-                    }} style={{
-                      padding: "6px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600,
-                      cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s",
-                      border: `1px solid ${(entry.whatWentRight||"").includes("Confirmation present") ? "#00e5a088" : C.border}`,
-                      background: (entry.whatWentRight||"").includes("Confirmation present") ? "#00e5a018" : "transparent",
-                      color: (entry.whatWentRight||"").includes("Confirmation present") ? "#00e5a0" : C.muted,
-                    }}>Confirmation present</button>
-                    <button key="Hit full TP" onClick={() => {
-                      const cur = (entry.whatWentRight||"").split(", ").filter(Boolean);
-                      const i = cur.indexOf("Hit full TP");
-                      const next = i === -1 ? [...cur, "Hit full TP"] : cur.filter(x => x !== "Hit full TP");
-                      set("whatWentRight", next.join(", "));
-                    }} style={{
-                      padding: "6px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600,
-                      cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s",
-                      border: `1px solid ${(entry.whatWentRight||"").includes("Hit full TP") ? "#00e5a088" : C.border}`,
-                      background: (entry.whatWentRight||"").includes("Hit full TP") ? "#00e5a018" : "transparent",
-                      color: (entry.whatWentRight||"").includes("Hit full TP") ? "#00e5a0" : C.muted,
-                    }}>Hit full TP</button>
-                    <button key="Correct structure" onClick={() => {
-                      const cur = (entry.whatWentRight||"").split(", ").filter(Boolean);
-                      const i = cur.indexOf("Correct structure");
-                      const next = i === -1 ? [...cur, "Correct structure"] : cur.filter(x => x !== "Correct structure");
-                      set("whatWentRight", next.join(", "));
-                    }} style={{
-                      padding: "6px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600,
-                      cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s",
-                      border: `1px solid ${(entry.whatWentRight||"").includes("Correct structure") ? "#00e5a088" : C.border}`,
-                      background: (entry.whatWentRight||"").includes("Correct structure") ? "#00e5a018" : "transparent",
-                      color: (entry.whatWentRight||"").includes("Correct structure") ? "#00e5a0" : C.muted,
-                    }}>Correct structure</button>
-                    <button key="Managed risk well" onClick={() => {
-                      const cur = (entry.whatWentRight||"").split(", ").filter(Boolean);
-                      const i = cur.indexOf("Managed risk well");
-                      const next = i === -1 ? [...cur, "Managed risk well"] : cur.filter(x => x !== "Managed risk well");
-                      set("whatWentRight", next.join(", "));
-                    }} style={{
-                      padding: "6px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600,
-                      cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s",
-                      border: `1px solid ${(entry.whatWentRight||"").includes("Managed risk well") ? "#00e5a088" : C.border}`,
-                      background: (entry.whatWentRight||"").includes("Managed risk well") ? "#00e5a018" : "transparent",
-                      color: (entry.whatWentRight||"").includes("Managed risk well") ? "#00e5a0" : C.muted,
-                    }}>Managed risk well</button>
+                    {(settings.rightTags && settings.rightTags.length ? settings.rightTags : RIGHT_CHIPS).map(t => {
+                      const cur = (entry.whatWentRight||"").split(",").map(x => x.trim()).filter(Boolean);
+                      const on = cur.includes(t);
+                      return (
+                        <button key={t} onClick={() => set("whatWentRight", (on ? cur.filter(x => x !== t) : [...cur, t]).join(", "))} style={{
+                          padding: "6px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600,
+                          cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s",
+                          border: `1px solid ${on ? "#00e5a088" : C.border}`,
+                          background: on ? "#00e5a018" : "transparent",
+                          color: on ? "#00e5a0" : C.muted,
+                        }}>{t}</button>
+                      );
+                    })}
                   </div>
                   <textarea value={entry.whatWentRight} onChange={e=>set("whatWentRight",e.target.value)} placeholder="Add notes…" style={{...textareaStyle, marginTop: 0}}/>
                 </div>
@@ -1693,9 +1646,9 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
           })()}
 
           {/* Screenshots section */}
-          <div style={{ background: C.bg, border: `1px solid ${C.border}`, borderRadius: 10, padding: 20, marginBottom: 16 }}>
+          <FormFold title="Chart screenshots" hint="4 slots" startOpen={entry.screenshots.some(x => x.data)}>
             <ScreenshotUploader screenshots={entry.screenshots} onChange={ss=>set("screenshots",ss)}/>
-          </div>
+          </FormFold>
 
           {entry.linkedTradeId && (
             <div style={{ background: C.bg, border: `1px solid ${C.border}`, borderRadius: 10, padding: "12px 16px", marginBottom: 16, display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
@@ -1830,8 +1783,9 @@ function Analytics({ entries: allEntries, settings, onDrillDown, nav, hideTabs }
     return { trade: i + 1, dollars: Math.round(running), tradePnl, date: (e.dateTime || "").slice(5, 10) };
   });
 
-  const sessionData = SESSIONS.map(s => ({
-    name: s.replace("/NY Overlap", "").replace("New York", "NY"),
+  const sessList = entries.some(e => e.session === "London/NY Overlap") ? [...SESSIONS, "London/NY Overlap"] : SESSIONS;
+  const sessionData = sessList.map(s => ({
+    name: sessLabel(s),
     wins: entries.filter(e => e.session === s && e.result === "WIN").length,
     losses: entries.filter(e => e.session === s && e.result === "LOSS").length,
     pnl: Math.round(entries.filter(e => e.session === s).reduce((sum, e) => {
@@ -1969,7 +1923,7 @@ function Analytics({ entries: allEntries, settings, onDrillDown, nav, hideTabs }
   }
 
   // Extract only chip tags (comma-separated known items), not free-text notes
-  const knownChips = new Set([...KNOWN_CHIPS, ...(settings?.mistakeTags || []), ...(settings?.retiredTags || [])]);
+  const knownChips = new Set([...KNOWN_CHIPS, ...(settings?.mistakeTags || []), ...(settings?.rightTags || []), ...(settings?.retiredTags || [])]);
   const extractChips = (text) => (text||"").split(",").map(s=>s.trim()).filter(s => knownChips.has(s));
   // Cost of each mistake tag = P&L of every trade that carries it
   const wrongTagSet = new Set([...WRONG_CHIPS, ...(settings?.mistakeTags || []), ...(settings?.retiredTags || [])]);
@@ -2161,7 +2115,7 @@ function Analytics({ entries: allEntries, settings, onDrillDown, nav, hideTabs }
       <div style={{ display: "grid", gridTemplateColumns: anNarrow ? "minmax(0,1fr)" : "1fr 1fr", gap: 14 }}>
         <Card title="Session Wins vs Losses (click to filter)" full>
           <ResponsiveContainer width="100%" height={240}>
-            <BarChart data={sessionData} style={{ cursor: "pointer" }} onClick={(d) => { if (d?.activeLabel) { const sess = d.activeLabel; const fullSess = SESSIONS.find(s => s.replace("/NY Overlap","").replace("New York","NY") === sess) || sess; drillDown(`${sess} trades`, x => x.session === fullSess); } }}>
+            <BarChart data={sessionData} style={{ cursor: "pointer" }} onClick={(d) => { if (d?.activeLabel) { const sess = d.activeLabel; const fullSess = sessList.find(s => sessLabel(s) === sess) || sess; drillDown(`${sess} trades`, x => x.session === fullSess); } }}>
               <CartesianGrid stroke={C.border} strokeDasharray="3 3" />
               <XAxis dataKey="name" stroke={C.muted} tick={{ fontSize: 11 }} />
               <YAxis stroke={C.muted} tick={{ fontSize: 10 }} />
@@ -2173,7 +2127,7 @@ function Analytics({ entries: allEntries, settings, onDrillDown, nav, hideTabs }
         </Card>
         <Card title="Session P&L (click to filter)" full>
           <ResponsiveContainer width="100%" height={200}>
-            <BarChart data={sessionData} onClick={(d) => { if (d?.activeLabel) { const sess = d.activeLabel; const fullSess = SESSIONS.find(s => s.replace("/NY Overlap","").replace("New York","NY") === sess) || sess; drillDown(`${sess} trades`, x => x.session === fullSess); } }} style={{ cursor: "pointer" }}>
+            <BarChart data={sessionData} onClick={(d) => { if (d?.activeLabel) { const sess = d.activeLabel; const fullSess = sessList.find(s => sessLabel(s) === sess) || sess; drillDown(`${sess} trades`, x => x.session === fullSess); } }} style={{ cursor: "pointer" }}>
               <CartesianGrid stroke={C.border} strokeDasharray="3 3" />
               <XAxis dataKey="name" stroke={C.muted} tick={{ fontSize: 11 }} />
               <YAxis stroke={C.muted} tick={{ fontSize: 10 }} tickFormatter={v => `$${v}`} />
@@ -2185,7 +2139,7 @@ function Analytics({ entries: allEntries, settings, onDrillDown, nav, hideTabs }
           </ResponsiveContainer>
         </Card>
         {sessionData.map(s => (
-          <Card key={s.name} title={s.name} onClick={() => { const fullSess = SESSIONS.find(x => x.replace("/NY Overlap","").replace("New York","NY") === s.name) || s.name; drillDown(`${s.name} trades`, x => x.session === fullSess); }}>
+          <Card key={s.name} title={s.name} onClick={() => { const fullSess = sessList.find(x => sessLabel(x) === s.name) || s.name; drillDown(`${s.name} trades`, x => x.session === fullSess); }}>
             <StatRow label="Win Rate" val={`${pct(s.wins, s.wins + s.losses)}%`} color={pct(s.wins, s.wins + s.losses) >= 50 ? C.accent : C.loss} />
             <StatRow label="Trades" val={s.wins + s.losses} />
             <StatRow label="Net P&L" val={fmtDollar(s.pnl)} color={s.pnl >= 0 ? C.accent : C.loss} />
@@ -4178,6 +4132,20 @@ function LinesEditor({ value, onChange, rows = 4 }) {
   );
 }
 
+function SessionsPanel() {
+  return (
+    <div>
+      <div style={{ fontSize: 12, color: C.muted, marginBottom: 10, lineHeight: 1.6 }}>
+        Every trade gets its session from the entry time, read as Eastern (New York) time, the same hours all year (daylight saving included automatically). A trade belongs to the newest session that has opened and counts in one session only.
+      </div>
+      {SESSION_WINDOWS.map(([n, w]) => <div key={n} style={{ fontSize: 13, color: C.text, marginBottom: 4 }}><strong>{n}</strong> <span style={{ color: C.muted }}>{w}</span></div>)}
+      <div style={{ fontSize: 12, color: C.muted, marginTop: 12, lineHeight: 1.6 }}>
+        Change a trade's time and its session follows. Older trades were moved to these hours automatically when this version opened.
+      </div>
+    </div>
+  );
+}
+
 function CollapsibleSection({ title, children, defaultOpen = true }) {
   const [open, setOpen] = useState(defaultOpen);
   const boxRef = useRef(null);
@@ -4674,6 +4642,12 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore, sync
               </div>}
               {!needType && !isOpen && <div style={{ fontSize: 12, color: C.muted }}>{KIND_LABEL[a.kind] || "Type not set"}{a.closed ? " · closed" : ""}{!isLive && a.size ? ` · $${a.size}` : ""}{a.dailyLossLimit ? ` · daily loss limit ${a.dllMode === "pctDay" || a.dllMode === "pctStart" ? a.dailyLossLimit + "%" : "$" + a.dailyLossLimit}` : ""}. Tap Edit to change it.</div>}
               {!needType && isOpen && <>
+              <label style={{ fontSize: 11, color: C.muted, display: "block", marginBottom: 10 }}>Market (decides which instruments the trade form shows)
+                <select value={acctMarket(a, entries)} onChange={e => upd("market", e.target.value)} style={{ ...inputStyle, marginTop: 4 }}>
+                  <option value="futures">Futures (index and commodity contracts)</option>
+                  <option value="forex">Forex (pairs, gold, indices, commodities)</option>
+                </select>
+              </label>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
                 {[["size", "Account size $ (for example 50000)"], ["maxDrawdown", "Max drawdown $"], ["profitTarget", "Profit target $"], ["consistencyPct", "Consistency rule: best day at most this % of total profit (blank = off)"], ["winDaysCount", "Winning days needed (blank = off)"], ["winDayMin", "A winning day = at least $"], ["minTradingDays", "Minimum trading days needed (blank = off). A trading day is any day with a trade"], ["maxMini", "Max contracts: minis (YM, ES, NQ)"], ["maxMicro", "Max contracts: micros (MYM, MES, MNQ). Blank = 10 × minis"]].filter(([k]) => !isLive || k === "maxMini" || k === "maxMicro").map(([k, label]) => (
                   <label key={k} style={{ fontSize: 11, color: C.muted }}>{label}
@@ -5036,6 +5010,35 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore, sync
         </div>
       </CollapsibleSection>
 
+      <CollapsibleSection title="🟢 Right Tags" defaultOpen={false}>
+        <div style={{ fontSize: 12, color: C.muted, marginBottom: 12, lineHeight: 1.6 }}>
+          The tags you tap under "What Went Right?" on a trade. Deleting one only removes it from the list. Trades that already have it keep it.
+        </div>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 12 }}>
+          {(local.rightTags && local.rightTags.length ? local.rightTags : RIGHT_CHIPS).map(t => (
+            <span key={t} style={{ display: "inline-flex", alignItems: "center", gap: 6, border: `1px solid ${C.border}`, borderRadius: 20, padding: "5px 6px 5px 12px", fontSize: 12, color: C.text }}>
+              {t}
+              <button title={`Delete ${t}`} onClick={() => {
+                if (!window.confirm(`Delete the tag "${t}" from your list?\n\nTrades that already have it keep it.`)) return;
+                const cur = local.rightTags && local.rightTags.length ? local.rightTags : RIGHT_CHIPS;
+                set("rightTags", cur.filter(x => x !== t));
+              }} style={{ background: "transparent", border: "none", color: C.muted, cursor: "pointer", fontSize: 13, padding: "0 6px", fontFamily: "inherit" }}>✕</button>
+            </span>
+          ))}
+        </div>
+        <div style={{ display: "flex", gap: 8 }}>
+          <input id="new-rtag-input" placeholder="New tag, for example Waited for retest" style={{ ...inputStyle, flex: 1 }}
+            onKeyDown={e => { if (e.key === "Enter") document.getElementById("new-rtag-btn")?.click(); }} />
+          <button id="new-rtag-btn" onClick={() => {
+            const el = document.getElementById("new-rtag-input"); const name = (el?.value || "").trim().replace(/,/g, "");
+            if (!name) return;
+            const cur = local.rightTags && local.rightTags.length ? local.rightTags : RIGHT_CHIPS;
+            if (!cur.includes(name)) set("rightTags", [...cur, name]);
+            el.value = "";
+          }} style={{ background: "transparent", border: `1px solid ${C.accent}`, color: C.accent, borderRadius: 8, padding: "8px 14px", cursor: "pointer", fontFamily: "inherit", fontWeight: 600, fontSize: 12 }}>Add</button>
+        </div>
+      </CollapsibleSection>
+
       {/* Discipline Rules — dynamic list */}
       <CollapsibleSection title="📋 Discipline Rules" defaultOpen={false}>
         <div style={{ fontSize: 12, color: C.muted, marginBottom: 14, lineHeight: 1.6 }}>
@@ -5306,6 +5309,10 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore, sync
             );
           })}
         </div>
+      </CollapsibleSection>
+
+      <CollapsibleSection title="🕒 Sessions" defaultOpen={false}>
+        <SessionsPanel />
       </CollapsibleSection>
 
       {/* Errors */}
@@ -9191,7 +9198,7 @@ const DEFAULT_SETTINGS = {
   defaultUS30Lots: 10, defaultXAULots: 0.20,
   futuresContracts: DEFAULT_FUTURES, defaultFuturesContracts: 1,
   defaultStopsOn: true, defaultStops: [{ sym: "US30", sl: 50, tp: 100 }, { sym: "YM", sl: 50, tp: 100 }, { sym: "MYM", sl: 50, tp: 100 }],
-  mistakeTags: WRONG_CHIPS, retiredTags: [],
+  mistakeTags: WRONG_CHIPS, rightTags: RIGHT_CHIPS, retiredTags: [],
   propAccounts: [], lastAccountId: "", startScreen: true,
   exitAfterOptions: EXIT_AFTER_DEFAULT, exitWhyOptions: EXIT_WHY_DEFAULT, debriefPicks: DEBRIEF_PICKS_DEFAULT,
   anthropicApiKey: "", geminiApiKey: "", aiProvider: "gemini",
@@ -9620,6 +9627,17 @@ function App() {
     showToast("✓ Trades attached to the account");
     return n;
   }
+  // Keep every saved trade on the session hours (from its entry time, Eastern). Trades already right are left alone, so this settles after one pass.
+  useEffect(() => {
+    if (!loaded) return;
+    const to = {};
+    entries.forEach(e => { if (e.timeIsClose) return; const ns = sessionFromTime(e.dateTime); if (ns && ns !== (e.session || "")) to[e.id] = ns; });
+    const n = Object.keys(to).length;
+    if (!n) return;
+    const now = new Date().toISOString();
+    setEntries(prev => prev.map(e => to[e.id] ? { ...e, session: to[e.id], updatedAt: now } : e));
+    showToast(`✓ ${n} trade${n === 1 ? "" : "s"} moved to the new session hours`);
+  }, [loaded, entries]);
   function restoreBackup(restoredEntries) {
     setEntries(restoredEntries);               // the caller has already stamped restored trades as fresh edits
     window.storage.set(STORAGE_KEY, JSON.stringify(restoredEntries), SHARED).catch(()=>{});
@@ -9797,10 +9815,10 @@ function App() {
     ],
     settings: [
       ["Trading setup", [["Trading Accounts", "Trading Accounts"], ["Futures Contracts", "Futures Contracts"], ["Default lot sizes", "Default lot sizes"], ["Dollars per point", "Dollars per point"], ["Default SL and TP", "Default SL and TP"]]],
-      ["Your rules", [["Trading Plan", "Trading Plan"], ["Confluences", "Confluences"], ["Discipline Rules", "Discipline Rules"], ["Mistake Tags", "Mistake Tags"], ["Setup Grade Descriptions", "Grade Descriptions"], ["Daily & Weekly Goals", "Daily & Weekly Goals"]]],
+      ["Your rules", [["Trading Plan", "Trading Plan"], ["Confluences", "Confluences"], ["Discipline Rules", "Discipline Rules"], ["Mistake Tags", "Mistake Tags"], ["Right Tags", "Right Tags"], ["Setup Grade Descriptions", "Grade Descriptions"], ["Daily & Weekly Goals", "Daily & Weekly Goals"]]],
       ["Quick picks and replay", [["Exit & Debrief Quick Picks", "Exit & Debrief Quick Picks"], ["Chart URLs", "Chart URLs for Replay"], ["Trade Replay", "Trade Replay"]]],
       ["Connections", [["Cloud Sync", "Cloud Sync"], ["AI Provider", "AI Provider"]]],
-      ["This app", [["First-use tips", "First-use tips"], ["Start Screen", "Start Screen"], ["Appearance", "Appearance"], ["Errors", "Errors"], ["Backup & Restore", "Backup & Restore"]]],
+      ["This app", [["First-use tips", "First-use tips"], ["Start Screen", "Start Screen"], ["Appearance", "Appearance"], ["Sessions", "Sessions"], ["Errors", "Errors"], ["Backup & Restore", "Backup & Restore"]]],
     ],
     instructions: [
       [null, [["start", "Getting Started"], ["phone", "Phone App"], ["cloud", "Cloud Sync"], ["tips", "Tips & Backups"], ["glossary", "Glossary"], ["news", "What's new"]]],

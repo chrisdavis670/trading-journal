@@ -25,6 +25,8 @@ export const GLOSSARY = [
   { term: "Yellow / red bar", text: "Yellow means 70% or more of a limit is used. Red means it is reached." },
   { term: "Edge check", text: "Compares your last 20 trades with the trades before them (win rate, average R, average result) and says whether you are doing worse, better or the same as usual. Needs at least 30 trades." },
   { term: "Minimum trading days", text: "Some prop firms need a set number of days with at least one trade before you can pass or take a payout. Set it on the account; the Accounts card then shows how many you have. Leave it blank and nothing shows." },
+  { term: "Session", text: "The part of the trading day a trade was entered in, worked out from the entry time in Eastern time, the same hours all year. A trade belongs to the newest session that has opened: Asian 5pm to 3am, London 3 to 8am, New York 8am to 5pm. Each trade counts in one session only, so the 9:30 US open is New York." },
+  { term: "Market (account)", text: "Futures or Forex, set on each account. The new trade form shows only that market's instruments, and futures sizes say minis or micros." },
   { term: "Eval / funded / live", text: "Eval is the test account you must pass. Funded is the prop firm's account after you pass. Live is your own money." },
   { term: "Restore point", text: "A saved copy of your trades and settings you can go back to, made automatically when a new version opens." },
   { term: "Side menu", text: "On the computer, the menu on the left. Click Analytics, Accounts, Settings or Guide to open its list, then click an item to jump to it. A dot beside an account is green when it is fine, yellow when 70% of a limit is used, and red when a limit is reached." },

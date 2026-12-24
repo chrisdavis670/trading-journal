@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.0
+- Trade form: account first; instruments filtered by account Market (futures/forex, acctMarket); minis/micros label; session is automatic (no picker); Market read and screenshots in FormFold.
+- Sessions read the entry time as Eastern wall clock: Asian 17-03, London 03-08, New York 08-17 (no overlap bucket). Saved trades are re-sessioned automatically on load. Analytics shows "Old overlap" only if legacy values remain.
+- Settings: account Market select, Right Tags (settings.rightTags), Sessions info section. Glossary: Session, Market (account).
+
 ## 1.3.99
 - Removed the AI chart analysis button and analyzeCharts; saved reviews still display.
 

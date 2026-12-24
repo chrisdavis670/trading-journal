@@ -12,6 +12,12 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.4.0", title: "New trade form and sessions", items: [
+    "Pick the account first. A futures account shows only your futures contracts, a forex account shows only forex. Set each account's Market in Settings, Trading Accounts. Futures sizes say minis or micros.",
+    "Sessions follow your entry time in Eastern time, the same hours all year: Asian 5pm to 3am, London 3 to 8am, New York 8am to 5pm. A trade counts in one session only (your 9:30 open is New York). Older trades were moved to these hours automatically.",
+    "Market read and Chart screenshots are folded away on the form until you open them. Rules, tags, confluences and grade stay visible.",
+    "\"What went right\" tags are now editable in Settings, Right Tags.",
+  ] },
   { v: "1.3.99", title: "AI chart review removed", items: [
     "The \"AI Analyze Charts\" button is gone from New trade (AI could not read exact prices from screenshots). Your screenshots are unchanged, and any review already saved on a trade is still shown.",
   ] },
