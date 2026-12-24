@@ -12,6 +12,9 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.5.7", title: "Tilt label follows your streak setting", items: [
+    "Analytics, Tilt: the losing-streak line no longer says \"2+\" now that you can change that number. It reads \"Traded after hitting your losing-streak limit\".",
+  ] },
   { v: "1.5.6", title: "Candle setup chart is readable", items: [
     "Analytics, Candle Setup Distribution: the names no longer pile on top of each other or get cut off. The pie stays, and a list next to it shows each setup with its colour and percentage. The bar chart above it now shows every setup name too. Tap a setup in the list or a slice to see those trades.",
     "Fixed: after tapping a trade on the P&L curve and pressing Back to Analytics, you land on the P&L curve again (same account and month too), not on another tab. This works from every Analytics tab.",
