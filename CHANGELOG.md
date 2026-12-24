@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.4.4
+- Phone: duplicate inline Save/Cancel hidden on the new trade form (`!formPhone`); the fixed bar is the only one. Bar bottom padding trimmed to the safe area minus 10px.
+
 ## 1.4.3
 - Phone: new trade form Back/Save bar sits at the bottom (was 64px up, overlapping the last fields). Week review pop-up (WeekModal) locks the page behind it (`useBodyLock`), scrolls inside itself (dvh, overscroll contain), has a sticky header with Close, sits above the tab bar; html/body no longer pan sideways on phone widths.
 

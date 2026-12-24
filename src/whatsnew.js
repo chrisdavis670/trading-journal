@@ -12,6 +12,9 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.4.4", title: "One Save button on the phone", items: [
+    "On the phone, the new trade form now has just one Save and Back bar at the bottom. The extra Save and Cancel buttons above it are gone on the phone (the computer keeps both).",
+  ] },
   { v: "1.4.3", title: "Phone scrolling fixed", items: [
     "The Back and Save buttons on the new trade form now sit at the very bottom of the phone screen instead of floating over the last fields.",
     "The week review pop-up scrolls on its own, keeps its Close button at the top, covers the tab bar, and the page behind it no longer slides sideways or gets stuck.",
