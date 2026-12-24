@@ -12,6 +12,10 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.3.86", title: "Calendar fits the screen, Log sorting", items: [
+    "On the computer, the calendar now sizes itself so the whole month fits the window with no scrolling, for months with five or six weeks.",
+    "The Log has a Sort by box: newest first (as before), oldest first, biggest win, biggest loss, highest score, lowest score. It remembers your choice on each device.",
+  ] },
   { v: "1.3.85", title: "Calendar icons show a short list", items: [
     "Hover over (or tap) the ⚠️ on a calendar day and the reasons drop down as a short list, one per line, instead of one long line. Repeats are combined, for example \"Re-entered within 15 min of a losing trade (9 times)\".",
     "The 🎯, 🛑, 🏆 and L icons use the same small pop-down.",

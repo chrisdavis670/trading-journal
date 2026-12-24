@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.86
+- Calendar (desktop): `cellH` from window height and number of weeks so the month fits without scrolling (54 to 88 px boxes); phone unchanged.
+- Log: "Sort by" select (`tj_log_sort` in localStorage, per device): newest, oldest, biggest win/loss, highest/lowest score.
+
 ## 1.3.85
 - Calendar icons use `DayTip` (portal, fixed position clamped to the screen, hover on PC, tap on phone). Tilt reasons are one line each, repeats grouped by `groupReasons`. `tiltByDay` now holds arrays of texts.
 

@@ -3104,6 +3104,8 @@ TRADE:
     }
   }
 
+  const [logSort, setLogSortRaw] = useState(() => { try { return localStorage.getItem("tj_log_sort") || "newest"; } catch { return "newest"; } });
+  const setLogSort = v => { setLogSortRaw(v); try { localStorage.setItem("tj_log_sort", v); } catch {} };
   const displayed = (() => {
     let list = analyticsFilter
       ? entries.filter(e => analyticsFilter.ids.includes(e.id))
@@ -3418,13 +3420,40 @@ TRADE:
         );
       })()}
 
+      {displayed.length > 1 && (
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10, fontSize: 12, color: C.muted }}>
+          <label htmlFor="tj-log-sort" style={{ fontWeight: 600 }}>Sort by</label>
+          <select id="tj-log-sort" value={logSort} onChange={e => setLogSort(e.target.value)} style={{ background: C.panel, color: C.text, border: `1px solid ${C.border}`, borderRadius: 6, padding: "6px 10px", fontSize: 12, fontFamily: "inherit", cursor: "pointer" }}>
+            <option value="newest">Newest first</option>
+            <option value="oldest">Oldest first</option>
+            <option value="win">Biggest win first</option>
+            <option value="loss">Biggest loss first</option>
+            <option value="scoreHi">Highest score first</option>
+            <option value="scoreLo">Lowest score first</option>
+          </select>
+        </div>
+      )}
       <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
         {displayed.length === 0 && filterDay ? (
           <div style={{ textAlign: "center", color: C.muted, padding: "60px 0" }}>
             No trades logged on this day.
           </div>
         ) : (
-          [...displayed].reverse().map((e, _idx, reversed) => {
+          (() => {
+            // Newest first is the base order; the picked sort reorders it (stable, so ties stay newest first).
+            const base = [...displayed].reverse();
+            const money = e => entryDollars(e, parseFloat(e.tradePipCount) || 0);
+            const sc = e => { const s = scoreData.byId[e.id]; return s && isFinite(s.score) ? s.score : null; };
+            const cmp = {
+              oldest: null,
+              win: (x, y) => money(y) - money(x),
+              loss: (x, y) => money(x) - money(y),
+              scoreHi: (x, y) => (sc(y) ?? -1) - (sc(x) ?? -1),
+              scoreLo: (x, y) => (sc(x) ?? 101) - (sc(y) ?? 101),
+            }[logSort];
+            if (logSort === "oldest") return [...displayed];
+            return cmp ? base.sort(cmp) : base;
+          })().map((e, _idx, reversed) => {
           const isChild = !!e.linkedTradeId;
           const isParent = reversed.some(c => c.linkedTradeId === e.id);
           const isGrouped = isChild || isParent;
@@ -5446,6 +5475,9 @@ function CalendarView({ entries: allEntries, settings, onSelectDay, onSelectWeek
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth()); // 0-indexed
   const narrow = useMedia("(max-width: 900px)");
+  // Desktop: size the day boxes so the whole month fits the window with no scrolling (the phone already does).
+  const [winH, setWinH] = useState(typeof window !== "undefined" ? window.innerHeight : 800);
+  useEffect(() => { const f = () => setWinH(window.innerHeight); window.addEventListener("resize", f); return () => window.removeEventListener("resize", f); }, []);
   const light = resolveTheme() === "light";
   const calCols = `repeat(7,minmax(0,1fr)) ${narrow ? "40px" : "80px"}`;
   // Goals from Settings (all optional). Loss limits are dollars, targets are points.
@@ -5489,6 +5521,8 @@ function CalendarView({ entries: allEntries, settings, onSelectDay, onSelectWeek
     if (week.length === 7) { weeks.push(week); week = []; }
   }
   if (week.length) { while (week.length < 7) week.push(null); weeks.push(week); }
+  const cellH = narrow ? 46 : Math.max(54, Math.min(88, Math.floor((winH - 330) / Math.max(5, weeks.length)) - 6));
+  const cellPad = !narrow && cellH < 66 ? "5px 8px" : narrow ? "3px 3px" : "10px 8px";
 
   // Month summary
   const monthEntries = entries.filter(e => {
@@ -5658,7 +5692,7 @@ function CalendarView({ entries: allEntries, settings, onSelectDay, onSelectWeek
                   style={{
                     background: dayEntries.length ? tileColor(pnl) : C.panel,
                     border: `1px solid ${isToday ? C.accent : C.border}`,
-                    borderRadius: 8, padding: narrow ? "3px 3px" : "10px 8px", minHeight: narrow ? 46 : 80, minWidth: 0, overflow: "hidden",
+                    borderRadius: 8, padding: cellPad, minHeight: cellH, minWidth: 0, overflow: "hidden",
                     cursor: "pointer",
                     display: "flex", flexDirection: "column", justifyContent: "space-between",
                     transition: "opacity 0.15s",
@@ -5714,7 +5748,7 @@ function CalendarView({ entries: allEntries, settings, onSelectDay, onSelectWeek
                   onClick={() => hasWeekTrades && onSelectWeek && onSelectWeek(weekStart, weekEnd, wEntries)}
                   style={{
                     background: C.panel, border: `1px solid ${hasWeekTrades ? C.accent+"33" : C.border}`,
-                    borderRadius: 8, padding: narrow ? "3px 1px" : "10px 8px", minHeight: narrow ? 46 : 72, minWidth: 0, overflow: "hidden",
+                    borderRadius: 8, padding: narrow ? "3px 1px" : cellPad, minHeight: cellH, minWidth: 0, overflow: "hidden",
                     display: "flex", flexDirection: "column", justifyContent: "center", alignItems: "center",
                     cursor: hasWeekTrades ? "pointer" : "default",
                     transition: "opacity 0.15s",
