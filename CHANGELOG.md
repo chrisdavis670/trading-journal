@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.5.4
+- Fonts bundled: @fontsource dm-sans (400/600/700), dm-mono (400/500) latin CSS imported in main.jsx; Inter (400/600/700/800) woff2 imported in App.jsx and embedded as `INTER_FACE` data URIs in the printed report; Google Fonts link and @import removed; vite `assetsInlineLimit: 30000`. Only remaining googleapis URL is the optional Gemini AI call.
+
 ## 1.5.3
 - Removed the `minTradeScore` goal (and its second scoring pass in `computeScores`): a low score must not add tilt-point penalties.
 

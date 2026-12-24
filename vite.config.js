@@ -11,5 +11,6 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
+    assetsInlineLimit: 30000, // keep the bundled fonts inside the app files
   },
 });

@@ -1,6 +1,12 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App.jsx';
+// Fonts ship inside the app, so nothing is fetched from Google.
+import '@fontsource/dm-sans/latin-400.css';
+import '@fontsource/dm-sans/latin-600.css';
+import '@fontsource/dm-sans/latin-700.css';
+import '@fontsource/dm-mono/latin-400.css';
+import '@fontsource/dm-mono/latin-500.css';
 
 // In a web browser (phone) there is no desktop storage layer, so provide one backed by IndexedDB (room for many screenshots).
 if (typeof window !== 'undefined' && !window.storage) {

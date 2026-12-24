@@ -12,6 +12,10 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.5.4", title: "Fonts now live inside the app", items: [
+    "The app's fonts are now built in. It no longer contacts Google when it opens, so nothing leaves your device unless you turn on your own cloud sync. Looks are the same, and text no longer flickers on first load.",
+    "The printed weekly report has its font built in as well.",
+  ] },
   { v: "1.5.3", title: "Minimum trade score removed", items: [
     "Removed the \"Minimum trade score\" goal. A trade that scored low should not lose more score points for being flagged. The other goals are unchanged.",
   ] },

@@ -15,6 +15,12 @@ import { collectExtras, applyExtras, parseBackup, buildBackup, mergeEntries } fr
 import { makeLink, decodeLink, friendlySyncProblem } from "./phonelink.js";
 import QRCode from "qrcode";
 import jsQR from "jsqr";
+import inter400 from "@fontsource/inter/files/inter-latin-400-normal.woff2";
+import inter600 from "@fontsource/inter/files/inter-latin-600-normal.woff2";
+import inter700 from "@fontsource/inter/files/inter-latin-700-normal.woff2";
+import inter800 from "@fontsource/inter/files/inter-latin-800-normal.woff2";
+// Inter is embedded for the printed report window, which cannot reach the app's own fonts.
+const INTER_FACE = [[400, inter400], [600, inter600], [700, inter700], [800, inter800]].map(([w, u]) => `@font-face { font-family: 'Inter'; font-weight: ${w}; font-style: normal; src: url(${u}) format('woff2'); }`).join(" ");
 import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, LineChart, Line, CartesianGrid, ReferenceLine } from "recharts";
 
 const STORAGE_KEY = "trading_journal_entries";
@@ -9077,7 +9083,7 @@ Format:
     const today = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
 
     const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
-      @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap');
+      ${INTER_FACE}
       * { box-sizing: border-box; margin: 0; padding: 0; }
       body { font-family: 'Inter', 'Segoe UI', sans-serif; color: #1a1a2e; background: #fff; padding: 48px; max-width: 820px; margin: 0 auto; font-size: 13px; line-height: 1.6; }
       h1 { font-size: 28px; font-weight: 800; letter-spacing: -0.5px; margin-bottom: 4px; }
@@ -10090,7 +10096,6 @@ function App() {
       )}
       {notice && !(showStart && settings.startScreen !== false) && <NoticeCard kind={notice.kind} seen={notice.seen} onClose={closeNotice} onLink={!IS_ELECTRON && phone && !(settings.supabaseUrl && settings.supabaseKey) ? () => setLinkOpen(true) : null} />}
       {showStart && loaded && settings.startScreen !== false && <StartScreen settings={settings} entries={entries} onOpen={() => setShowStart(false)} />}
-      <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;600;700&display=swap" rel="stylesheet"/>
       <style>{`
         *, *::before, *::after { box-sizing: border-box; }
         html, body, #root { margin: 0; padding: 0; background: ${C.bg}; }
