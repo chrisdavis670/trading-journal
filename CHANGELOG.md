@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.94
+- Log "Sort by": newest/oldest now sort by each trade's own dateTime (the stored list order is not reliable); the other sorts start from newest first.
+
 ## 1.3.93
 - Desktop side menu: group titles are collapsible (`grpOpen`; the group holding the current page opens by itself), Analytics opens "overview", Guide opens "start", Accounts opens "All accounts"; Analytics and Guide pill tabs are hidden on desktop (`hideTabs`, shown on phone). AccountsView takes `nav` and shows only the chosen account (`acct:<id>`) or all (`acct:all`).
 

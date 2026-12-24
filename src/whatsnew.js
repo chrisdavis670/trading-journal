@@ -12,6 +12,9 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.3.94", title: "Log sorting fixed", items: [
+    "Newest first now really puts the newest trade at the top, and Oldest first puts the oldest at the top. Before, they were the wrong way round.",
+  ] },
   { v: "1.3.93", title: "Side menu is now the navigation", items: [
     "On the computer, the left menu groups are now folders: click Performance, Quality and so on to open or close them, then click a page.",
     "Clicking Analytics opens Overview, and the row of tabs across the top of Analytics and the Guide is gone on the computer because the menu does that job. The phone keeps its tabs.",

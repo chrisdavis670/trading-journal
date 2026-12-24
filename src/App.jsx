@@ -3525,7 +3525,8 @@ TRADE:
         ) : (
           (() => {
             // Newest first is the base order; the picked sort reorders it (stable, so ties stay newest first).
-            const base = [...displayed].reverse();
+            const when = e => e.dateTime || "";
+            const base = [...displayed].sort((x, y) => when(y).localeCompare(when(x)));   // newest first, by the trade's own date and time
             const money = e => entryDollars(e, parseFloat(e.tradePipCount) || 0);
             const sc = e => { const s = scoreData.byId[e.id]; return s && isFinite(s.score) ? s.score : null; };
             const cmp = {
@@ -3535,7 +3536,7 @@ TRADE:
               scoreHi: (x, y) => (sc(y) ?? -1) - (sc(x) ?? -1),
               scoreLo: (x, y) => (sc(x) ?? 101) - (sc(y) ?? 101),
             }[logSort];
-            if (logSort === "oldest") return [...displayed];
+            if (logSort === "oldest") return base.slice().reverse();
             return cmp ? base.sort(cmp) : base;
           })().map((e, _idx, reversed) => {
           const isChild = !!e.linkedTradeId;
