@@ -12,6 +12,9 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.4.5", title: "Red dot clears once you've looked", items: [
+    "After you open the error list, the red dot on Settings goes away. It comes back only for a new error, or while a cloud sync problem is still happening.",
+  ] },
   { v: "1.4.4", title: "One Save button on the phone", items: [
     "On the phone, the new trade form now has just one Save and Back bar at the bottom. The extra Save and Cancel buttons above it are gone on the phone (the computer keeps both).",
   ] },

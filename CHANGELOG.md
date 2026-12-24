@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.4.5
+- Error dot: errors carry `at`; `errSeenAt` is set when the error list is open; the Settings dot/badge counts only errors newer than that plus `syncStatus === "error"`. Per device, not synced.
+
 ## 1.4.4
 - Phone: duplicate inline Save/Cancel hidden on the new trade form (`!formPhone`); the fixed bar is the only one. Bar bottom padding trimmed to the safe area minus 10px.
 

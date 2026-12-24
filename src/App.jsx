@@ -9381,6 +9381,10 @@ function App() {
   const [showErrorLog, setShowErrorLog] = useState(false);
   useEffect(() => { const f = () => setShowErrorLog(true); window.addEventListener("tj-errorlog", f); return () => window.removeEventListener("tj-errorlog", f); }, []);
   const [syncStatus, setSyncStatus] = useState("idle"); // idle | syncing | ok | error
+  // The red dot counts only errors that happened after the list was last opened (or a sync problem that is still happening)
+  const [errSeenAt, setErrSeenAt] = useState(0);
+  useEffect(() => { if (showErrorLog) setErrSeenAt(Date.now()); }, [showErrorLog, errorLog.length]);
+  const unseenErrs = errorLog.filter(e => (e.at || 0) > errSeenAt).length + (syncStatus === "error" ? 1 : 0);
   const [toast, setToast] = useState(null);
 
   function showToast(msg, isError = false) {
@@ -9735,6 +9739,7 @@ function App() {
   function logError(source, err) {
     setErrorLog(prev => [...prev.slice(-49), {
       time: new Date().toLocaleTimeString(),
+      at: Date.now(),
       source,
       message: err?.message || String(err),
       stack: err?.stack || "",
@@ -10043,7 +10048,7 @@ function App() {
                   style={{ display: "flex", alignItems: "center", gap: 10, textAlign: "left", background: active ? C.accentDim : "transparent", color: active ? C.accent : C.muted, border: "none", borderRadius: 8, width: "100%",
                     padding: "10px 12px", fontSize: 13, fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap", fontFamily: "inherit" }}>
                   <span style={{ position: "relative", display: "flex" }}><NavIcon v={v} />
-                    {v === "settings" && errorLog.length > 0 && <span style={{ position: "absolute", top: -3, right: -5, width: 8, height: 8, borderRadius: 4, background: C.loss }} />}
+                    {v === "settings" && unseenErrs > 0 && <span style={{ position: "absolute", top: -3, right: -5, width: 8, height: 8, borderRadius: 4, background: C.loss }} />}
                   </span>
                   <span style={{ flex: 1 }}>{label}</span>
                   {hasSub && <span style={{ fontSize: 9, transition: "transform 0.15s", transform: open ? "rotate(180deg)" : "none" }}>▼</span>}
@@ -10229,9 +10234,9 @@ function App() {
               }}>
                 <span style={{ position: "relative", display: "flex" }}>
                   <NavIcon v={v} />
-                  {v === "settings" && errorLog.length > 0 && (
+                  {v === "settings" && unseenErrs > 0 && (
                     <span style={{ position: "absolute", top: -4, right: -8, background: C.loss, color: "#fff", borderRadius: "50%", width: 14, height: 14,
-                      fontSize: 9, display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700 }}>{errorLog.length > 9 ? "9+" : errorLog.length}</span>
+                      fontSize: 9, display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700 }}>{unseenErrs > 9 ? "9+" : unseenErrs}</span>
                   )}
                 </span>
                 {label}
