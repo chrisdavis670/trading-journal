@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.80
+- `src/limits.js` (`buildWarnings`, yellow at 70% used, red at 100%) and `LimitStrip` at the top of Calendar and Log: daily loss limit, drawdown room (against the max drawdown amount), consistency cap (largest day vs target x consistency %). Open accounts only. Fixed thresholds, nothing to set.
+
 ## 1.3.79
 - `src/scoring.js`: `tradeR` (from saved entry/stop/exit prices), 0-100 trade score (rules 60: setup grade 15, checks 10, mistakes 15, tilt 10, exit 10; money 40 from R, or from the trade's rank within its month when no stop), partial rule (missing pieces are not counted, trade can't be best/worst), best/worst per month (needs 5 fully scored trades, ties go to bigger win/loss), `monthStats`, `rReport`. `exitWhyKinds` setting (good/neutral/bad per "Why I exited" option; new options neutral).
 - UI: score badge, R and breakdown in the Log; 🏆 and red L on the calendar and month line; Analytics tabs "R & Score" and "Monthly".

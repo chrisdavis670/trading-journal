@@ -4,6 +4,7 @@ import * as Sync from "./sync.js";
 import { WELCOME, RELEASES, newer } from "./whatsnew.js";
 import { SETUP_SQL, STEP_NAMES, runSetup } from "./supasetup.js";
 import { buildWeekReportHtml } from "./weekreport.js";
+import { buildWarnings } from "./limits.js";
 import { scoreAll, monthStats, rReport, tradeR, exitWhyKind } from "./scoring.js";
 import { builtinProfile } from "./coaching.js";
 import { collectExtras, applyExtras, parseBackup, buildBackup, mergeEntries } from "./extras.js";
@@ -3124,6 +3125,8 @@ TRADE:
         </div>
       )}
 
+      <LimitStrip entries={allLogEntries} settings={settings} />
+
       {/* Date range filter */}
       {!filterDay && (
         <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 20, flexWrap: "wrap" }}>
@@ -3792,6 +3795,43 @@ function computeScores(entries, settings) {
   v.tiltIds = tiltIds; v.wrongTags = wrongTags; v.dollars = dollars;
   _scoreCache = { e: entries, s: settings, v };
   return v;
+}
+// Inputs for the limit warnings: today's numbers for every open account.
+function computeLimitWarnings(entries, settings) {
+  const tk = new Date();
+  const key = `${tk.getFullYear()}-${String(tk.getMonth() + 1).padStart(2, "0")}-${String(tk.getDate()).padStart(2, "0")}`;
+  const money = e => entryDollars(e, parseFloat(e.tradePipCount) || 0);
+  const accts = (settings?.propAccounts || []).filter(a => !a.closed).map(a => {
+    const ts = accountTrades(a, entries);
+    const perDay = {}; ts.forEach(e => { const d = (e.dateTime || "").slice(0, 10); perDay[d] = (perDay[d] || 0) + money(e); });
+    const today = perDay[key] || 0;
+    const ddS = drawdownStatus(a, ts), size = parseFloat(a.maxDrawdown);
+    const tgt = parseFloat(a.profitTarget), cp = parseFloat(a.consistencyPct);
+    return {
+      name: a.nickname || "Account", today,
+      dll: dailyLimitFor(a, entries, key) || 0,
+      dd: ddS && size > 0 ? { room: ddS.room, size, floor: ddS.floor } : null,
+      cap: tgt > 0 && cp > 0 ? tgt * cp / 100 : 0,
+      bestDay: Math.max(0, ...Object.values(perDay)),
+    };
+  });
+  return buildWarnings(accts);
+}
+function LimitStrip({ entries, settings }) {
+  const list = useMemo(() => computeLimitWarnings(entries, settings), [entries, settings]);
+  if (!list.length) return null;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 14 }}>
+      {list.map((w, i) => {
+        const col = w.level === "red" ? C.loss : C.yellow;
+        return (
+          <div key={i} style={{ background: col + "18", border: `1px solid ${col}77`, color: C.text, borderRadius: 8, padding: "8px 12px", fontSize: 12, lineHeight: 1.5, overflowWrap: "anywhere" }}>
+            <strong style={{ color: col }}>{w.level === "red" ? "🛑" : "⚠️"} {w.name}</strong> · {w.text}
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 function debriefDaySet() {
   const s = new Set();
@@ -5366,6 +5406,7 @@ function CalendarView({ entries: allEntries, settings, onSelectDay, onSelectWeek
           })()}
         </div>
       )}
+      <LimitStrip entries={allEntries} settings={settings} />
       {/* Month summary bar */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(4,minmax(0,1fr))", gap: narrow ? 4 : 12, marginBottom: narrow ? 8 : 24 }}>
         {[

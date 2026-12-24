@@ -12,6 +12,11 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.3.80", title: "Early warnings before you hit a limit", items: [
+    "A yellow or red bar now shows at the top of the Calendar and the Log when an account is getting close to a limit. Yellow starts when 70% is used, red at 100%.",
+    "It watches three things for each open account: today's loss against the daily loss limit, how close the balance is to the drawdown floor, and today's profit against the most you can make in one day (the consistency rule).",
+    "Nothing shows when you're not close to anything. The limits come from each account's settings.",
+  ] },
   { v: "1.3.79", title: "Trade scores, best and worst of the month, R, monthly scorecard", items: [
     "Every trade now gets a score out of 100 that looks at your rules (setup grade, checks, mistake tags, tilt warnings, why you exited) and its result. Tap the score on a trade in the Log to see exactly how it was worked out.",
     "The best trade of each month gets a 🏆 and the worst gets a red L, on the calendar day and in the Log. A trade with something missing shows a * and can't win either mark.",
