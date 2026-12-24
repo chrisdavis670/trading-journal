@@ -9542,6 +9542,7 @@ function App() {
   const [loaded, setLoaded] = useState(false);
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const saveSettingsRef = useRef(null);
+  const settingsSyncT = useRef(null);
   saveSettingsRef.current = saveSettings;
   setFuturesTable(settings.futuresContracts);
   setCustomPips(settings.customPipValues);
@@ -9787,7 +9788,7 @@ function App() {
   useEffect(() => {
     if (!loaded) return;
     const first = setTimeout(() => syncNowRef.current(false), 600);
-    const iv = setInterval(() => syncNowRef.current(false), 5 * 60 * 1000);
+    const iv = setInterval(() => syncNowRef.current(false), 2 * 60 * 1000);
     const onFocus = () => { if (Date.now() - lastSyncAt.current > 20000) syncNowRef.current(false); };
     const onVisible = () => { if (document.visibilityState === "visible") onFocus(); };      // phones do not fire "focus" when you switch back to the app
     window.addEventListener("focus", onFocus);
@@ -9834,6 +9835,7 @@ function App() {
     const cur = settingsLive.current || {};
     const changed = JSON.stringify(Sync.syncableSettings(s)) !== JSON.stringify(Sync.syncableSettings(cur));   // typing a key or password is not a settings change
     persistSettings({ ...s, supabaseSession: cur.supabaseSession || null, syncState: cur.syncState, settingsUpdatedAt: changed ? new Date().toISOString() : cur.settingsUpdatedAt });
+    if (changed) { clearTimeout(settingsSyncT.current); settingsSyncT.current = setTimeout(() => { try { syncNowRef.current && syncNowRef.current(false); } catch {} }, 4000); }   // a settings change goes to the cloud within seconds
   }
   function saveSettingsQuiet(patch) { persistSettings({ ...settingsLive.current, ...patch }); }   // internal changes: no edit stamp
   function persistSettings(s) {

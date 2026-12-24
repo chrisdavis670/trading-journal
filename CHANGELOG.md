@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.5.9
+- Settings changes (goals, rules, accounts) now go to the cloud about 4 seconds after you make them, and every device checks for new settings every 2 minutes (was 5).
+
 ## 1.5.8
 - Fix: the Settings screen no longer overwrites newer settings (such as goals added on another device) with an old copy. It now saves only what you changed and shows settings that arrive from a sync.
 
