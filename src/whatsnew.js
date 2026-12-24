@@ -12,6 +12,9 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.3.98", title: "Errors moved to Settings", items: [
+    "The Errors tab is now a section in Settings (under This app). If the app catches a problem, a small red dot shows on Settings.",
+  ] },
   { v: "1.3.97", title: "CSV export button removed", items: [
     "The ↓ CSV button is gone. Backup & Restore keeps your data safe, and the weekly PDF is for sharing. Importing a broker CSV still works.",
   ] },

@@ -5381,6 +5381,14 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore, sync
         </div>
       </CollapsibleSection>
 
+      {/* Errors */}
+      <CollapsibleSection title="🔴 Errors" defaultOpen={false}>
+        <div style={{ fontSize: 12, color: C.muted, marginBottom: 12, lineHeight: 1.6 }}>
+          Problems the app caught are listed here. If something looks wrong, check this first.
+        </div>
+        <button onClick={() => window.dispatchEvent(new Event("tj-errorlog"))} style={{ background: "transparent", color: C.text, border: `1px solid ${C.border}`, borderRadius: 8, padding: "8px 14px", cursor: "pointer", fontSize: 12, fontWeight: 700, fontFamily: "inherit" }}>Open the error list</button>
+      </CollapsibleSection>
+
       {/* Backup & Restore */}
       <CollapsibleSection title="💾 Backup & Restore" defaultOpen={false}>
         <div style={{ fontSize: 12, color: C.muted, marginBottom: 18, lineHeight: 1.6 }}>
@@ -7572,7 +7580,7 @@ function InstructionsView({ nav, hideTabs }) {
           <Step n="→">Futures contract month fills in from the trade date if you leave it empty.</Step>
           <Step n="→">Settings → Trading Accounts has a panel for trades not attached to any account.</Step>
           <Step n="→">The calendar's account filter can hide trades that sync in. If a trade is missing, check the filter.</Step>
-          <Step n="→">Errors tab shows problems the app caught. If something looks wrong, check it first.</Step>
+          <Step n="→">Settings, Errors lists problems the app caught. If something looks wrong, check it first.</Step>
         </Section>
       </div>
     ),
@@ -9412,6 +9420,7 @@ function App() {
   const [editingEntry, setEditingEntry] = useState(null);
   const [errorLog, setErrorLog] = useState([]);
   const [showErrorLog, setShowErrorLog] = useState(false);
+  useEffect(() => { const f = () => setShowErrorLog(true); window.addEventListener("tj-errorlog", f); return () => window.removeEventListener("tj-errorlog", f); }, []);
   const [syncStatus, setSyncStatus] = useState("idle"); // idle | syncing | ok | error
   const [toast, setToast] = useState(null);
 
@@ -9864,7 +9873,7 @@ function App() {
       ["Your rules", [["Trading Plan", "Trading Plan"], ["Confluences", "Confluences"], ["Discipline Rules", "Discipline Rules"], ["Mistake Tags", "Mistake Tags"], ["Setup Grade Descriptions", "Grade Descriptions"], ["Daily & Weekly Goals", "Daily & Weekly Goals"]]],
       ["Quick picks and replay", [["Exit & Debrief Quick Picks", "Exit & Debrief Quick Picks"], ["Chart URLs", "Chart URLs for Replay"], ["Trade Replay", "Trade Replay"]]],
       ["Connections", [["Cloud Sync", "Cloud Sync"], ["AI Provider", "AI Provider"]]],
-      ["This app", [["First-use tips", "First-use tips"], ["Start Screen", "Start Screen"], ["Appearance", "Appearance"], ["Backup & Restore", "Backup & Restore"]]],
+      ["This app", [["First-use tips", "First-use tips"], ["Start Screen", "Start Screen"], ["Appearance", "Appearance"], ["Errors", "Errors"], ["Backup & Restore", "Backup & Restore"]]],
     ],
     instructions: [
       [null, [["start", "Getting Started"], ["phone", "Phone App"], ["cloud", "Cloud Sync"], ["tips", "Tips & Backups"], ["glossary", "Glossary"], ["news", "What's new"]]],
@@ -9878,7 +9887,6 @@ function App() {
     ["psychology",   "🧠", "Psychology"],
     ["settings",     "⚙️", "Settings"],
     ["instructions", "📖", "Guide"],
-    ["errors",       "🔴", "Errors"],
   ];
 
   // A link opened on the phone (#link=...) signs this phone in, then the address is cleaned up
@@ -10056,7 +10064,7 @@ function App() {
                   style={{ display: "flex", alignItems: "center", gap: 10, textAlign: "left", background: active ? C.accentDim : "transparent", color: active ? C.accent : C.muted, border: "none", borderRadius: 8, width: "100%",
                     padding: "10px 12px", fontSize: 13, fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap", fontFamily: "inherit" }}>
                   <span style={{ position: "relative", display: "flex" }}><NavIcon v={v} />
-                    {v === "errors" && errorLog.length > 0 && <span style={{ position: "absolute", top: -3, right: -5, width: 8, height: 8, borderRadius: 4, background: C.loss }} />}
+                    {v === "settings" && errorLog.length > 0 && <span style={{ position: "absolute", top: -3, right: -5, width: 8, height: 8, borderRadius: 4, background: C.loss }} />}
                   </span>
                   <span style={{ flex: 1 }}>{label}</span>
                   {hasSub && <span style={{ fontSize: 9, transition: "transform 0.15s", transform: open ? "rotate(180deg)" : "none" }}>▼</span>}
@@ -10242,7 +10250,7 @@ function App() {
               }}>
                 <span style={{ position: "relative", display: "flex" }}>
                   <NavIcon v={v} />
-                  {v === "errors" && errorLog.length > 0 && (
+                  {v === "settings" && errorLog.length > 0 && (
                     <span style={{ position: "absolute", top: -4, right: -8, background: C.loss, color: "#fff", borderRadius: "50%", width: 14, height: 14,
                       fontSize: 9, display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700 }}>{errorLog.length > 9 ? "9+" : errorLog.length}</span>
                   )}

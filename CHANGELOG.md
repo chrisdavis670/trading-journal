@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.98
+- Errors tab removed from the menus; "Errors" section in Settings (This app) opens the error list; red dot on Settings when errors exist.
+
 ## 1.3.97
 - Removed the old forex-era "↓ CSV" export button and exportCSV (import is unchanged).
 
