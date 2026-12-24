@@ -10135,7 +10135,7 @@ function App() {
     <div data-theme={theme} style={{
       background: C.bg, minHeight: "100vh", color: C.text,
       fontFamily: "'DM Sans', 'Segoe UI', sans-serif",
-      paddingBottom: phone && view !== "new" ? "calc(72px + env(safe-area-inset-bottom, 0px))" : 0, // room for the bottom tab bar
+      paddingBottom: phone && view !== "new" && view !== "edit" ? "calc(72px + env(safe-area-inset-bottom, 0px))" : 0, // room for the bottom tab bar
     }}>
       {!IS_ELECTRON && phone && !installHide && !(window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) && !window.navigator.standalone && (installEvt || /iPhone|iPad|iPod/i.test(navigator.userAgent)) && (
         <div style={{ background: C.accentDim, borderBottom: `1px solid ${C.accent}44`, padding: "10px 14px", fontSize: 12, lineHeight: 1.5, display: "flex", gap: 10, alignItems: "center" }}>
@@ -10443,7 +10443,7 @@ function App() {
       )}
 
       {/* Bottom tab bar (narrow window / phone only) */}
-      {phone && view !== "new" && (
+      {phone && view !== "new" && view !== "edit" && (
         <nav style={{
           position: "fixed", bottom: 0, left: 0, right: 0, height: "calc(64px + env(safe-area-inset-bottom, 0px))", boxSizing: "border-box", background: C.tabBar,
           borderTop: `1px solid ${C.border}`, display: "flex", zIndex: 200, backdropFilter: "blur(12px)",

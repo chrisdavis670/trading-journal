@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.5.13
+- Fix (phone): when you open a saved trade, the bottom menu bar covered the floating Back and Save Trade bar. The menu is now hidden while editing a trade, as it already was for a new trade, so Back and Save stay visible at the bottom.
+
 ## 1.5.12
 - Fix: Analytics Overview showed breakdown cards only for US30 and XAUUSD, so a trade in any other instrument (MYM, say) was counted in the total but had no card. It now shows a card for every instrument in your trades, most-traded first.
 
