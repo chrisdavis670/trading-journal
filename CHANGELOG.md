@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.5.2
+- Goals list: `GOAL_TYPES` / `GOAL_DEFAULTS` / `goalVal` (exported); `GoalsEditor` in Settings (+ Add a goal select, ✕ delete). Deleted goal = value cleared and `settings.goalsOff[key] = true` (defaults: maxTradesPerDay 4, reentryMinutes 1, lossStreakStop 2, sizeAfterLoss 1 apply only while not off). New detectTilt codes: dprofit, dpl, wprofit, wpl, wover, wstreak, bigloss, lowrules; streak and size now adjustable. `minTradeScore` handled in computeScores (second scoring pass; not in Analytics Tilt list). Calendar marks use dollar targets and point loss limits. Tests: /tmp/synctest/t_goals.mjs, cmp/t_goalsui.py.
+
 ## 1.5.1
 - `DayTip`: opens above the day when there is less than 200px below, `maxHeight` = available room, scrolls inside on touch (`data-daytip` so taps and scrolls inside it do not close it). Test: cmp/t_tip.py (4 window sizes, all fit).
 

@@ -915,9 +915,9 @@ function StartScreen({ settings, entries, onOpen }) {
   const weak = (() => { try { return (JSON.parse(localStorage.getItem("psychology_profile") || "null") || {}).weakPoints || []; } catch { return []; } })();
   const rules = settings.disciplineRules || [];
   const limits = [
-    ["Daily loss limit (yours)", num(settings.dailyLossLimit) && `$${num(settings.dailyLossLimit)}`],
-    ["Daily point target", num(settings.dailyPointTarget) && `${num(settings.dailyPointTarget)} pts`],
-    ["Max trades today", num(settings.maxTradesPerDay) ? String(num(settings.maxTradesPerDay)) : "4"],
+    ["Daily loss limit (yours)", goalVal(settings, "dailyLossLimit") ? `$${goalVal(settings, "dailyLossLimit")}` : null],
+    ["Daily point target", goalVal(settings, "dailyPointTarget") ? `${goalVal(settings, "dailyPointTarget")} pts` : null],
+    ["Max trades today", goalVal(settings, "maxTradesPerDay") ? String(goalVal(settings, "maxTradesPerDay")) : null],
     ["Default contracts", settings.defaultFuturesContracts ? String(settings.defaultFuturesContracts) : null],
     ...(account ? [
       [`${account.nickname}: daily loss limit`, num(account.dailyLossLimit) && (() => { const tk = new Date(); const k = `${tk.getFullYear()}-${String(tk.getMonth() + 1).padStart(2, "0")}-${String(tk.getDate()).padStart(2, "0")}`; const v = dailyLimitFor(account, entries || [], k); return v ? `$${Math.round(v * 100) / 100}${(account.dllMode || "usd") !== "usd" ? ` (${account.dailyLossLimit}%)` : ""}` : null; })()],
@@ -1992,7 +1992,7 @@ function Analytics({ entries: allEntries, settings, onDrillDown, nav, hideTabs }
   const otherTrades = entries.filter(e => !flaggedIds.has(e.id));
   const sumD = arr => arr.reduce((t, e) => t + tradeDollars(e), 0);
   const psychPoints = (() => { try { return (JSON.parse(localStorage.getItem("psychology_profile") || "null") || {}).weakPoints || []; } catch { return []; } })();
-  const TILT_NAMES = { over: "Over your daily trade cap", quick: "Quick re-entry after a loss", size: "Bigger size after a loss", streak: "Traded after 2+ losses in a row", limit: "Traded past the daily loss limit", dtarget: "Traded past the daily point target", wlimit: "Traded past the weekly loss limit", wtarget: "Traded past the weekly point target" };
+  const TILT_NAMES = { over: "Over your daily trade cap", quick: "Quick re-entry after a loss", size: "Bigger size after a loss", streak: "Traded after 2+ losses in a row", limit: "Traded past the daily loss limit", dtarget: "Traded past the daily point target", dprofit: "Traded past the daily profit target", dpl: "Traded past the daily point loss limit", wlimit: "Traded past the weekly loss limit", wprofit: "Traded past the weekly profit target", wtarget: "Traded past the weekly point target", wpl: "Traded past the weekly point loss limit", wover: "Over your weekly trade cap", wstreak: "Traded after a win streak", bigloss: "Lost more than your max on one trade", lowrules: "Followed fewer rules than your minimum" };
   // Exit patterns (quick picks)
   const groupBy = key => {
     const m = new Map();
@@ -2775,7 +2775,7 @@ function Analytics({ entries: allEntries, settings, onDrillDown, nav, hideTabs }
       <div style={{ display: "grid", gridTemplateColumns: "1fr", gap: 14 }}>
         <Card title="⚠️ Tilt & overtrading">
           <div style={{ fontSize: 12, color: C.muted, marginBottom: 12, lineHeight: 1.6 }}>
-            Plain rules, no AI. Looks for more trades than your cap, a quick re-entry after a loss, a bigger size after a loss, trading after 2 losses in a row, and trading past your daily loss limit. Set the limits in Settings, Daily &amp; Weekly Goals.
+            Plain rules, no AI. Flags any trade that breaks a goal on your list: too many trades, a quick re-entry after a loss, a bigger size after a loss, trading after your losing or winning streak limit, trading past a loss limit or profit target, and more. Add or delete goals in Settings, Daily &amp; Weekly Goals.
           </div>
           {tiltDays.length === 0 ? (
             <div style={{ color: C.muted, textAlign: "center", padding: "24px 0" }}>No trades yet.</div>
@@ -3825,27 +3825,60 @@ function futuresFee(instrument, lots) {
 
 // ── TILT / OVERTRADING DETECTOR ──────────────────────────────────────────────
 // Plain rules, no AI. Looks at each day's trades in time order.
+// Goals you can add or delete in Settings. Each is one setting key; a number above 0 switches it on.
+// Three have a built-in starting value (4 trades a day, 1 minute re-entry, stop after 2 losses); deleting one writes goalsOff[key] so the starting value stops applying.
+export const GOAL_DEFAULTS = { maxTradesPerDay: 4, reentryMinutes: 1, lossStreakStop: 2, sizeAfterLoss: 1 };
+export const GOAL_TYPES = [
+  { k: "dailyLossLimit", label: "Daily loss limit", unit: "$", ph: "600", group: "Day" },
+  { k: "dailyProfitTarget", label: "Daily profit target", unit: "$", ph: "500", group: "Day" },
+  { k: "dailyPointTarget", label: "Daily point target", unit: "pts", ph: "100", group: "Day" },
+  { k: "dailyPointLimit", label: "Daily point loss limit", unit: "pts", ph: "100", group: "Day" },
+  { k: "maxTradesPerDay", label: "Max trades per day", unit: "", ph: "4", group: "Day" },
+  { k: "weeklyLossLimit", label: "Weekly loss limit", unit: "$", ph: "1500", group: "Week" },
+  { k: "weeklyProfitTarget", label: "Weekly profit target", unit: "$", ph: "2000", group: "Week" },
+  { k: "weeklyPointTarget", label: "Weekly point target", unit: "pts", ph: "300", group: "Week" },
+  { k: "weeklyPointLimit", label: "Weekly point loss limit", unit: "pts", ph: "300", group: "Week" },
+  { k: "maxTradesPerWeek", label: "Max trades per week", unit: "", ph: "15", group: "Week" },
+  { k: "reentryMinutes", label: "Wait after a loss (minutes, counted from when the last trade closed)", unit: "min", ph: "1", group: "Streaks and waits" },
+  { k: "sizeAfterLoss", label: "Flag a bigger size right after a loss (more than this % bigger than the losing trade)", unit: "%", ph: "1", group: "Streaks and waits" },
+  { k: "lossStreakStop", label: "Stop after this many losses in a row", unit: "", ph: "2", group: "Streaks and waits" },
+  { k: "winStreakStop", label: "Stop after this many wins in a row", unit: "", ph: "3", group: "Streaks and waits" },
+  { k: "maxLossPerTrade", label: "Max loss on one trade", unit: "$", ph: "300", group: "Each trade" },
+  { k: "minRulesPct", label: "Minimum share of your rules followed on a trade", unit: "%", ph: "80", group: "Each trade" },
+  { k: "minTradeScore", label: "Minimum trade score", unit: "", ph: "50", group: "Each trade" },
+];
+export function goalVal(settings, k) {
+  if (settings?.goalsOff && settings.goalsOff[k]) return 0;
+  const n = parseFloat(settings?.[k]);
+  if (n > 0) return n;
+  return GOAL_DEFAULTS[k] || 0;
+}
+
 export function detectTilt(entries, settings) {
-  const maxTrades = parseFloat(settings?.maxTradesPerDay) > 0 ? parseFloat(settings.maxTradesPerDay) : 4;
-  const reMin = parseFloat(settings?.reentryMinutes) > 0 ? parseFloat(settings.reentryMinutes) : 1;
-  const dLoss = parseFloat(settings?.dailyLossLimit) > 0 ? parseFloat(settings.dailyLossLimit) : 0;
-  const dPtsGoal = parseFloat(settings?.dailyPointTarget) > 0 ? parseFloat(settings.dailyPointTarget) : 0;
-  const wLossGoal = parseFloat(settings?.weeklyLossLimit) > 0 ? parseFloat(settings.weeklyLossLimit) : 0;
-  const wPtsGoal = parseFloat(settings?.weeklyPointTarget) > 0 ? parseFloat(settings.weeklyPointTarget) : 0;
+  const maxTrades = goalVal(settings, "maxTradesPerDay");
+  const reMin = goalVal(settings, "reentryMinutes");
+  const lossN = goalVal(settings, "lossStreakStop"), winN = goalVal(settings, "winStreakStop");
+  const dLoss = goalVal(settings, "dailyLossLimit"), dProfit = goalVal(settings, "dailyProfitTarget");
+  const dPtsGoal = goalVal(settings, "dailyPointTarget"), dPtsLimit = goalVal(settings, "dailyPointLimit");
+  const wLossGoal = goalVal(settings, "weeklyLossLimit"), wProfitGoal = goalVal(settings, "weeklyProfitTarget");
+  const wPtsGoal = goalVal(settings, "weeklyPointTarget"), wPtsLimit = goalVal(settings, "weeklyPointLimit");
+  const wMaxTrades = goalVal(settings, "maxTradesPerWeek");
+  const sizeUp = goalVal(settings, "sizeAfterLoss");
+  const maxLossTrade = goalVal(settings, "maxLossPerTrade"), minRules = goalVal(settings, "minRulesPct");
   const money = e => entryDollars(e, parseFloat(e.tradePipCount) || 0);
   const pts = e => parseFloat(e.tradePipCount) || 0;
   const weekKey = day => { const d = new Date(day + "T12:00:00"); d.setDate(d.getDate() - d.getDay()); return d.toISOString().slice(0, 10); }; // calendar weeks run Sunday to Saturday
-  let curWeek = "", wMoney = 0, wPts = 0;
+  let curWeek = "", wMoney = 0, wPts = 0, wCount = 0;
   const byDay = {};
   entries.forEach(e => { const d = (e.dateTime || "").slice(0, 10); if (d) (byDay[d] = byDay[d] || []).push(e); });
   const days = [];
   Object.keys(byDay).sort().forEach(day => {
     const list = byDay[day].slice().sort((a, b) => (a.dateTime || "").localeCompare(b.dateTime || ""));
     const flags = []; // { code, text, tradeId }
-    { const wk = weekKey(day); if (wk !== curWeek) { curWeek = wk; wMoney = 0; wPts = 0; } }
+    { const wk = weekKey(day); if (wk !== curWeek) { curWeek = wk; wMoney = 0; wPts = 0; wCount = 0; } }
     let dayPts = 0;
-    if (list.length > maxTrades) flags.push({ code: "over", text: `${list.length} trades (your cap is ${maxTrades})` });
-    let running = 0, streak = 0;
+    if (maxTrades && list.length > maxTrades) flags.push({ code: "over", text: `${list.length} trades (your cap is ${maxTrades})` });
+    let running = 0, streak = 0, wins = 0;
     list.forEach((e, i) => {
       const prev = list[i - 1];
       const t = new Date(e.dateTime).getTime();
@@ -3853,16 +3886,29 @@ export function detectTilt(entries, settings) {
       let pt = prev ? new Date(prev.dateTime).getTime() : 0;
       if (prev && prev.exitDateTime) { const px = new Date(prev.exitDateTime).getTime(); if (isFinite(px) && px >= pt && px <= t) pt = px; }
       const prevLoss = prev && money(prev) < 0;
-      if (prevLoss && t - pt >= 0 && (t - pt) / 60000 <= reMin) flags.push({ code: "quick", text: `Re-entered within ${reMin} min of a losing trade (${(e.dateTime || "").slice(11, 16)})`, tradeId: e.id });
-      if (prevLoss && (parseFloat(e.lotSize) || 0) > (parseFloat(prev.lotSize) || 0)) flags.push({ code: "size", text: `Bigger size right after a loss (${prev.lotSize} to ${e.lotSize}) at ${(e.dateTime || "").slice(11, 16)}`, tradeId: e.id });
-      if (streak >= 2) flags.push({ code: "streak", text: `Traded again after ${streak} losses in a row (${(e.dateTime || "").slice(11, 16)})`, tradeId: e.id });
+      if (reMin && prevLoss && t - pt >= 0 && (t - pt) / 60000 <= reMin) flags.push({ code: "quick", text: `Re-entered within ${reMin} min of a losing trade (${(e.dateTime || "").slice(11, 16)})`, tradeId: e.id });
+      if (sizeUp && prevLoss && (parseFloat(e.lotSize) || 0) > (parseFloat(prev.lotSize) || 0) * (1 + sizeUp / 100)) flags.push({ code: "size", text: `Bigger size right after a loss (${prev.lotSize} to ${e.lotSize}) at ${(e.dateTime || "").slice(11, 16)}`, tradeId: e.id });
+      if (lossN && streak >= lossN) flags.push({ code: "streak", text: `Traded again after ${streak} losses in a row (${(e.dateTime || "").slice(11, 16)})`, tradeId: e.id });
       const dl = settings?.dllForDay ? settings.dllForDay(day) : dLoss;
       if (dl && running <= -dl) flags.push({ code: "limit", text: `Traded after hitting the daily loss limit (${(e.dateTime || "").slice(11, 16)})`, tradeId: e.id });
       const hhmm = (e.dateTime || "").slice(11, 16);
+      if (winN && wins >= winN) flags.push({ code: "wstreak", text: `Traded again after ${wins} wins in a row (${hhmm})`, tradeId: e.id });
+      if (dProfit && running >= dProfit) flags.push({ code: "dprofit", text: `Traded after reaching the daily profit target (${hhmm})`, tradeId: e.id });
       if (dPtsGoal && dayPts >= dPtsGoal) flags.push({ code: "dtarget", text: `Traded after reaching the daily point target (${hhmm})`, tradeId: e.id });
+      if (dPtsLimit && dayPts <= -dPtsLimit) flags.push({ code: "dpl", text: `Traded after hitting the daily point loss limit (${hhmm})`, tradeId: e.id });
       if (wLossGoal && wMoney <= -wLossGoal) flags.push({ code: "wlimit", text: `Traded after hitting the weekly loss limit (${hhmm})`, tradeId: e.id });
+      if (wProfitGoal && wMoney >= wProfitGoal) flags.push({ code: "wprofit", text: `Traded after reaching the weekly profit target (${hhmm})`, tradeId: e.id });
       if (wPtsGoal && wPts >= wPtsGoal) flags.push({ code: "wtarget", text: `Traded after reaching the weekly point target (${hhmm})`, tradeId: e.id });
-      const m = money(e); running += m; dayPts += pts(e); wMoney += m; wPts += pts(e); streak = m < 0 ? streak + 1 : 0;
+      if (wPtsLimit && wPts <= -wPtsLimit) flags.push({ code: "wpl", text: `Traded after hitting the weekly point loss limit (${hhmm})`, tradeId: e.id });
+      if (wMaxTrades && wCount >= wMaxTrades) flags.push({ code: "wover", text: `Trade number ${wCount + 1} this week (your cap is ${wMaxTrades}) at ${hhmm}`, tradeId: e.id });
+      const m = money(e);
+      if (maxLossTrade && m <= -maxLossTrade) flags.push({ code: "bigloss", text: `Lost ${fmtDollar(m)} on one trade (your max is $${maxLossTrade}) at ${hhmm}`, tradeId: e.id });
+      if (minRules) {
+        const rl = e.snapshotRules && e.snapshotRules.length ? e.snapshotRules : (settings?.disciplineRules || []);
+        const ans = e.tradeRules || {}, answered = rl.filter(r => ans[r.id] !== undefined);
+        if (answered.length) { const pct = Math.round(100 * answered.filter(r => ans[r.id] === true).length / answered.length); if (pct < minRules) flags.push({ code: "lowrules", text: `Followed ${pct}% of your rules (your minimum is ${minRules}%) at ${hhmm}`, tradeId: e.id }); }
+      }
+      running += m; dayPts += pts(e); wMoney += m; wPts += pts(e); wCount += 1; streak = m < 0 ? streak + 1 : 0; wins = m > 0 ? wins + 1 : 0;
     });
     days.push({ day, trades: list, flags, pnl: running });
   });
@@ -3882,7 +3928,13 @@ function computeScores(entries, settings) {
     detectTilt(list, settingsForAccount(settings, acc, entries)).forEach(d => d.flags.forEach(f => { if (f.tradeId) tiltIds.add(f.tradeId); }));
   });
   const dollars = e => entryDollars(e, parseFloat(e.tradePipCount) || 0);
-  const v = scoreAll(entries || [], { dollars, tiltIds, wrongTags, settings });
+  let v = scoreAll(entries || [], { dollars, tiltIds, wrongTags, settings });
+  const minScore = goalVal(settings, "minTradeScore");
+  if (minScore) { // trades that scored under your minimum count as a broken goal and lose the tilt points too
+    let added = false; const byIdMap = new Map((entries || []).map(x => [String(x.id), x]));
+    Object.entries(v.byId).forEach(([id, r]) => { if (!r.partial && r.score < minScore) { const t = byIdMap.get(id); if (t && !tiltIds.has(t.id)) { tiltIds.add(t.id); added = true; } } });
+    if (added) v = scoreAll(entries || [], { dollars, tiltIds, wrongTags, settings });
+  }
   v.tiltIds = tiltIds; v.wrongTags = wrongTags; v.dollars = dollars;
   _scoreCache = { e: entries, s: settings, v };
   return v;
@@ -4545,6 +4597,51 @@ function SupaLogin({ settings, sync, url, anon }) {
   );
 }
 
+function GoalsEditor({ local, setLocal }) {
+  const [pending, setPending] = useState({});
+  const [pick, setPick] = useState("");
+  const off = local.goalsOff || {};
+  const active = GOAL_TYPES.filter(g => goalVal(local, g.k) > 0 || pending[g.k]);
+  const free = GOAL_TYPES.filter(g => !active.includes(g));
+  const edit = (k, v) => { setPending(p => ({ ...p, [k]: true })); setLocal(p => ({ ...p, [k]: v, goalsOff: { ...(p.goalsOff || {}), [k]: false } })); };
+  const del = k => { setPending(p => { const n = { ...p }; delete n[k]; return n; }); setLocal(p => ({ ...p, [k]: "", goalsOff: { ...(p.goalsOff || {}), [k]: true } })); };
+  const add = k => { if (!k) return; setPending(p => ({ ...p, [k]: true })); setLocal(p => ({ ...p, goalsOff: { ...(p.goalsOff || {}), [k]: false } })); setPick(""); };
+  return (
+    <div>
+      {active.length === 0 && <div style={{ fontSize: 12, color: C.muted, marginBottom: 10 }}>No goals yet. Add one below.</div>}
+      {["Day", "Week", "Streaks and waits", "Each trade"].map(grp => {
+        const rows = active.filter(g => g.group === grp);
+        if (!rows.length) return null;
+        return (
+          <div key={grp} style={{ marginBottom: 10 }}>
+            <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 0.6, textTransform: "uppercase", color: C.muted, marginBottom: 6 }}>{grp}</div>
+            {rows.map(g => (
+              <div key={g.k} style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
+                <span style={{ flex: 1, fontSize: 13, minWidth: 0 }}>{g.label}</span>
+                <input type="number" min="0" value={local[g.k] ?? ""} placeholder={String(GOAL_DEFAULTS[g.k] || g.ph || "")} onChange={e => edit(g.k, e.target.value)}
+                  style={{ ...inputStyle, width: 84, textAlign: "right", fontFamily: "'DM Mono',monospace" }} />
+                <span style={{ fontSize: 12, color: C.muted, width: 26 }}>{g.unit}</span>
+                <button title={`Delete ${g.label}`} aria-label={`Delete ${g.label}`} onClick={() => del(g.k)} style={{ background: "none", border: `1px solid ${C.border}`, color: C.muted, borderRadius: 6, width: 28, height: 28, cursor: "pointer", fontSize: 13 }}>✕</button>
+              </div>
+            ))}
+          </div>
+        );
+      })}
+      {free.length > 0 && (
+        <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 6 }}>
+          <select value={pick} onChange={e => add(e.target.value)} style={{ ...inputStyle, flex: 1, minWidth: 0 }}>
+            <option value="">+ Add a goal…</option>
+            {["Day", "Week", "Streaks and waits", "Each trade"].map(grp => {
+              const o = free.filter(g => g.group === grp);
+              return o.length ? <optgroup key={grp} label={grp}>{o.map(g => <option key={g.k} value={g.k}>{g.label}</option>)}</optgroup> : null;
+            })}
+          </select>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore, sync, onRetag }) {
   const [local, setLocal] = useState(settings);
   const [autoOpen, setAutoOpen] = useState(() => !(settings.supabaseUrl && settings.supabaseKey)); // keeps the one-click setup card on screen until the person closes it
@@ -5054,23 +5151,9 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore, sync
       {/* Goals */}
       <CollapsibleSection title="🎯 Daily & Weekly Goals" defaultOpen={false}>
         <div style={{ fontSize: 12, color: C.muted, marginBottom: 12, lineHeight: 1.6 }}>
-          Optional. Days and weeks on the calendar get a 🎯 when you reach the point target and a 🛑 when you hit the loss limit. Tilt uses them too: a trade taken after you reached the daily or weekly point target, or hit the daily or weekly loss limit, is flagged as tilt and loses the tilt points in its score. Leave a box empty to skip it.
+          Add the goals you want and delete the ones you do not. Days and weeks on the calendar get a 🎯 when you reach a profit or point target and a 🛑 when you hit a loss limit. Tilt uses every goal on this list: a trade that breaks one is flagged and loses the tilt points in its score. Delete a goal and its flag disappears everywhere, including on old trades.
         </div>
-        {[
-          { k: "dailyLossLimit", label: "Daily loss limit", unit: "$", ph: "600" },
-          { k: "dailyPointTarget", label: "Daily point target", unit: "pts", ph: "100" },
-          { k: "weeklyLossLimit", label: "Weekly loss limit", unit: "$", ph: "" },
-          { k: "weeklyPointTarget", label: "Weekly point target", unit: "pts", ph: "" },
-          { k: "maxTradesPerDay", label: "Max trades per day (tilt check)", unit: "", ph: "4" },
-          { k: "reentryMinutes", label: "Quick re-entry window after a loss (from when the last trade closed)", unit: "min", ph: "1" },
-        ].map(g => (
-          <div key={g.k} style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
-            <span style={{ flex: 1, fontSize: 13 }}>{g.label}</span>
-            <input type="number" min="0" value={local[g.k] ?? ""} placeholder={g.ph} onChange={e => set(g.k, e.target.value)}
-              style={{ ...inputStyle, width: 110, textAlign: "right", fontFamily: "'DM Mono',monospace" }} />
-            <span style={{ fontSize: 12, color: C.muted, width: 24 }}>{g.unit}</span>
-          </div>
-        ))}
+        <GoalsEditor local={local} setLocal={setLocal} />
       </CollapsibleSection>
 
       {/* Mistake tags */}
@@ -5586,13 +5669,13 @@ function CalendarView({ entries: allEntries, settings, onSelectDay, onSelectWeek
   // Goals from Settings (all optional). Loss limits are dollars, targets are points.
   const num = v => { const n = parseFloat(v); return isFinite(n) && n > 0 ? n : 0; };
   const effSettings = settingsForAccount(settings, selAcct, allEntries);
-  const goals = { dLoss: num(effSettings?.dailyLossLimit), dPts: num(settings?.dailyPointTarget), wLoss: num(settings?.weeklyLossLimit), wPts: num(settings?.weeklyPointTarget) };
+  const goals = { dLoss: goalVal(effSettings, "dailyLossLimit"), dPts: goalVal(settings, "dailyPointTarget"), wLoss: goalVal(settings, "weeklyLossLimit"), wPts: goalVal(settings, "weeklyPointTarget"), dProfit: goalVal(settings, "dailyProfitTarget"), wProfit: goalVal(settings, "weeklyProfitTarget"), dPtsLim: goalVal(settings, "dailyPointLimit"), wPtsLim: goalVal(settings, "weeklyPointLimit") };
   const tiltByDay = {};
   detectTilt(entries, effSettings).forEach(d => { if (d.flags.length) tiltByDay[d.day] = d.flags.map(f => f.text); });
-  const hasGoals = goals.dLoss || effSettings.dllForDay || goals.dPts || goals.wLoss || goals.wPts;
+  const hasGoals = goals.dLoss || effSettings.dllForDay || goals.dPts || goals.wLoss || goals.wPts || goals.dProfit || goals.wProfit || goals.dPtsLim || goals.wPtsLim;
   // "breach" beats "hit" if both happen
-  const goalFlag = (pnl, pts, lossLim, ptsTarget) =>
-    lossLim && pnl <= -lossLim ? "breach" : ptsTarget && pts >= ptsTarget ? "hit" : "";
+  const goalFlag = (pnl, pts, lossLim, ptsTarget, profitTarget, ptsLimit) =>
+    (lossLim && pnl <= -lossLim) || (ptsLimit && pts <= -ptsLimit) ? "breach" : (ptsTarget && pts >= ptsTarget) || (profitTarget && pnl >= profitTarget) ? "hit" : "";
 
   // Group entries by date string YYYY-MM-DD
   const byDay = {};
@@ -5771,7 +5854,7 @@ function CalendarView({ entries: allEntries, settings, onSelectDay, onSelectWeek
                 return sum + pts;
               }, 0);
               const isToday = key === todayStr;
-              const flag = dayEntries.length ? goalFlag(pnl, netPts, effSettings.dllForDay ? effSettings.dllForDay(key) : goals.dLoss, goals.dPts) : "";
+              const flag = dayEntries.length ? goalFlag(pnl, netPts, effSettings.dllForDay ? effSettings.dllForDay(key) : goals.dLoss, goals.dPts, goals.dProfit, goals.dPtsLim) : "";
               const tilted = tiltByDay[key];
 
               return (
@@ -5847,7 +5930,7 @@ function CalendarView({ entries: allEntries, settings, onSelectDay, onSelectWeek
                   <div style={{ fontSize: 9, color: C.muted, textTransform: "uppercase", letterSpacing: narrow ? 0 : 1, marginBottom: narrow ? 1 : 4 }}>{narrow ? "Wk" : "Week"}{(() => {
                     if (!hasWeekTrades) return "";
                     const wPts = wEntries.reduce((sum, e) => sum + (parseFloat(e.tradePipCount) || 0), 0);
-                    const f = goalFlag(weekPnL, wPts, goals.wLoss, goals.wPts);
+                    const f = goalFlag(weekPnL, wPts, goals.wLoss, goals.wPts, goals.wProfit, goals.wPtsLim);
                     return f === "hit" ? " 🎯" : f === "breach" ? " 🛑" : "";
                   })()}</div>
                   {hasWeekTrades ? (
@@ -7843,8 +7926,8 @@ function buildWeekFacts(weekEntries, settings) {
   const cnt = key => { const m = {}; weekEntries.forEach(e => { if (e[key]) m[e[key]] = (m[e[key]] || 0) + 1; }); return Object.entries(m).map(([k, n]) => `${k}: ${n}×`); };
   const ex = [...cnt("exitAfter").map(x => "After exit, price… " + x), ...cnt("exitWhy").map(x => "Exited because: " + x)];
   if (ex.length) out.push({ title: "How you exited", lines: ex });
-  const dLoss = parseFloat(settings?.dailyLossLimit) > 0 ? parseFloat(settings.dailyLossLimit) : 0;
-  const dPts = parseFloat(settings?.dailyPointTarget) > 0 ? parseFloat(settings.dailyPointTarget) : 0;
+  const dLoss = goalVal(settings, "dailyLossLimit");
+  const dPts = goalVal(settings, "dailyPointTarget");
   if (dLoss || dPts) {
     const days = {}; weekEntries.forEach(e => { const d = (e.dateTime || "").slice(0, 10); days[d] = days[d] || { pnl: 0, pts: 0 }; days[d].pnl += money(e); days[d].pts += parseFloat(e.tradePipCount) || 0; });
     const hit = Object.values(days).filter(d => dPts && d.pts >= dPts).length, lim = Object.values(days).filter(d => dLoss && d.pnl <= -dLoss).length;

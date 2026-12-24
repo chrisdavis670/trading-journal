@@ -12,6 +12,12 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.5.2", title: "Add and delete your own goals", items: [
+    "Settings, Daily & Weekly Goals is now a list. Tap \"+ Add a goal\" to pick from daily, weekly, streak and per-trade goals, type a number, and you are done. Tap the ✕ to delete any goal, including the ones that were there before.",
+    "New goals: daily and weekly profit targets in dollars, point loss limits, max trades per week, stop after N wins in a row, max loss on one trade, minimum share of your rules followed, and minimum trade score.",
+    "Every tilt trigger is now on the list so you can change it or turn it off: stop after N losses in a row (it was fixed at 2), bigger size after a loss, wait time after a loss, and max trades per day. Tilt, the calendar 🎯/🛑 marks and the Analytics Tilt page follow whatever is on your list.",
+    "Delete a goal and its flag disappears everywhere, including on old trades.",
+  ] },
   { v: "1.5.1", title: "Pop-ups fit small windows", items: [
     "The warning pop-up on calendar days (tilt, goals and so on) now always fits the window. If there is not enough room below the day it opens above it, and a long one scrolls inside itself when you tap it.",
   ] },
