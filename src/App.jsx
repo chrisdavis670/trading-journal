@@ -6,6 +6,7 @@ import { SETUP_SQL, STEP_NAMES, runSetup } from "./supasetup.js";
 import { buildWeekReportHtml } from "./weekreport.js";
 import { buildWarnings } from "./limits.js";
 import { ruleFollowReport, debriefReport } from "./rulefollow.js";
+import { GLOSSARY } from "./glossary.js";
 import { scoreAll, monthStats, rReport, tradeR, exitWhyKind } from "./scoring.js";
 import { builtinProfile } from "./coaching.js";
 import { collectExtras, applyExtras, parseBackup, buildBackup, mergeEntries } from "./extras.js";
@@ -5390,6 +5391,7 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore, sync
 function CalendarView({ entries: allEntries, settings, onSelectDay, onSelectWeek, initialAcct, onAcctChange }) {
   const now = new Date();
   const [acct, setAcctRaw] = useState(initialAcct || "all");
+  const [showKey, setShowKey] = useState(false);
   const setAcct = v => { setAcctRaw(v); if (onAcctChange) onAcctChange(v); };
   const accountsList = settings?.propAccounts || [];
   const entries = acct === "all" ? allEntries : allEntries.filter(e => (acct === "none" ? !e.accountId : e.accountId === acct));
@@ -5531,11 +5533,23 @@ function CalendarView({ entries: allEntries, settings, onSelectDay, onSelectWeek
           style={{ background: "transparent", color: C.muted, border: `1px solid ${C.border}`, borderRadius: 6, padding: "6px 16px", cursor: "pointer", fontSize: 16 }}>→</button>
       </div>
 
-      {(hasGoals || Object.keys(tiltByDay).length) ? (
-        <div style={{ fontSize: 11, color: C.muted, marginBottom: 10, textAlign: "center", display: narrow ? "none" : "block" }}>
-          🎯 target reached &nbsp;·&nbsp; 🛑 loss limit reached &nbsp;·&nbsp; ⚠️ tilt or overtrading (see Analytics, Tilt) &nbsp;·&nbsp; 🏆 best trade of the month &nbsp;·&nbsp; <span style={{ background: C.loss, color: "#fff", borderRadius: 3, padding: "0 4px", fontSize: 10, fontWeight: 700 }}>L</span> worst trade of the month
-        </div>
-      ) : null}
+      <div style={{ position: "relative", textAlign: "center", marginBottom: 8 }}>
+        <button onClick={() => setShowKey(k => !k)} title="What the symbols mean" aria-label="What the symbols mean" style={{ background: "transparent", color: C.muted, border: `1px solid ${C.border}`, borderRadius: 14, padding: "2px 10px", cursor: "pointer", fontSize: 11, fontFamily: "inherit", fontWeight: 600 }}>ⓘ Key</button>
+        {showKey && (
+          <div onClick={() => setShowKey(false)} style={{ position: "fixed", inset: 0, zIndex: 120 }}>
+            <div onClick={ev => ev.stopPropagation()} style={{ position: "absolute", left: "50%", transform: "translateX(-50%)", top: "28%", width: "min(92vw, 340px)", background: C.panel, color: C.text, border: `1px solid ${C.border}`, borderRadius: 12, padding: "14px 16px", boxShadow: "0 8px 32px rgba(0,0,0,0.35)", textAlign: "left" }}>
+              <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 8 }}>Calendar key</div>
+              {GLOSSARY.filter(g => g.key).map(g => (
+                <div key={g.term} style={{ display: "flex", gap: 10, fontSize: 12, lineHeight: 1.5, marginBottom: 6 }}>
+                  <span style={{ minWidth: 22, textAlign: "center" }}>{g.term === "L" ? <span style={{ background: C.loss, color: "#fff", borderRadius: 3, padding: "0 4px", fontSize: 10, fontWeight: 700 }}>L</span> : g.term}</span>
+                  <span style={{ color: C.muted }}>{g.text.split(" (")[0].replace(/\.$/, "")}</span>
+                </div>
+              ))}
+              <div style={{ fontSize: 11, color: C.muted, marginTop: 8 }}>Every term is explained in the Guide, Glossary.</div>
+            </div>
+          </div>
+        )}
+      </div>
       {(() => {
         const mk = `${year}-${String(month + 1).padStart(2, "0")}`;
         const mo = scoreData.months[mk];
@@ -7249,6 +7263,7 @@ function InstructionsView() {
     ["phone",    "📱 Phone App"],
     ["cloud",    "☁️ Cloud Sync"],
     ["tips",     "💡 Tips & Backups"],
+    ["glossary", "📚 Glossary"],
     ["news",     "🆕 What's new"],
   ];
 
@@ -7379,6 +7394,26 @@ function InstructionsView() {
         </Section>
       </div>
     ),
+
+    "glossary": (() => {
+      const GlossaryTab = () => {
+        const [q, setQ] = useState("");
+        const list = GLOSSARY.filter(g => !q.trim() || (g.term + " " + g.text).toLowerCase().includes(q.trim().toLowerCase()));
+        return (
+          <div>
+            <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search a word or symbol" style={{ width: "100%", boxSizing: "border-box", background: C.panel, color: C.text, border: `1px solid ${C.border}`, borderRadius: 8, padding: "9px 12px", fontSize: 14, fontFamily: "inherit", marginBottom: 14 }} />
+            {list.length === 0 && <div style={{ color: C.muted, fontSize: 13 }}>Nothing matches.</div>}
+            {list.map(g => (
+              <div key={g.term} style={{ display: "flex", gap: 14, padding: "10px 0", borderBottom: `1px solid ${C.border}`, alignItems: "baseline" }}>
+                <div style={{ minWidth: 130, maxWidth: 130, fontWeight: 700, fontSize: 13, color: C.accent, overflowWrap: "anywhere" }}>{g.term === "L" ? <span style={{ background: C.loss, color: "#fff", borderRadius: 3, padding: "0 6px", fontSize: 12 }}>L</span> : g.term}</div>
+                <div style={{ fontSize: 13, color: C.text, lineHeight: 1.6, minWidth: 0 }}>{g.text}</div>
+              </div>
+            ))}
+          </div>
+        );
+      };
+      return <GlossaryTab />;
+    })(),
 
     "news": (
       <div>

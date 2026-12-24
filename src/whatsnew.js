@@ -12,6 +12,10 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.3.84", title: "Glossary and a cleaner calendar", items: [
+    "The long line of symbol meanings under the calendar is gone. A small ⓘ Key button now opens a short list when you want it.",
+    "New in the Guide: Glossary. A searchable list of every symbol and word the journal uses (R, score, tilt, drawdown, and more).",
+  ] },
   { v: "1.3.83", title: "Side menu on the computer", items: [
     "On the computer, the tabs that ran across the top are now a menu down the left side (Calendar, Log, Analytics, Accounts, Psychology, Settings, Guide, Errors).",
     "The phone is unchanged: it keeps the bar along the bottom. The app still opens on the same screen as before.",

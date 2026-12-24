@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.84
+- `src/glossary.js` (`GLOSSARY`): one list for the Guide tab "Glossary" (searchable) and the calendar ⓘ Key popup (entries with `key: true`). The wordy symbol legend under the calendar was removed.
+
 ## 1.3.83
 - Desktop (width over 900 px): top nav replaced by a fixed left side menu (`.tj-side`, 176 px, same `NAV_TABS` and icons as the phone bar); main column shifts right. Phone bottom bar unchanged. Start screen unchanged.
 
