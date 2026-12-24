@@ -1888,9 +1888,10 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
 }
 
 // ── ANALYTICS ─────────────────────────────────────────────────────────────────
-function Analytics({ entries: allEntries, settings, onDrillDown }) {
+function Analytics({ entries: allEntries, settings, onDrillDown, nav }) {
   const anNarrow = useMedia("(max-width: 700px)");
-  const [sub, setSub] = useState("overview");
+  const [sub, setSub] = useState((nav && nav.view === "analytics" && nav.key) || "overview");
+  useEffect(() => { if (nav && nav.view === "analytics" && nav.key) setSub(nav.key); }, [nav && nav.n]);
   const [acct, setAcct] = useState("all");
   const [monthSel, setMonthSel] = useState("");
   const scoreData = useMemo(() => computeScores(allEntries, settings), [allEntries, settings]);
@@ -1918,7 +1919,6 @@ function Analytics({ entries: allEntries, settings, onDrillDown }) {
     ["monthly",   "Monthly"],
     ["mistakes",  "Mistakes"],
     ["tilt",      "Tilt"],
-    ["accounts",  "Accounts"],
   ];
 
   const TabBar = () => (
@@ -4051,13 +4051,14 @@ function AccountsView({ entries, settings }) {
           const lim = accountLimits(a);
           const ddS = drawdownStatus(a, ts);
           return (
-            <div key={a.id} style={{ background: C.panel, border: `1px solid ${C.border}`, borderRadius: 12, padding: 18, opacity: a.closed ? 0.7 : 1 }}>
+            <div key={a.id} id={`acct-${a.id}`} style={{ scrollMarginTop: 70, background: C.panel, border: `1px solid ${C.border}`, borderRadius: 12, padding: 18, opacity: a.closed ? 0.7 : 1 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
                 <div style={{ fontSize: 16, fontWeight: 700 }}>{a.nickname || "Account"}</div>
                 <div style={{ fontSize: 11, color: C.muted }}>{[KIND[a.kind], pos(a.size) ? "$" + pos(a.size).toLocaleString("en-US") : "", a.closed ? "closed" : ""].filter(Boolean).join(" · ")}</div>
               </div>
               {bal && <Row label="Balance now" val={money(bal.balance)} note={`Started ${money(bal.start)}${bal.cash ? `, deposits and withdrawals ${bal.cash >= 0 ? "+" : "-"}${money(Math.abs(bal.cash))}` : ""}`} />}
               <Row label="Net P&L" val={fmtDollar(cum)} color={cum >= 0 ? C.accent : C.loss} note={`${ts.length} trade${ts.length === 1 ? "" : "s"}${from ? ` since ${from}` : ""}`} />
+              {days.length > 0 && <Row label="Worst day" val={fmtDollar(Math.min(...days.map(x => x.v)))} color={Math.min(...days.map(x => x.v)) < 0 ? C.loss : C.text} />}
               <Row label="Today" val={fmtDollar(today)} color={today > 0 ? C.accent : today < 0 ? C.loss : C.text} />
               {target > 0 && (
                 <div style={{ padding: "9px 0", borderBottom: `1px solid ${C.border}` }}>
@@ -4240,8 +4241,20 @@ function LinesEditor({ value, onChange, rows = 4 }) {
 
 function CollapsibleSection({ title, children, defaultOpen = true }) {
   const [open, setOpen] = useState(defaultOpen);
+  const boxRef = useRef(null);
+  useEffect(() => {
+    const go = d => {
+      if (!d || d.view !== "settings" || !d.key || !String(title).toLowerCase().includes(String(d.key).toLowerCase())) return;
+      setOpen(true);
+      setTimeout(() => { try { boxRef.current && boxRef.current.scrollIntoView({ behavior: "smooth", block: "start" }); } catch {} }, 80);
+    };
+    go(window.__tjNav && Date.now() - window.__tjNav.t < 2500 ? window.__tjNav : null);
+    const h = e => go(e.detail);
+    window.addEventListener("tj-nav", h);
+    return () => window.removeEventListener("tj-nav", h);
+  }, []);
   return (
-    <div style={{ background: C.panel, border: `1px solid ${C.border}`, borderRadius: 10, marginBottom: 14, overflow: "hidden" }}>
+    <div ref={boxRef} style={{ scrollMarginTop: 70, background: C.panel, border: `1px solid ${C.border}`, borderRadius: 10, marginBottom: 14, overflow: "hidden" }}>
       <button onClick={() => setOpen(o => !o)} style={{
         width: "100%", display: "flex", justifyContent: "space-between", alignItems: "center",
         padding: "16px 20px", background: "transparent", border: "none", cursor: "pointer",
@@ -4695,7 +4708,7 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore, sync
       {/* Prop accounts */}
       <CollapsibleSection title="🏦 Trading Accounts (optional)" defaultOpen={false}>
         <div style={{ fontSize: 12, color: C.muted, marginBottom: 12, lineHeight: 1.6 }}>
-          Give each account a nickname and its limits. Use a nickname only. Never type the account number. Trades can be tagged to an account, and Analytics, Accounts shows how each one is doing against its limits after you trade.
+          Give each account a nickname and its limits. Use a nickname only. Never type the account number. Trades can be tagged to an account, and the Accounts tab shows how each one is doing against its limits after you trade.
         </div>
         {(local.propAccounts || []).map((a, i) => {
           const upd = (k, v) => set("propAccounts", (local.propAccounts || []).map((r, j) => j === i ? { ...r, [k]: v } : r));
@@ -7334,8 +7347,9 @@ function NoticeCard({ kind, seen, onClose, onLink }) {
   );
 }
 
-function InstructionsView() {
-  const [tab, setTab] = useState("start");
+function InstructionsView({ nav }) {
+  const [tab, setTab] = useState((nav && nav.view === "instructions" && nav.key) || "start");
+  useEffect(() => { if (nav && nav.view === "instructions" && nav.key) setTab(nav.key); }, [nav && nav.n]);
 
   const TABS = [
     ["start",    "🚀 Getting Started"],
@@ -9296,6 +9310,8 @@ function ErrorLogModal({ errors, onClose, onClear }) {
 
 function App() {
   const [view, setView] = useState("calendar");
+  const [navItem, setNavItem] = useState(null);
+  const [menuOpen, setMenuOpen] = useState({});
   const [showStart, setShowStart] = useState(true);
   const [linkOpen, setLinkOpen] = useState(false);
   const [installEvt, setInstallEvt] = useState(null);
@@ -9789,7 +9805,33 @@ function App() {
     }
   }
 
-  const SIDE_W = 176;
+  const SIDE_W = 200;
+  const limWarn = useMemo(() => { try { return computeLimitWarnings(entries, settings); } catch { return []; } }, [entries, settings]);
+  const acctLevel = name => { const w = limWarn.filter(x => x.name === name); return w.some(x => x.level === "red") ? "red" : w.length ? "yellow" : "ok"; };
+  const goNav = (v, key) => {
+    const d = { view: v, key: key || null, n: Date.now(), t: Date.now() };
+    window.__tjNav = d; setNavItem(d); setView(v);
+    if (v !== "log") setFilterDay(null);
+    setTimeout(() => { try { window.dispatchEvent(new CustomEvent("tj-nav", { detail: d })); } catch {} if (key && key.startsWith("acct:")) { const el = document.getElementById("acct-" + key.slice(5)); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); } }, 120);
+  };
+  const MENU_SUB = {
+    analytics: [
+      ["Performance", [["overview", "Overview"], ["pnl", "P&L Curve"], ["monthly", "Monthly"]]],
+      ["When and where", [["sessions", "Sessions"], ["timeofday", "Time of Day"], ["winloss", "Win / Loss"], ["setups", "Setups"]]],
+      ["Quality", [["grades", "Setup Grades"], ["rscore", "R & Score"], ["rules", "Rule Following"]]],
+      ["Behavior", [["mistakes", "Mistakes"], ["tilt", "Tilt"], ["debriefs", "Debrief vs Results"]]],
+    ],
+    settings: [
+      ["Trading setup", [["Trading Accounts", "Trading Accounts"], ["Futures Contracts", "Futures Contracts"], ["Default lot sizes", "Default lot sizes"], ["Dollars per point", "Dollars per point"], ["Default SL and TP", "Default SL and TP"]]],
+      ["Your rules", [["Trading Plan", "Trading Plan"], ["Confluences", "Confluences"], ["Discipline Rules", "Discipline Rules"], ["Mistake Tags", "Mistake Tags"], ["Setup Grade Descriptions", "Grade Descriptions"], ["Daily & Weekly Goals", "Daily & Weekly Goals"]]],
+      ["Quick picks and replay", [["Exit & Debrief Quick Picks", "Exit & Debrief Quick Picks"], ["Chart URLs", "Chart URLs for Replay"], ["Trade Replay", "Trade Replay"]]],
+      ["Connections", [["Cloud Sync", "Cloud Sync"], ["AI Provider", "AI Provider"]]],
+      ["This app", [["Start Screen", "Start Screen"], ["Appearance", "Appearance"], ["Backup & Restore", "Backup & Restore"]]],
+    ],
+    instructions: [
+      [null, [["start", "Getting Started"], ["phone", "Phone App"], ["cloud", "Cloud Sync"], ["tips", "Tips & Backups"], ["glossary", "Glossary"], ["news", "What's new"]]],
+    ],
+  };
   const NAV_TABS = [
     ["calendar",     "📅", "Calendar"],
     ["log",          "📋", "Log"],
@@ -9969,29 +10011,59 @@ function App() {
         <nav className="tj-side" style={{ position: "fixed", left: 0, top: 54, bottom: 0, width: SIDE_W, background: C.panel, borderRight: `1px solid ${C.border}`, padding: "12px 8px", display: "flex", flexDirection: "column", gap: 2, overflowY: "auto", zIndex: 90 }}>
           {NAV_TABS.map(([v, , label]) => {
             const active = view === v;
+            const hasSub = !!MENU_SUB[v] || v === "accounts";
+            const open = hasSub && active && menuOpen[v] !== false;
+            const subBtn = { display: "flex", alignItems: "center", gap: 8, textAlign: "left", background: "transparent", color: C.muted, border: "none", borderRadius: 6, padding: "6px 10px 6px 38px", fontSize: 12, fontWeight: 600, cursor: "pointer", fontFamily: "inherit", width: "100%" };
+            const dot = lv => <span style={{ width: 8, height: 8, borderRadius: 4, flexShrink: 0, background: lv === "red" ? C.loss : lv === "yellow" ? C.yellow : C.accent }} />;
             return (
-              <button key={v} onClick={() => { if (v === "errors") { setShowErrorLog(true); return; } setView(v); if (v !== "log") setFilterDay(null); else if (!filterDay) setLogAcctKeep("all"); }}
-                style={{ display: "flex", alignItems: "center", gap: 10, textAlign: "left", background: active ? C.accentDim : "transparent", color: active ? C.accent : C.muted, border: "none", borderRadius: 8,
-                  padding: "10px 12px", fontSize: 13, fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap", fontFamily: "inherit" }}>
-                <span style={{ position: "relative", display: "flex" }}><NavIcon v={v} />
-                  {v === "errors" && errorLog.length > 0 && <span style={{ position: "absolute", top: -3, right: -5, width: 8, height: 8, borderRadius: 4, background: C.loss }} />}
-                </span>
-                {label}
-              </button>
+              <div key={v}>
+                <button onClick={() => {
+                    if (v === "errors") { setShowErrorLog(true); return; }
+                    if (hasSub && active) setMenuOpen(m => ({ ...m, [v]: m[v] === false }));
+                    else { setMenuOpen(m => ({ ...m, [v]: true })); goNav(v, null); if (v === "log" && !filterDay) setLogAcctKeep("all"); }
+                  }}
+                  style={{ display: "flex", alignItems: "center", gap: 10, textAlign: "left", background: active ? C.accentDim : "transparent", color: active ? C.accent : C.muted, border: "none", borderRadius: 8, width: "100%",
+                    padding: "10px 12px", fontSize: 13, fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap", fontFamily: "inherit" }}>
+                  <span style={{ position: "relative", display: "flex" }}><NavIcon v={v} />
+                    {v === "errors" && errorLog.length > 0 && <span style={{ position: "absolute", top: -3, right: -5, width: 8, height: 8, borderRadius: 4, background: C.loss }} />}
+                  </span>
+                  <span style={{ flex: 1 }}>{label}</span>
+                  {hasSub && <span style={{ fontSize: 9, transition: "transform 0.15s", transform: open ? "rotate(180deg)" : "none" }}>▼</span>}
+                </button>
+                {open && MENU_SUB[v] && MENU_SUB[v].map(([g, items]) => (
+                  <div key={g || "x"} style={{ marginBottom: 4 }}>
+                    {g && <div style={{ fontSize: 9, letterSpacing: 1.5, textTransform: "uppercase", color: C.muted, opacity: 0.8, fontWeight: 700, padding: "8px 10px 3px 38px" }}>{g}</div>}
+                    {items.map(([k, lbl]) => {
+                      const cur = navItem && navItem.view === v && navItem.key === k;
+                      return <button key={k} onClick={() => goNav(v, k)} style={{ ...subBtn, color: cur ? C.accent : C.muted }}>{lbl}</button>;
+                    })}
+                  </div>
+                ))}
+                {open && v === "accounts" && (
+                  <div style={{ marginBottom: 4 }}>
+                    {(settings?.propAccounts || []).slice().sort((x, y) => (x.closed ? 1 : 0) - (y.closed ? 1 : 0)).map(ac => (
+                      <button key={ac.id} onClick={() => goNav("accounts", "acct:" + ac.id)} style={{ ...subBtn, opacity: ac.closed ? 0.6 : 1 }}>
+                        {dot(ac.closed ? "ok" : acctLevel(ac.nickname || "Account"))}<span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{ac.nickname || "Account"}</span>
+                      </button>
+                    ))}
+                    <button onClick={() => goNav("settings", "Trading Accounts")} style={{ ...subBtn, color: C.accent }}>+ Add account</button>
+                  </div>
+                )}
+              </div>
             );
           })}
         </nav>
       )}
-      <div className="tj-main" style={{ padding: "20px 16px", maxWidth: 1040, margin: "0 auto", ...(phone ? {} : { marginLeft: "max(176px, calc(50vw - 432px))", marginRight: "auto" }) }}>
+      <div className="tj-main" style={{ padding: "20px 16px", maxWidth: 1040, margin: "0 auto", ...(phone ? {} : { marginLeft: "max(200px, calc(50vw - 420px))", marginRight: "auto" }) }}>
         {view === "new"       && <EntryForm onSave={saveEntry} onCancel={() => setView("calendar")} settings={settings} entries={entries} />}
         {view === "edit"      && editingEntry && <EntryForm onSave={updateEntry} onCancel={() => { setEditingEntry(null); setView("log"); }} settings={settings} initialEntry={editingEntry} entries={entries} />}
         {view === "calendar"  && <CalendarView entries={entries} settings={settings} initialAcct={calAcctKeep} onAcctChange={setCalAcctKeep} onSelectDay={(key, _d, acct) => { setFilterDay(key); setLogAcctKeep(acct || "all"); setView("log"); }} onSelectWeek={(start, end, wEntries) => setWeekModal({ weekStart: start, weekEnd: end, weekEntries: wEntries })} />}
         {view === "log"       && <TradeLog key={logAcctKeep + (filterDay || "")} initialAcct={logAcctKeep} entries={entries} onEditEntry={(e) => { setEditingEntry(e); setView("edit"); }} onDelete={deleteEntry} settings={settings} filterDay={filterDay} onClearFilter={() => { setFilterDay(null); setAnalyticsFilter(null); setView("calendar"); }} onViewPlan={() => setPlanViewerOpen(true)} analyticsFilter={analyticsFilter} onClearAnalyticsFilter={() => { setAnalyticsFilter(null); setView("analytics"); }} />}
-        {view === "analytics" && <Analytics entries={entries} settings={settings} onDrillDown={(filter) => { setAnalyticsFilter(filter); setFilterDay(null); setLogAcctKeep("all"); setView("log"); }} />}
+        {view === "analytics" && <Analytics nav={navItem} entries={entries} settings={settings} onDrillDown={(filter) => { setAnalyticsFilter(filter); setFilterDay(null); setLogAcctKeep("all"); setView("log"); }} />}
         {view === "accounts"     && <AccountsView entries={entries} settings={settings} />}
         {view === "psychology"   && <PsychologyView entries={entries} settings={settings} />}
         {view === "settings"      && <SettingsView settings={settings} onSave={saveSettingsWithAlert} onSaveSilent={saveSettings} entries={entries} onRestore={restoreBackup} onRetag={retagAccount} sync={{ linkCode: linkFromCode, signIn: supaSignIn, signOut: supaSignOut, syncNow, pushMySettings, pullCloudSettings, adoptCloudNow, lastSync: lastSyncState }} />}
-        {view === "instructions"  && <InstructionsView />}
+        {view === "instructions"  && <InstructionsView nav={navItem} />}
       </div>
 
       {/* Paste JSON Modal */}

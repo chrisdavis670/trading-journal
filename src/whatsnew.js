@@ -12,6 +12,11 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.3.87", title: "Side menu with lists", items: [
+    "On the computer, Analytics, Accounts, Settings and the Guide now open a short list in the left menu. Click an item to jump straight to it (Analytics is grouped as Performance, When and where, Quality, Behavior; Settings as Trading setup, Your rules, Quick picks and replay, Connections, This app).",
+    "Under Accounts, each of your accounts is listed with a dot: green is fine, yellow is close to a limit, red is at a limit. Click a name to jump to its card, or choose + Add account.",
+    "The old Accounts page inside Analytics is gone because the Accounts tab already shows the same numbers. The Accounts tab gained a Worst day line.",
+  ] },
   { v: "1.3.86", title: "Calendar fits the screen, Log sorting", items: [
     "On the computer, the calendar now sizes itself so the whole month fits the window with no scrolling, for months with five or six weeks.",
     "The Log has a Sort by box: newest first (as before), oldest first, biggest win, biggest loss, highest score, lowest score. It remembers your choice on each device.",

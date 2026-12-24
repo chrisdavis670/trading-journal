@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.87
+- Desktop side menu has dropdowns (`MENU_SUB` in App.jsx, `goNav`, `window.__tjNav` + `tj-nav` event): Analytics (4 groups), Settings (5 groups, opens and scrolls to the matching `CollapsibleSection` by title), Guide pages, Accounts (one item per account with a limit-status dot from `computeLimitWarnings`, plus + Add account). Analytics and InstructionsView take a `nav` prop. Phone unchanged.
+- Removed the duplicate "Accounts" sub-tab from Analytics (the view code `accounts:` stays unused in `views`); Accounts tab gets a "Worst day" row.
+
 ## 1.3.86
 - Calendar (desktop): `cellH` from window height and number of weeks so the month fits without scrolling (54 to 88 px boxes); phone unchanged.
 - Log: "Sort by" select (`tj_log_sort` in localStorage, per device): newest, oldest, biggest win/loss, highest/lowest score.
