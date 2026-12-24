@@ -4629,7 +4629,8 @@ function GoalsEditor({ local, setLocal }) {
   const free = GOAL_TYPES.filter(g => !active.includes(g));
   const edit = (k, v) => { setPending(p => ({ ...p, [k]: true })); setLocal(p => ({ ...p, [k]: v, goalsOff: { ...(p.goalsOff || {}), [k]: false } })); };
   const del = k => { setPending(p => { const n = { ...p }; delete n[k]; return n; }); setLocal(p => ({ ...p, [k]: "", goalsOff: { ...(p.goalsOff || {}), [k]: true } })); };
-  const add = k => { if (!k) return; setPending(p => ({ ...p, [k]: true })); setLocal(p => ({ ...p, goalsOff: { ...(p.goalsOff || {}), [k]: false } })); setPick(""); };
+  // A new goal starts with its suggested number as a real, saved value (a grey placeholder alone would never be saved or synced).
+  const add = k => { if (!k) return; const g = GOAL_TYPES.find(x => x.k === k) || {}; const v = String(GOAL_DEFAULTS[k] || g.ph || ""); setPending(p => ({ ...p, [k]: true })); setLocal(p => ({ ...p, [k]: v, goalsOff: { ...(p.goalsOff || {}), [k]: false } })); setPick(""); };
   return (
     <div>
       {active.length === 0 && <div style={{ fontSize: 12, color: C.muted, marginBottom: 10 }}>No goals yet. Add one below.</div>}

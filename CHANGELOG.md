@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.5.11
+- Fix: a goal you add from the list now starts with its suggested number as a real saved value. Before, the box only showed a grey suggestion, so the goal never saved or synced until you typed a number.
+
 ## 1.5.10
 - The Sync message now also says what happened with settings (sent, received, or already match with both times), so a goal that does not travel can be traced.
 
