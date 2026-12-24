@@ -12,6 +12,10 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.4.2", title: "New trade time and sessions fixed", items: [
+    "A new trade now starts at the current New York time. It was starting at universal time, hours ahead of your clock.",
+    "Trades that only have a close time are now moved to the new session hours too, so the Old overlap bar in Analytics, Sessions empties out.",
+  ] },
   { v: "1.4.1", title: "Market chosen when you make an account", items: [
     "A new account now asks Futures or Forex right after its type, so it is fixed from the start. Accounts you already had were filled in once from their trades and stay that way. You can still change it any time in Settings, Trading Accounts.",
   ] },

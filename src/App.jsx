@@ -287,9 +287,9 @@ function blankEntry(instrument = "", settings = DEFAULT_SETTINGS) {
     : "";
   return {
     id: Date.now().toString(),
-    dateTime: new Date().toISOString().slice(0, 16),
+    dateTime: easternNowLocal(),
     tzOffset: -new Date().getTimezoneOffset(), // minutes from UTC, e.g. EST=-300, MT=-360
-    instrument: instrument || "", session: "", direction: "", result: "",
+    instrument: instrument || "", session: sessionFromTime(easternNowLocal()), direction: "", result: "",
     entryPrice: "", tpPrice: "", slPrice: "", exitPrice: "", lotSize: lotSize || "",
     tradePipCount: "", riskPips: "", rrRatio: "",
     priceContinued: "",
@@ -560,6 +560,11 @@ function ScreenshotUploader({ screenshots, onChange }) {
 // Session from the entry time, read as Eastern (New York) clock time. Same hours all year.
 // A trade belongs to the newest session that has opened: Asian 5pm-3am, London 3-8am, New York 8am-5pm.
 export const SESSION_WINDOWS = [["Asian", "5pm to 3am"], ["London", "3am to 8am"], ["New York", "8am to 5pm"]];
+// "YYYY-MM-DDTHH:MM" for right now on the New York clock, whatever time zone the device is set to.
+export function easternNowLocal() {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).formatToParts(new Date()).map(x => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
+}
 export function sessionFromTime(dateTimeStr) {
   const m = /[T ](\d{2}):(\d{2})/.exec(dateTimeStr || "");
   if (!m) return "";
@@ -9647,7 +9652,7 @@ function App() {
   useEffect(() => {
     if (!loaded) return;
     const to = {};
-    entries.forEach(e => { if (e.timeIsClose) return; const ns = sessionFromTime(e.dateTime); if (ns && ns !== (e.session || "")) to[e.id] = ns; });
+    entries.forEach(e => { const ns = sessionFromTime(e.dateTime); if (ns && ns !== (e.session || "")) to[e.id] = ns; });
     const n = Object.keys(to).length;
     if (!n) return;
     const now = new Date().toISOString();

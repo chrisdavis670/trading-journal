@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.2
+- New trade default `dateTime` is the New York clock (`easternNowLocal`), not UTC; session is set at creation. Found by looking at the real app: the form showed 5:36 AM at 12:36 AM Eastern.
+- The automatic re-session now includes trades flagged `timeIsClose` (24 trades stayed on "London/NY Overlap").
+
 ## 1.4.1
 - New accounts ask for Market (futures/forex) as step 2 (`needMarket`); existing accounts without one get the guessed value saved once on load, so it no longer changes with their trades.
 
