@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.4.6
+- Quality of life: All Yes button on rule compliance (only unanswered rules); last-used lot size per instrument/account (`pickLot`, `lotTouched` ref); Log 'Needs journaling' filter (`needsJournaling`, state `logNeeds` kept in App) with 'Open the newest one'; price sanity prompt on save/update (`priceLooksOff`: 8+ earlier trades, more than 20% from median entry, window.confirm). Fixed `entry.screenshots.some` crash for trades without a screenshots list. Glossary: Needs journaling, All Yes. Tests: /tmp/synctest/t_qol.mjs (12), cmp/t_qol.py.
+
 ## 1.4.5
 - Error dot: errors carry `at`; `errSeenAt` is set when the error list is open; the Settings dot/badge counts only errors newer than that plus `syncStatus === "error"`. Per device, not synced.
 

@@ -1007,6 +1007,15 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
     return b;
   });
   const [tab, setTab] = useState("manual");
+  // Contracts / lot size start from what you used last time on that instrument (same account first), until you type your own.
+  const lotTouched = useRef(!!initialEntry);
+  const lastLotFor = (sym, acctId) => {
+    const ok = entries.filter(e => e.instrument === sym && e.lotSize && parseFloat(e.lotSize) > 0 && e.id !== (initialEntry && initialEntry.id));
+    const same = ok.filter(e => acctId && e.accountId === acctId);
+    const pool = same.length ? same : ok;
+    return pool.length ? String(pool.slice().sort((x, y) => String(y.dateTime || "").localeCompare(String(x.dateTime || "")))[0].lotSize) : "";
+  };
+  const pickLot = (p, sym, dflt) => (lotTouched.current && p.lotSize) ? p.lotSize : (lastLotFor(sym, p.accountId) || dflt);
 
   function set(k, v) { setEntry(p => ({ ...p, [k]: v })); }
 
@@ -1100,8 +1109,8 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
                 <div style={{ marginBottom: 16 }}>
                   <SectionTitle>Instrument</SectionTitle>
                   {showForex && <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10 }}>
-                    <BB label="🇺🇸 US30"   active={entry.instrument==="US30"}   colorKey="blue" onClick={()=>setEntry(p=>({...p,instrument:"US30",   lotSize: p.lotSize || String(settings.defaultUS30Lots)}))} />
-                    <BB label="🥇 XAUUSD" active={entry.instrument==="XAUUSD"} colorKey="blue" onClick={()=>setEntry(p=>({...p,instrument:"XAUUSD", lotSize: p.lotSize || String(settings.defaultXAULots)}))} />
+                    <BB label="🇺🇸 US30"   active={entry.instrument==="US30"}   colorKey="blue" onClick={()=>setEntry(p=>({...p,instrument:"US30",   lotSize: pickLot(p, "US30", String(settings.defaultUS30Lots))}))} />
+                    <BB label="🥇 XAUUSD" active={entry.instrument==="XAUUSD"} colorKey="blue" onClick={()=>setEntry(p=>({...p,instrument:"XAUUSD", lotSize: pickLot(p, "XAUUSD", String(settings.defaultXAULots))}))} />
                     <BB label="+ Other" active={!!entry.instrument && entry.instrument!=="US30" && entry.instrument!=="XAUUSD" && !futureInfo(entry.instrument)} colorKey="blue" onClick={()=>setEntry(p=>({ ...p, instrument: (p.instrument && p.instrument!=="US30" && p.instrument!=="XAUUSD") ? p.instrument : "Other", lotSize: (p.instrument && p.instrument!=="US30" && p.instrument!=="XAUUSD") ? p.lotSize : "" }))} />
                   </div>}
                   {showFutures && <>
@@ -1109,7 +1118,7 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 10 }}>
                     {FUTURES_TABLE.map(f => (
                       <BB key={f.sym} label={f.sym} sub={`$${f.perPt}/pt`} active={futureInfo(entry.instrument)?.sym === f.sym} colorKey="blue"
-                        onClick={()=>setEntry(p=>({...p, instrument: f.sym, lotSize: (futureInfo(p.instrument) ? p.lotSize : "") || String(settings.defaultFuturesContracts || 1)}))} />
+                        onClick={()=>setEntry(p=>({...p, instrument: f.sym, lotSize: pickLot(p, f.sym, String(settings.defaultFuturesContracts || 1))}))} />
                     ))}
                   </div>
                   </>}
@@ -1146,7 +1155,7 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
                   <input
                     type="text" inputMode="decimal"
                     value={entry.lotSize}
-                    onChange={e => set("lotSize", e.target.value)}
+                    onChange={e => { lotTouched.current = true; set("lotSize", e.target.value); }}
                     placeholder={entry.instrument === "XAUUSD" ? "e.g. 0.20" : "e.g. 10"}
                     style={inputStyle}
                   />
@@ -1499,7 +1508,11 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
                   return (
                   <div style={{ marginTop: 8, marginBottom: 18 }}>
                     <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 10, fontWeight: 600 }}>📋 Rule Compliance</div>
-                    <div style={{ fontSize: 11, color: C.muted, marginBottom: 12 }}>Did you follow each rule on this trade?</div>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 12, flexWrap: "wrap" }}>
+                      <div style={{ fontSize: 11, color: C.muted }}>Did you follow each rule on this trade?</div>
+                      <button type="button" onClick={() => { const cur = entry.tradeRules || {}; const all = { ...cur }; formRules.forEach(r => { if (all[r.id] === undefined) all[r.id] = true; }); set("tradeRules", all); }}
+                        style={{ padding: "5px 12px", borderRadius: 6, fontSize: 12, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", background: C.accentDim, color: C.accent, border: `1px solid ${C.accent}55` }}>✓ All Yes</button>
+                    </div>
                     {formRules.map(r => {
                       const val = (entry.tradeRules || {})[r.id]; // true=yes, false=no, undefined=unanswered
                       return (
@@ -1651,7 +1664,7 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
           })()}
 
           {/* Screenshots section */}
-          <FormFold title="Chart screenshots" hint="4 slots" startOpen={entry.screenshots.some(x => x.data)}>
+          <FormFold title="Chart screenshots" hint="4 slots" startOpen={(entry.screenshots || []).some(x => x.data)}>
             <ScreenshotUploader screenshots={entry.screenshots} onChange={ss=>set("screenshots",ss)}/>
           </FormFold>
 
@@ -2945,7 +2958,30 @@ function Analytics({ entries: allEntries, settings, onDrillDown, nav, hideTabs }
 }
 
 // ── TRADE LOG ─────────────────────────────────────────────────────────────────
-function TradeLog({ initialAcct, entries: allLogEntries, onDelete, onEditEntry, settings, filterDay, onClearFilter, onViewPlan, analyticsFilter, onClearAnalyticsFilter }) {
+// A trade that still needs its journal work: no rule answers and no old-style score ticks.
+export function needsJournaling(e) {
+  const answered = Object.values(e.tradeRules || {}).some(v => v === true || v === false);
+  const oldScore = Object.values(e.disciplineScore || {}).some(Boolean);
+  return !answered && !oldScore;
+}
+
+// Price sanity check: a price far from what you usually see on that instrument (needs 8 earlier trades to compare).
+export function priceLooksOff(e, others) {
+  const sym = e.instrument;
+  if (!sym) return "";
+  const nums = (others || []).filter(x => x.instrument === sym && x.id !== e.id).map(x => parseFloat(x.entryPrice)).filter(n => n > 0).sort((a, b) => a - b);
+  if (nums.length < 8) return "";
+  const med = nums[Math.floor(nums.length / 2)];
+  for (const [label, key] of [["entry price", "entryPrice"], ["exit price", "exitPrice"]]) {
+    const v = parseFloat(e[key]);
+    if (v > 0 && Math.abs(v - med) / med > 0.2) return `The ${label} (${v}) is far from your usual ${sym} price (about ${Math.round(med)}).\n\nSave it anyway?`;
+  }
+  return "";
+}
+
+function TradeLog({ initialAcct, entries: allLogEntries, onDelete, onEditEntry, settings, filterDay, onClearFilter, onViewPlan, analyticsFilter, onClearAnalyticsFilter, needsKeep, onNeedsChange }) {
+  const [needsOnly, setNeedsOnlyRaw] = useState(!!needsKeep);
+  const setNeedsOnly = v => { setNeedsOnlyRaw(v); if (onNeedsChange) onNeedsChange(v); };
   const [lightbox, setLightbox] = useState(null);
   const [suggestionModal, setSuggestionModal] = useState(null);
   const [replayEntry, setReplayEntry] = useState(null);
@@ -2995,6 +3031,7 @@ TRADE:
       : filterDay
       ? entries.filter(e => (e.dateTime || "").slice(0, 10) === filterDay)
       : entries;
+    if (needsOnly) list = list.filter(needsJournaling);
     // Apply date range filter
     if (!filterDay) {
       if (dateFrom) list = list.filter(e => (e.dateTime || "").slice(0, 10) >= dateFrom);
@@ -3304,6 +3341,22 @@ TRADE:
       })()}
 
       {displayed.length > 0 && <TipNote id="score"><strong>Scores and marks.</strong> Each trade shows a score out of 100. Tap it to see how it was worked out. The 🏆 is the best trade of the month and the red <strong>L</strong> the worst; a * on a score means something it needs (grade, checks, stop price, exit reason) isn't filled in yet.</TipNote>}
+      {(() => {
+        const nNeed = entries.filter(needsJournaling).length;
+        if (!nNeed && !needsOnly) return null;
+        const nextOne = [...displayed].sort((x, y) => String(y.dateTime || "").localeCompare(String(x.dateTime || "")))[0];
+        return (
+          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10, flexWrap: "wrap" }}>
+            <button type="button" onClick={() => setNeedsOnly(!needsOnly)} style={{ padding: "6px 12px", borderRadius: 8, fontSize: 12, fontWeight: 700, cursor: "pointer", fontFamily: "inherit",
+              background: needsOnly ? C.accentDim : "transparent", color: needsOnly ? C.accent : C.muted, border: `1px solid ${needsOnly ? C.accent + "55" : C.border}` }}>
+              📝 Needs journaling ({nNeed}){needsOnly ? " ✓" : ""}
+            </button>
+            {needsOnly && nextOne && <button type="button" onClick={() => onEditEntry(nextOne)} style={{ padding: "6px 12px", borderRadius: 8, fontSize: 12, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", background: C.accent, color: C.onAccent || C.bg, border: "none" }}>Open the newest one →</button>}
+            {needsOnly && !nextOne && <span style={{ fontSize: 12, color: C.muted }}>All caught up. Every trade here has rule answers.</span>}
+            {!needsOnly && <span style={{ fontSize: 11, color: C.muted }}>Trades with no rule answers yet</span>}
+          </div>
+        );
+      })()}
       {displayed.length > 1 && (
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10, fontSize: 12, color: C.muted }}>
           <label htmlFor="tj-log-sort" style={{ fontWeight: 600 }}>Sort by</label>
@@ -9368,6 +9421,7 @@ function App() {
   const [candleCache, setCandleCache] = useState({}); // { "INSTRUMENT_YYYY-MM-DD": { m1, m5, m15, h1 } }
   const candleCacheRef = useRef({});
   const [filterDay, setFilterDay] = useState(null);
+  const [logNeeds, setLogNeeds] = useState(false);
   const [calAcctKeep, setCalAcctKeep] = useState("all");   // the account picked on the calendar, kept when you open a day
   const [logAcctKeep, setLogAcctKeep] = useState("all");
   const [analyticsFilter, setAnalyticsFilter] = useState(null); // { label, ids }
@@ -9704,6 +9758,7 @@ function App() {
   }
 
   function saveEntry(e) {
+    { const warn = priceLooksOff(e, entries); if (warn && !window.confirm(warn)) return; }
     // Snapshot current rules at save time so future settings changes don't affect this trade
     const fut = futureInfo(e.instrument);
     const entryWithRules = {
@@ -9722,6 +9777,7 @@ function App() {
     }
   }
   function updateEntry(updated) {
+    { const warn = priceLooksOff(updated, entries); if (warn && !window.confirm(warn)) return; }
     // Preserve snapshotRules on edit — don't overwrite with current settings
     if (!updated.contract && futureInfo(updated.instrument)) updated = { ...updated, contract: frontContract(futureInfo(updated.instrument).sym, updated.dateTime) || updated.contract };
     const withRules = { ...(updated.snapshotRules ? updated : {
@@ -10090,7 +10146,7 @@ function App() {
         {view === "new"       && <EntryForm onSave={saveEntry} onCancel={() => setView("calendar")} settings={settings} entries={entries} />}
         {view === "edit"      && editingEntry && <EntryForm onSave={updateEntry} onCancel={() => { setEditingEntry(null); setView("log"); }} settings={settings} initialEntry={editingEntry} entries={entries} />}
         {view === "calendar"  && <CalendarView entries={entries} settings={settings} initialAcct={calAcctKeep} onAcctChange={setCalAcctKeep} onSelectDay={(key, _d, acct) => { setFilterDay(key); setLogAcctKeep(acct || "all"); setView("log"); }} onSelectWeek={(start, end, wEntries) => setWeekModal({ weekStart: start, weekEnd: end, weekEntries: wEntries })} />}
-        {view === "log"       && <TradeLog key={logAcctKeep + (filterDay || "")} initialAcct={logAcctKeep} entries={entries} onEditEntry={(e) => { setEditingEntry(e); setView("edit"); }} onDelete={deleteEntry} settings={settings} filterDay={filterDay} onClearFilter={() => { setFilterDay(null); setAnalyticsFilter(null); setView("calendar"); }} onViewPlan={() => setPlanViewerOpen(true)} analyticsFilter={analyticsFilter} onClearAnalyticsFilter={() => { setAnalyticsFilter(null); setView("analytics"); }} />}
+        {view === "log"       && <TradeLog key={logAcctKeep + (filterDay || "")} needsKeep={logNeeds} onNeedsChange={setLogNeeds} initialAcct={logAcctKeep} entries={entries} onEditEntry={(e) => { setEditingEntry(e); setView("edit"); }} onDelete={deleteEntry} settings={settings} filterDay={filterDay} onClearFilter={() => { setFilterDay(null); setAnalyticsFilter(null); setView("calendar"); }} onViewPlan={() => setPlanViewerOpen(true)} analyticsFilter={analyticsFilter} onClearAnalyticsFilter={() => { setAnalyticsFilter(null); setView("analytics"); }} />}
         {view === "analytics" && <Analytics hideTabs={!phone} nav={navItem} entries={entries} settings={settings} onDrillDown={(filter) => { setAnalyticsFilter(filter); setFilterDay(null); setLogAcctKeep("all"); setView("log"); }} />}
         {view === "accounts"     && <AccountsView nav={navItem} entries={entries} settings={settings} />}
         {view === "psychology"   && <PsychologyView entries={entries} settings={settings} />}

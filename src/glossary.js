@@ -7,6 +7,8 @@ export const GLOSSARY = [
   { term: "🛑", sym: true, key: true, text: "Daily loss limit reached." },
   { term: "⚠️", sym: true, key: true, text: "Tilt or overtrading flagged that day (details in Analytics, Tilt)." },
   { term: "*", sym: true, text: "A trade score with a star is partial: something it needs (grade, checks, stop price, exit reason) isn't filled in, so the score only counts what is there. Partial trades can't be best or worst." },
+  { term: "Needs journaling", text: "A trade with no rule answers yet (for example after a broker import). In the Log, the 📝 button shows only these, and Open the newest one takes you to it." },
+  { term: "✓ All Yes", sym: true, text: "On the trade form, answers every unanswered rule with Yes. Any rule you already answered stays as it is, so tap No on the ones you broke." },
   { term: "Trade score", text: "A number out of 100. Rules count 60 (setup grade, checks, mistake tags, tilt, why you exited) and the result counts 40. Tap the score on a trade in the Log to see how it was worked out." },
   { term: "R", text: "A result measured against what you risked. 1R means you made what you risked, -1R means you lost it. It uses the stop price saved on the trade." },
   { term: "Average R", text: "The average of R across your trades. Above 0 means you make more than you risk, on average." },

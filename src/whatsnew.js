@@ -12,6 +12,13 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.4.6", title: "Faster journaling", items: [
+    "New trade form: an ✓ All Yes button answers every rule with Yes in one tap. Tap No on the ones you broke.",
+    "Contracts / lot size now start from what you used last time on that instrument (same account first). Type your own number and it stays.",
+    "Log: a 📝 Needs journaling button shows trades with no rule answers yet, and Open the newest one jumps straight to it.",
+    "Saving a trade whose entry or exit price is far from your usual for that instrument now asks \"Save it anyway?\" first (needs 8 earlier trades on that instrument).",
+    "Fixed: opening the edit screen for a trade with no screenshot list could crash.",
+  ] },
   { v: "1.4.5", title: "Red dot clears once you've looked", items: [
     "After you open the error list, the red dot on Settings goes away. It comes back only for a new error, or while a cloud sync problem is still happening.",
   ] },
