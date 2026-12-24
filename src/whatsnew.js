@@ -12,6 +12,7 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.5.16", title: "Easier first start", items: ["New users now get a \"Show me how to start\" button on the welcome card, and the Guide starts with a simple 7-step list."] },
   { v: "1.5.15", title: "Close time goes in Close time", items: ["If the broker only gives the closing time, it now sits under Close time and the form asks you to add the open time. Add it and the note goes away."] },
   { v: "1.5.14", title: "The closed-time warning clears reliably", items: ["Change the time and the yellow warning goes away (also after Save). New button: \"This time is right, hide this\"."] },
   { v: "1.5.13", title: "Back and Save stay visible on saved trades", items: ["On the phone, opening a saved trade now shows the floating Back and Save Trade bar, just like a new trade."] },

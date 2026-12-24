@@ -7544,7 +7544,7 @@ TRADE:
 
 // ── INSTRUCTIONS VIEW ────────────────────────────────────────────────────────
 // Welcome card (new users) and What's new card (after an update)
-function NoticeCard({ kind, seen, onClose, onLink }) {
+function NoticeCard({ kind, seen, onClose, onLink, onGuide }) {
   const list = kind === "news" ? RELEASES.filter(r => newer(r.v, seen)) : [];
   return (
     <div style={{ position: "fixed", inset: 0, zIndex: 9999, background: "rgba(0,0,0,0.55)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
@@ -7562,8 +7562,9 @@ function NoticeCard({ kind, seen, onClose, onLink }) {
             <ul style={{ margin: "6px 0 0", paddingLeft: 18, fontSize: 13, lineHeight: 1.6 }}>{r.items.map((x, n) => <li key={n}>{x}</li>)}</ul>
           </div>
         ))}
+        {kind === "welcome" && onGuide && <button onClick={() => { onClose(); onGuide(); }} style={{ width: "100%", marginTop: 6, padding: 13, borderRadius: 10, border: "none", background: C.accent, color: C.onAccent, fontWeight: 700, fontSize: 14, cursor: "pointer", fontFamily: "inherit" }}>📖 Show me how to start</button>}
         {kind === "welcome" && onLink && <button onClick={() => { onClose(); onLink(); }} style={{ width: "100%", marginTop: 6, padding: 12, borderRadius: 10, border: `1px solid ${C.accent}`, background: "transparent", color: C.accent, fontWeight: 700, fontSize: 14, cursor: "pointer", fontFamily: "inherit" }}>I already have a cloud: link this phone</button>}
-        <button onClick={onClose} style={{ width: "100%", marginTop: 6, padding: 12, borderRadius: 10, border: "none", background: C.accent, color: C.onAccent, fontWeight: 700, fontSize: 14, cursor: "pointer", fontFamily: "inherit" }}>{kind === "welcome" ? "Get started" : "Got it"}</button>
+        <button onClick={onClose} style={kind === "welcome" && onGuide ? { width: "100%", marginTop: 6, padding: 12, borderRadius: 10, border: `1px solid ${C.border}`, background: "transparent", color: C.muted, fontWeight: 600, fontSize: 13, cursor: "pointer", fontFamily: "inherit" } : { width: "100%", marginTop: 6, padding: 12, borderRadius: 10, border: "none", background: C.accent, color: C.onAccent, fontWeight: 700, fontSize: 14, cursor: "pointer", fontFamily: "inherit" }}>{kind === "welcome" ? (onGuide ? "Skip for now" : "Get started") : "Got it"}</button>
       </div>
     </div>
   );
@@ -7590,7 +7591,7 @@ function InstructionsView({ nav, hideTabs }) {
         justifyContent: "center", fontSize: 13, fontWeight: 700, color: C.accent,
         fontFamily: "'DM Mono', monospace", flexShrink: 0, marginTop: 2,
       }}>{n}</div>
-      <div style={{ fontSize: 14, color: C.text, lineHeight: 1.7 }}>{children}</div>
+      <div style={{ fontSize: 14, color: C.text, lineHeight: 1.7, flex: 1, minWidth: 0 }}>{children}</div>
     </div>
   );
 
@@ -7626,10 +7627,20 @@ function InstructionsView({ nav, hideTabs }) {
   const views = {
     "start": (
       <div>
+        <Section title="Start here (about 10 minutes)">
+          <Note>This app is a private trading journal. Your trades stay on this device. Nothing is sent anywhere unless you turn on Cloud Sync later, and you do not need it to use the app.</Note>
+          <Step n="1"><strong>Add your account.</strong> Open <Code>Settings</Code>, then <Code>Trading Accounts</Code> (tap a title to open it, everything in Settings starts closed), then <Code>+ Add account</Code>. Use a nickname such as "Eval 50K", never a real account number. Choose eval, funded or live and enter the start balance.</Step>
+          <Step n="2"><strong>Set what you trade.</strong> In Settings, open <Code>Futures Contracts</Code> or <Code>Dollars per point</Code> and check the instruments and lot sizes. The defaults work for most people, so you can skip this and come back later.</Step>
+          <Step n="3"><strong>Write your rules.</strong> In Settings, <Code>Discipline Rules</Code> are the rules you want to follow on every trade. <Code>Daily &amp; Weekly Goals</Code> are limits such as a daily loss limit or a maximum number of trades. The app uses them to flag tilt and to score each trade. Both can wait until you have a few trades.</Step>
+          <Step n="4"><strong>Log your first trade.</strong> Tap <Code>+ New</Code> and fill in the form. Only the basics are needed, so the rest can be added later. Or tap <Code>Import</Code> to bring in a CSV file from your broker.</Step>
+          <Step n="5"><strong>Look at your results.</strong> <Code>Calendar</Code> shows each day and week. <Code>Log</Code> lists every trade. <Code>Analytics</Code> shows what is working and what is costing you. If a word is new, <Code>Guide</Code>, <Code>Glossary</Code> explains it.</Step>
+          <Step n="6"><strong>Make a backup now and then.</strong> Settings, <Code>Backup &amp; Restore</Code>, <Code>Export Desktop</Code>. Keep that file somewhere else, such as a USB drive.</Step>
+          <Step n="7"><strong>Optional: use it on your phone.</strong> Open the <Code>Phone App</Code> tab above. To keep phone and PC the same, follow <Code>Cloud Sync</Code> after that. It uses your own free account and takes about 15 minutes.</Step>
+        </Section>
         <Section title="Welcome card">
           <button onClick={() => { try { window.dispatchEvent(new Event("tj-show-welcome")); } catch {} }} style={{ background: C.panel, color: C.accent, border: `1px solid ${C.accent}55`, borderRadius: 8, padding: "9px 14px", cursor: "pointer", fontFamily: "inherit", fontWeight: 700, fontSize: 13 }}>Show the welcome card again</button>
         </Section>
-        <Section title="Giving the app to a friend">
+        <Section title="For the person sharing the app: giving it to a friend">
           <Step n="1">On their Windows PC, click <a href="https://github.com/chrisdavis670/trading-journal/releases/latest/download/Trading-Journal-Setup.exe" target="_blank" rel="noopener noreferrer" style={{ color: C.accent, fontWeight: 600 }}>Download the Windows installer</a>. It always gives the newest version. If the download does not start, the <a href="https://github.com/chrisdavis670/trading-journal/releases/latest" target="_blank" rel="noopener noreferrer" style={{ color: C.accent, fontWeight: 600 }}>newest release page</a> has the same file.</Step>
           <Step n="2">Run it. Windows may warn about an unknown publisher: click More info, then Run anyway.</Step>
           <Step n="3">It starts empty, with none of your data. Phone: open <a href="https://chrisdavis670.github.io/trading-journal/" target="_blank" rel="noopener noreferrer" style={{ color: C.accent, fontWeight: 600 }}>chrisdavis670.github.io/trading-journal</a> and Add to Home Screen.</Step>
@@ -7640,13 +7651,7 @@ function InstructionsView({ nav, hideTabs }) {
           <Step n="→">The Windows app updates itself. When it says "Update ready", click Restart.</Step>
           <Note>Your trades are saved on this computer only, until you turn on Cloud Sync.</Note>
         </Section>
-        <Section title="First things to do">
-          <Step n="1">Settings → Trading Accounts: add each account (eval, funded or live) with its start balance.</Step>
-          <Step n="2">Settings: set your instruments, dollars per point, and the rules you want to track. Everything in Settings is collapsed until you open it.</Step>
-          <Step n="3">Click <Code>+ New</Code> to log a trade, or <Code>↑ Import</Code> to bring in a broker CSV.</Step>
-          <Step n="4">Settings → Backup & Restore → <Code>Export Desktop</Code> now and then. A backup holds trades only, not your settings.</Step>
-        </Section>
-        <Section title="Optional: AI features">
+                <Section title="Optional: AI features">
           <Note>The AI buttons are optional and only run when you click them. They need your own Gemini or Claude key in Settings, and Claude keys cost money per use. The journal works fully without them.</Note>
         </Section>
       </div>
@@ -7766,7 +7771,7 @@ function InstructionsView({ nav, hideTabs }) {
   return (
     <div style={{ maxWidth: 680 }}>
       <div style={{ fontSize: 22, fontWeight: 700, marginBottom: 6 }}>📖 Setup Guide</div>
-      <div style={{ fontSize: 13, color: C.muted, marginBottom: 24 }}>Install it, put it on your phone, and keep your devices in sync.</div>
+      <div style={{ fontSize: 13, color: C.muted, marginBottom: 24 }}>How to start, put it on your phone, and keep your devices in sync.</div>
 
       {/* Tab bar */}
       <div style={{ display: hideTabs ? "none" : "flex", gap: 6, marginBottom: 28, flexWrap: "wrap" }}>
@@ -10154,7 +10159,7 @@ function App() {
           </div>
         </div>
       )}
-      {notice && !(showStart && settings.startScreen !== false) && <NoticeCard kind={notice.kind} seen={notice.seen} onClose={closeNotice} onLink={!IS_ELECTRON && phone && !(settings.supabaseUrl && settings.supabaseKey) ? () => setLinkOpen(true) : null} />}
+      {notice && !(showStart && settings.startScreen !== false) && <NoticeCard kind={notice.kind} seen={notice.seen} onClose={closeNotice} onGuide={() => goNav("instructions", "start")} onLink={!IS_ELECTRON && phone && !(settings.supabaseUrl && settings.supabaseKey) ? () => setLinkOpen(true) : null} />}
       {showStart && loaded && settings.startScreen !== false && <StartScreen settings={settings} entries={entries} onOpen={() => setShowStart(false)} />}
       <style>{`
         *, *::before, *::after { box-sizing: border-box; }

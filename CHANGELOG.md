@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.5.16
+- First launch: the welcome card now has a "Show me how to start" button that opens the Guide. The Guide's Getting Started tab begins with a 7-step Start here list written for someone who has never seen the app. The notes for whoever shares the app moved below it.
+
 ## 1.5.15
 - When a broker file only has the time a trade closed, the trade form now shows that time under Close time, leaves the open time box empty and says "Add the open time". Entering the open time clears the note. The "hide this" button from 1.5.14 is gone. A broker file with an open time shows no note and the close time stays optional.
 
