@@ -3845,7 +3845,6 @@ export const GOAL_TYPES = [
   { k: "winStreakStop", label: "Stop after this many wins in a row", unit: "", ph: "3", group: "Streaks and waits" },
   { k: "maxLossPerTrade", label: "Max loss on one trade", unit: "$", ph: "300", group: "Each trade" },
   { k: "minRulesPct", label: "Minimum share of your rules followed on a trade", unit: "%", ph: "80", group: "Each trade" },
-  { k: "minTradeScore", label: "Minimum trade score", unit: "", ph: "50", group: "Each trade" },
 ];
 export function goalVal(settings, k) {
   if (settings?.goalsOff && settings.goalsOff[k]) return 0;
@@ -3928,13 +3927,7 @@ function computeScores(entries, settings) {
     detectTilt(list, settingsForAccount(settings, acc, entries)).forEach(d => d.flags.forEach(f => { if (f.tradeId) tiltIds.add(f.tradeId); }));
   });
   const dollars = e => entryDollars(e, parseFloat(e.tradePipCount) || 0);
-  let v = scoreAll(entries || [], { dollars, tiltIds, wrongTags, settings });
-  const minScore = goalVal(settings, "minTradeScore");
-  if (minScore) { // trades that scored under your minimum count as a broken goal and lose the tilt points too
-    let added = false; const byIdMap = new Map((entries || []).map(x => [String(x.id), x]));
-    Object.entries(v.byId).forEach(([id, r]) => { if (!r.partial && r.score < minScore) { const t = byIdMap.get(id); if (t && !tiltIds.has(t.id)) { tiltIds.add(t.id); added = true; } } });
-    if (added) v = scoreAll(entries || [], { dollars, tiltIds, wrongTags, settings });
-  }
+  const v = scoreAll(entries || [], { dollars, tiltIds, wrongTags, settings });
   v.tiltIds = tiltIds; v.wrongTags = wrongTags; v.dollars = dollars;
   _scoreCache = { e: entries, s: settings, v };
   return v;

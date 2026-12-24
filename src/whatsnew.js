@@ -12,6 +12,9 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.5.3", title: "Minimum trade score removed", items: [
+    "Removed the \"Minimum trade score\" goal. A trade that scored low should not lose more score points for being flagged. The other goals are unchanged.",
+  ] },
   { v: "1.5.2", title: "Add and delete your own goals", items: [
     "Settings, Daily & Weekly Goals is now a list. Tap \"+ Add a goal\" to pick from daily, weekly, streak and per-trade goals, type a number, and you are done. Tap the ✕ to delete any goal, including the ones that were there before.",
     "New goals: daily and weekly profit targets in dollars, point loss limits, max trades per week, stop after N wins in a row, max loss on one trade, minimum share of your rules followed, and minimum trade score.",
