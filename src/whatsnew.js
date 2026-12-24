@@ -12,6 +12,9 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.3.99", title: "AI chart review removed", items: [
+    "The \"AI Analyze Charts\" button is gone from New trade (AI could not read exact prices from screenshots). Your screenshots are unchanged, and any review already saved on a trade is still shown.",
+  ] },
   { v: "1.3.98", title: "Errors moved to Settings", items: [
     "The Errors tab is now a section in Settings (under This app). If the app catches a problem, a small red dot shows on Settings.",
   ] },

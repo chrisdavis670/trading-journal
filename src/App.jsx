@@ -210,46 +210,6 @@ function fileToBase64(file) {
   });
 }
 
-async function analyzeCharts(screenshots, tradeContext, provider, geminiKey, claudeKey) {
-  const filled = screenshots.filter(s => s.data);
-  if (filled.length === 0) return "No charts uploaded.";
-  const prompt = `${tradeContext.instrument||""} ${tradeContext.result||""} | Entry ${tradeContext.entryPrice||"—"} Exit ${tradeContext.exitPrice||"—"} | ${tradeContext.session||""} | Charts: ${filled.map(s=>s.label).join(",")}. Give 3 bullets max: trend alignment, entry quality, one lesson. One sentence each. No headers.`;
-
-  // Gemini vision path
-  if ((provider === "gemini" || !provider) && geminiKey) {
-    const parts = [
-      ...filled.map(s => ({
-        inline_data: { mime_type: s.data.split(";")[0].split(":")[1], data: s.data.split(",")[1] }
-      })),
-      { text: prompt }
-    ];
-    return callGemini(null, geminiKey, parts);
-  }
-
-  // Claude path (Electron IPC or browser)
-  const imageContent = filled.flatMap((s, i) => [
-    { type: "text", text: `Chart ${i+1} — ${s.label}:` },
-    { type: "image", source: { type: "base64", media_type: s.data.split(";")[0].split(":")[1], data: s.data.split(",")[1] } }
-  ]);
-  if (IS_ELECTRON && window.electronAPI?.aiCall) {
-    const d = await window.electronAPI.aiCall({
-      model: CLAUDE_MODEL, max_tokens: 1000,
-      messages: [{ role: "user", content: [...imageContent, { type: "text", text: prompt }] }],
-      apiKey: claudeKey || "",
-    });
-    if (d.error) throw new Error(d.error.message || JSON.stringify(d.error));
-    return d.content.map(i => i.text || "").join("");
-  }
-  const res = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" },
-    body: JSON.stringify({ model: CLAUDE_MODEL, max_tokens: 1000,
-      messages: [{ role: "user", content: [...imageContent, { type: "text", text: prompt }] }] }),
-  });
-  const d = await res.json();
-  if (d.error) throw new Error(d.error.message || JSON.stringify(d.error));
-  return d.content.map(i => i.text || "").join("");
-}
 
 
 function buildTradePDFHtml(entry) {
@@ -1010,20 +970,10 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
     if (accts.length) b.accountId = (accts.find(a => a.id === settings.lastAccountId) || accts[0]).id;
     return b;
   });
-  const [chartAnalyzing, setChartAnalyzing] = useState(false);
   const [tab, setTab] = useState("manual");
 
   function set(k, v) { setEntry(p => ({ ...p, [k]: v })); }
 
-  async function handleAnalyzeCharts() {
-    if (!entry.screenshots.some(s => s.data)) return;
-    setChartAnalyzing(true);
-    try {
-      const analysis = await analyzeCharts(entry.screenshots, entry, settings.aiProvider, settings.geminiApiKey, settings.anthropicApiKey);
-      set("aiChartAnalysis", analysis);
-    } catch { set("aiChartAnalysis", "Analysis failed. Please try again."); }
-    setChartAnalyzing(false);
-  }
 
   return (
     <div style={{ maxWidth: 720, margin: "0 auto" }}>
@@ -1745,29 +1695,6 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
           {/* Screenshots section */}
           <div style={{ background: C.bg, border: `1px solid ${C.border}`, borderRadius: 10, padding: 20, marginBottom: 16 }}>
             <ScreenshotUploader screenshots={entry.screenshots} onChange={ss=>set("screenshots",ss)}/>
-            {entry.screenshots.some(s=>s.data) && (
-              <div style={{ marginTop: 16 }}>
-                <button onClick={handleAnalyzeCharts} disabled={chartAnalyzing} style={{
-                  background: chartAnalyzing ? C.muted : "transparent",
-                  color: chartAnalyzing ? C.bg : C.accent,
-                  border: `1px solid ${C.accent}`,
-                  borderRadius: 6, padding: "8px 18px", cursor: chartAnalyzing?"not-allowed":"pointer",
-                  fontFamily: "'DM Mono', monospace", fontWeight: 700, fontSize: 12,
-                }}>
-                  {chartAnalyzing ? "Analyzing…" : "⚡ AI Analyze Charts"}
-                </button>
-                {entry.aiChartAnalysis && (
-                  <div style={{
-                    marginTop: 12, background: C.accentDim, border: `1px solid ${C.accent}33`,
-                    borderRadius: 8, padding: 16, fontSize: 13, color: C.text, lineHeight: 1.6,
-                    whiteSpace: "pre-wrap",
-                  }}>
-                    <div style={{ fontSize: 10, color: C.accent, textTransform: "uppercase", letterSpacing: 2, marginBottom: 8 }}>AI Chart Analysis</div>
-                    {entry.aiChartAnalysis}
-                  </div>
-                )}
-              </div>
-            )}
           </div>
 
           {entry.linkedTradeId && (
@@ -5217,7 +5144,7 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore, sync
       {(
         <CollapsibleSection title="🤖 AI Provider" defaultOpen={false}>
           <div style={{ fontSize: 12, color: C.muted, marginBottom: 14, lineHeight: 1.6 }}>
-            Used for trade suggestions, weekly reviews, and chart analysis.
+            Used for trade suggestions and weekly reviews.
           </div>
 
           {/* Provider toggle */}

@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.99
+- Removed the AI chart analysis button and analyzeCharts; saved reviews still display.
+
 ## 1.3.98
 - Errors tab removed from the menus; "Errors" section in Settings (This app) opens the error list; red dot on Settings when errors exist.
 
