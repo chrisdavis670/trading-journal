@@ -5523,13 +5523,15 @@ function TipNote({ id, children }) {
 // Small pop-down list under a calendar icon: hover on the PC, tap on the phone. One reason per line, kept inside the screen.
 function DayTip({ title, lines, children }) {
   const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState({ left: 8, top: 0, w: 240 });
+  const [pos, setPos] = useState({ left: 8, top: 0, w: 240, room: 200 });
   const ref = useRef(null);
   const show = () => {
     try {
       const r = ref.current.getBoundingClientRect();
       const w = Math.min(240, window.innerWidth - 16);
-      setPos({ w, top: r.bottom + 4, left: Math.max(8, Math.min(r.left, window.innerWidth - w - 8)) });
+      const below = window.innerHeight - r.bottom - 12, above = r.top - 12;
+      const up = below < 200 && above > below; // not enough room underneath: open above instead
+      setPos({ w, up, room: Math.max(80, up ? above : below), top: r.bottom + 4, bottom: window.innerHeight - r.top + 4, left: Math.max(8, Math.min(r.left, window.innerWidth - w - 8)) });
     } catch {}
     setOpen(true);
   };
@@ -5537,10 +5539,11 @@ function DayTip({ title, lines, children }) {
   const ptr = useRef("mouse");
   useEffect(() => {
     if (!open) return;
-    const away = ev => { try { if (ref.current && !ref.current.contains(ev.target)) setOpen(false); } catch {} };
+    const away = ev => { try { if (ev.target && ev.target.closest && ev.target.closest("[data-daytip]")) return; if (ref.current && !ref.current.contains(ev.target)) setOpen(false); } catch {} };
     document.addEventListener("pointerdown", away, true);
-    window.addEventListener("scroll", () => setOpen(false), { once: true, capture: true });
-    return () => document.removeEventListener("pointerdown", away, true);
+    const onScr = ev => { try { if (ev.target && ev.target.closest && ev.target.closest("[data-daytip]")) return; } catch {} setOpen(false); window.removeEventListener("scroll", onScr, true); };
+    window.addEventListener("scroll", onScr, true);
+    return () => { document.removeEventListener("pointerdown", away, true); window.removeEventListener("scroll", onScr, true); };
   }, [open]);
   return (
     <span ref={ref} style={{ position: "relative", display: "inline-block", padding: "4px 6px", margin: "-4px -6px" }}
@@ -5550,9 +5553,9 @@ function DayTip({ title, lines, children }) {
       onClick={ev => { ev.stopPropagation(); if (ptr.current === "mouse") show(); else if (open) setOpen(false); else show(); }}>
       {children}
       {open && createPortal(
-        <span style={{ position: "fixed", top: pos.top, left: pos.left, zIndex: 130, width: pos.w,
+        <span data-daytip="1" style={{ position: "fixed", ...(pos.up ? { bottom: pos.bottom } : { top: pos.top }), left: pos.left, zIndex: 130, width: pos.w,
           background: C.panel, color: C.text, border: `1px solid ${C.border}`, borderRadius: 8, padding: "8px 10px", boxShadow: "0 6px 20px rgba(0,0,0,0.3)",
-          fontSize: 11, fontWeight: 500, lineHeight: 1.45, textAlign: "left", whiteSpace: "normal", display: "block", textTransform: "none", letterSpacing: 0, fontFamily: "'DM Sans', sans-serif", maxHeight: Math.max(120, window.innerHeight - pos.top - 16), overflowY: "auto", pointerEvents: "none" }}>
+          fontSize: 11, fontWeight: 500, lineHeight: 1.45, textAlign: "left", whiteSpace: "normal", display: "block", textTransform: "none", letterSpacing: 0, fontFamily: "'DM Sans', sans-serif", maxHeight: pos.room, overflowY: "auto", overscrollBehavior: "contain", boxSizing: "border-box", pointerEvents: ptr.current === "mouse" ? "none" : "auto" }}>
           {title && <span style={{ display: "block", fontWeight: 700, marginBottom: 4 }}>{title}</span>}
           {lines.map((t, i) => <span key={i} style={{ display: "block", marginBottom: i < lines.length - 1 ? 4 : 0 }}>{lines.length > 1 ? "• " : ""}{t}</span>)}
         </span>, document.body

@@ -12,6 +12,9 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.5.1", title: "Pop-ups fit small windows", items: [
+    "The warning pop-up on calendar days (tilt, goals and so on) now always fits the window. If there is not enough room below the day it opens above it, and a long one scrolls inside itself when you tap it.",
+  ] },
   { v: "1.5.0", title: "Tilt now follows all your goals", items: [
     "Tilt now watches every goal in Settings, Your rules, Daily & Weekly Goals. A trade taken after you reached the daily point target, or after you hit the weekly loss limit or weekly point target, is flagged as tilt, just like trading past the daily loss limit.",
     "Flagged trades lose the tilt points in their score, the same as the other tilt flags. Leave a goal empty to switch its flag off. Weeks run Sunday to Saturday, like the calendar.",

@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.5.1
+- `DayTip`: opens above the day when there is less than 200px below, `maxHeight` = available room, scrolls inside on touch (`data-daytip` so taps and scrolls inside it do not close it). Test: cmp/t_tip.py (4 window sizes, all fit).
+
 ## 1.5.0
 - `detectTilt` (now exported) adds codes `dtarget` (running day points >= dailyPointTarget), `wlimit` (week $ <= -weeklyLossLimit), `wtarget` (week points >= weeklyPointTarget), checked before each trade; weeks Sunday-Saturday; per account group like the other flags. `TILT_NAMES` extended; Settings goals text and Glossary Tilt updated. Score effect unchanged (flat 10 tilt points per flagged trade). Test: /tmp/synctest/t_goals.mjs (8).
 
