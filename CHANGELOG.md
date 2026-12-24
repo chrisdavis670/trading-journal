@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5.6
+- Candle Setup Distribution pie: slice labels removed (they overlapped and clipped), clickable colour legend with % beside it.
+- Analytics remembers sub-tab, account and month in module `_anMem` (a new side-menu click still wins), so Back from the Log returns to the P&L curve. `chronoCmp` (date, then id): P&L curve ordering and click lookup use it; Log cards show `#N` = chronological rank within the selected account filter. Glossary: Trade number.
+
 ## 1.5.5
 - Guide, Giving the app to a friend: step 1 links to `releases/latest/download/Trading-Journal-Setup.exe` (stable asset name uploaded by the workflow) plus the latest-release page as fallback; phone address is a link.
 

@@ -12,6 +12,11 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.5.6", title: "Candle setup chart is readable", items: [
+    "Analytics, Candle Setup Distribution: the names no longer pile on top of each other or get cut off. The pie stays, and a list next to it shows each setup with its colour and percentage. The bar chart above it now shows every setup name too. Tap a setup in the list or a slice to see those trades.",
+    "Fixed: after tapping a trade on the P&L curve and pressing Back to Analytics, you land on the P&L curve again (same account and month too), not on another tab. This works from every Analytics tab.",
+    "Every trade card in the Log now shows its trade number (#1 is the oldest). It is the same number as on the P&L curve, and it renumbers itself when you add or delete trades. The curve now follows date order too.",
+  ] },
   { v: "1.5.5", title: "Guide links you can click", items: [
     "Guide, Giving the app to a friend: step 1 is now a link that downloads the newest Windows installer straight away, and the phone address is a link too.",
   ] },

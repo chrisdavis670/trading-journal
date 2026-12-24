@@ -1722,12 +1722,18 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
 }
 
 // ── ANALYTICS ─────────────────────────────────────────────────────────────────
+// Trade numbers: the position of a trade in date order (oldest = 1). The P&L curve and the Log use the same rule, so a trade has the same number in both, and the numbers renumber themselves when trades are added or deleted.
+export const chronoCmp = (a, b) => String(a.dateTime || "").localeCompare(String(b.dateTime || "")) || String(a.id).localeCompare(String(b.id));
+// Remembers where you were in Analytics, so coming back from the Log (after tapping a trade) lands on the same tab, account and month.
+const _anMem = { sub: null, acct: "all", monthSel: "", navN: null };
 function Analytics({ entries: allEntries, settings, onDrillDown, nav, hideTabs }) {
   const anNarrow = useMedia("(max-width: 700px)");
-  const [sub, setSub] = useState((nav && nav.view === "analytics" && nav.key) || "overview");
-  useEffect(() => { if (nav && nav.view === "analytics" && nav.key) setSub(nav.key); }, [nav && nav.n]);
-  const [acct, setAcct] = useState("all");
-  const [monthSel, setMonthSel] = useState("");
+  const freshNav = !!(nav && nav.view === "analytics" && nav.key && nav.n !== _anMem.navN); // a new menu click beats the remembered tab
+  const [sub, setSub] = useState(freshNav ? nav.key : (_anMem.sub || (nav && nav.view === "analytics" && nav.key) || "overview"));
+  useEffect(() => { if (nav && nav.view === "analytics" && nav.key) { setSub(nav.key); } if (nav) _anMem.navN = nav.n; }, [nav && nav.n]);
+  const [acct, setAcct] = useState(freshNav ? "all" : _anMem.acct);
+  const [monthSel, setMonthSel] = useState(freshNav ? "" : _anMem.monthSel);
+  useEffect(() => { _anMem.sub = sub; _anMem.acct = acct; _anMem.monthSel = monthSel; }, [sub, acct, monthSel]);
   const scoreData = useMemo(() => computeScores(allEntries, settings), [allEntries, settings]);
   const acctList = settings?.propAccounts || [];
   const entries = acct === "all" ? allEntries : allEntries.filter(e => (acct === "none" ? !e.accountId : e.accountId === acct));
@@ -1816,7 +1822,8 @@ function Analytics({ entries: allEntries, settings, onDrillDown, nav, hideTabs }
     s + parseFloat(e.rrRatio) / a.length, 0);
 
   let running = 0;
-  const pnlCurve = entries.map((e, i) => {
+  const entriesChrono = entries.slice().sort(chronoCmp);
+  const pnlCurve = entriesChrono.map((e, i) => {
     const tradePnl = Math.round(entryDollars(e, parseFloat(e.tradePipCount) || 0));
     running += tradePnl;
     return { trade: i + 1, dollars: Math.round(running), tradePnl, date: (e.dateTime || "").slice(5, 10) };
@@ -2123,7 +2130,7 @@ function Analytics({ entries: allEntries, settings, onDrillDown, nav, hideTabs }
       <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
         <Card title="Cumulative P&L Over Time" full>
           <ResponsiveContainer width="100%" height={280}>
-            <LineChart data={pnlCurve} onClick={(d) => { if (d?.activePayload?.[0]) { const idx = d.activePayload[0].payload.trade - 1; const e = entries[idx]; if (e) drillDown(`Trade #${idx+1} — ${e.instrument} ${e.result}`, x => x.id === e.id); } }} style={{ cursor: "pointer" }}>
+            <LineChart data={pnlCurve} onClick={(d) => { if (d?.activePayload?.[0]) { const idx = d.activePayload[0].payload.trade - 1; const e = entriesChrono[idx]; if (e) drillDown(`Trade #${idx+1} — ${e.instrument} ${e.result}`, x => x.id === e.id); } }} style={{ cursor: "pointer" }}>
               <CartesianGrid stroke={C.border} strokeDasharray="3 3" />
               <XAxis dataKey="trade" stroke={C.muted} tick={{ fontSize: 10 }} label={{ value: "Trade # (click to view)", position: "insideBottom", offset: -2, fill: C.muted, fontSize: 11 }} />
               <YAxis stroke={C.muted} tick={{ fontSize: 10 }} tickFormatter={v => `$${v}`} />
@@ -2134,7 +2141,7 @@ function Analytics({ entries: allEntries, settings, onDrillDown, nav, hideTabs }
         </Card>
         <Card title="Trade-by-Trade P&L" full>
           <ResponsiveContainer width="100%" height={220}>
-            <BarChart data={pnlCurve} onClick={(d) => { if (d?.activePayload?.[0]) { const idx = d.activePayload[0].payload.trade - 1; const e = entries[idx]; if (e) drillDown(`Trade #${idx+1} — ${e.instrument} ${e.result}`, x => x.id === e.id); } }} style={{ cursor: "pointer" }}>
+            <BarChart data={pnlCurve} onClick={(d) => { if (d?.activePayload?.[0]) { const idx = d.activePayload[0].payload.trade - 1; const e = entriesChrono[idx]; if (e) drillDown(`Trade #${idx+1} — ${e.instrument} ${e.result}`, x => x.id === e.id); } }} style={{ cursor: "pointer" }}>
               <CartesianGrid stroke={C.border} strokeDasharray="3 3" />
               <XAxis dataKey="trade" stroke={C.muted} tick={{ fontSize: 10 }} />
               <YAxis stroke={C.muted} tick={{ fontSize: 10 }} tickFormatter={v => `$${v}`} />
@@ -2591,11 +2598,11 @@ function Analytics({ entries: allEntries, settings, onDrillDown, nav, hideTabs }
         {candleData.length > 0 ? (
           <>
             <Card title="Candle Setups — Frequency" full>
-              <ResponsiveContainer width="100%" height={220}>
+              <ResponsiveContainer width="100%" height={Math.max(220, candleData.length * 30 + 40)}>
                 <BarChart data={candleData} layout="vertical" onClick={(d) => { if (d?.activeLabel) drillDown(`${d.activeLabel}`, x => x.candleReason === d.activeLabel); }} style={{ cursor: "pointer" }}>
                   <CartesianGrid stroke={C.border} strokeDasharray="3 3" />
                   <XAxis type="number" stroke={C.muted} tick={{ fontSize: 10 }} />
-                  <YAxis type="category" dataKey="name" stroke={C.muted} tick={{ fontSize: 11 }} width={100} />
+                  <YAxis type="category" dataKey="name" stroke={C.muted} tick={{ fontSize: 11 }} width={anNarrow ? 110 : 150} interval={0} />
                   <Tooltip {...tooltipProps} formatter={(v) => [`${v} — click to view`, "Trades"]} />
                   <Bar dataKey="value" name="Trades" radius={[0, 3, 3, 0]}>
                     {candleData.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
@@ -2604,14 +2611,30 @@ function Analytics({ entries: allEntries, settings, onDrillDown, nav, hideTabs }
               </ResponsiveContainer>
             </Card>
             <Card title="Candle Setup Distribution">
-              <ResponsiveContainer width="100%" height={200}>
-                <PieChart onClick={(d) => { const name = d?.activePayload?.[0]?.payload?.name; if (name) drillDown(name, x => x.candleReason === name); }} style={{ cursor: "pointer" }}>
-                  <Pie data={candleData} cx="50%" cy="50%" outerRadius={80} dataKey="value" label={({ name, percent }) => `${name} ${Math.round(percent * 100)}%`} labelLine={false} fontSize={10}>
-                    {candleData.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
-                  </Pie>
-                  <Tooltip {...tooltipProps} formatter={(v, name) => [`${v} — click to view`, name]} />
-                </PieChart>
-              </ResponsiveContainer>
+              {(() => {
+                const total = candleData.reduce((t, d) => t + d.value, 0) || 1;
+                return (
+                  <div style={{ display: "flex", alignItems: "center", gap: anNarrow ? 12 : 24, justifyContent: "center", flexWrap: "wrap" }}>
+                    <ResponsiveContainer width={170} height={170}>
+                      <PieChart onClick={(d) => { const name = d?.activePayload?.[0]?.payload?.name; if (name) drillDown(name, x => x.candleReason === name); }} style={{ cursor: "pointer" }}>
+                        <Pie data={candleData} cx="50%" cy="50%" outerRadius={80} dataKey="value" strokeWidth={1}>
+                          {candleData.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
+                        </Pie>
+                        <Tooltip {...tooltipProps} formatter={(v, name) => [`${v} — click to view`, name]} />
+                      </PieChart>
+                    </ResponsiveContainer>
+                    <div style={{ flex: "1 1 170px", minWidth: 0, maxWidth: 320 }}>
+                      {candleData.map((d, i) => (
+                        <div key={d.name} onClick={() => drillDown(d.name, x => x.candleReason === d.name)} style={{ display: "flex", alignItems: "center", gap: 8, padding: "3px 0", cursor: "pointer", fontSize: 12 }}>
+                          <span style={{ width: 10, height: 10, borderRadius: 2, background: COLORS[i % COLORS.length], flexShrink: 0 }} />
+                          <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{d.name}</span>
+                          <span style={{ fontFamily: "'DM Mono', monospace", color: C.muted }}>{Math.round(100 * d.value / total)}%</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
             </Card>
           </>
         ) : (
@@ -3015,6 +3038,7 @@ function TradeLog({ initialAcct, entries: allLogEntries, onDelete, onEditEntry, 
   const scoreData = useMemo(() => computeScores(allLogEntries, settings), [allLogEntries, settings]);
   const [openScore, setOpenScore] = useState(null);
   const entries = logAcct === "all" ? allLogEntries : allLogEntries.filter(e => (logAcct === "none" ? !e.accountId : e.accountId === logAcct));
+  const tradeNo = {}; entries.slice().sort(chronoCmp).forEach((e, i) => { tradeNo[e.id] = i + 1; });
 
   async function handleSuggest(entry, force = false) {
     const saved = force ? null : loadSuggestion(entry);
@@ -3444,6 +3468,7 @@ TRADE:
               }}>
                 <div style={{ display: "flex", gap: 16, alignItems: "center", flexWrap: "wrap", flex: "1 1 260px", minWidth: 0 }}>
                   {badge && <span style={{ fontSize: 11, color: C.accent, fontWeight: 700, fontFamily: "'DM Mono', monospace" }}>{badge}</span>}
+                  {tradeNo[entry.id] && <span title="Trade number, oldest first. Same number as on the P&L curve." style={{ fontSize: 11, color: C.muted, fontWeight: 700, fontFamily: "'DM Mono', monospace" }}>#{tradeNo[entry.id]}</span>}
                   <div style={{
                     background: entry.result==="WIN" ? C.accentDim : C.lossDim,
                     color: entry.result==="WIN" ? C.accent : C.loss,
