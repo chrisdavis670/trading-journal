@@ -4676,12 +4676,37 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore, sync
   // Changes save by themselves a moment after you stop typing
   const firstRun = useRef(true);
   const [autoSaved, setAutoSaved] = useState("");
+  // This screen edits its own copy. Only the things YOU changed are saved, on top of the live settings, so a sync that
+  // arrived while this screen was open (new goals from another device, say) is never overwritten by an old copy.
+  const baseRef = useRef(settings);       // the copy this screen last matched
+  const liveRef = useRef(settings); liveRef.current = settings;
   useEffect(() => {
     if (firstRun.current) { firstRun.current = false; return; }
     setAutoSaved("saving");
-    const t = setTimeout(() => { try { onSaveSilent(local); setAutoSaved("saved"); } catch { setAutoSaved("error"); } }, 900);
+    const t = setTimeout(() => {
+      try {
+        const base = baseRef.current || {}, patch = {};
+        new Set([...Object.keys(local), ...Object.keys(base)]).forEach(k => { if (JSON.stringify(local[k]) !== JSON.stringify(base[k])) patch[k] = local[k]; });
+        baseRef.current = local;
+        if (Object.keys(patch).length) onSaveSilent({ ...liveRef.current, ...patch });
+        setAutoSaved("saved");
+      } catch { setAutoSaved("error"); }
+    }, 900);
     return () => clearTimeout(t);
   }, [local]);
+  // Settings that arrive from outside (a sync) show up here too, for every setting you have not just edited.
+  useEffect(() => {
+    const base = baseRef.current || {};
+    const incoming = {};
+    new Set([...Object.keys(settings), ...Object.keys(base)]).forEach(k => { if (JSON.stringify(settings[k]) !== JSON.stringify(base[k])) incoming[k] = settings[k]; });
+    if (!Object.keys(incoming).length) return;
+    setLocal(p => {
+      const next = { ...p };
+      Object.keys(incoming).forEach(k => { if (JSON.stringify(p[k]) === JSON.stringify(base[k])) next[k] = incoming[k]; });   // untouched here: take the new value
+      return next;
+    });
+    baseRef.current = { ...base, ...incoming };
+  }, [settings]);
 
   const isElectron = typeof window !== "undefined" && window.electronAPI?.isElectron;
 

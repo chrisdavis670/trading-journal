@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.5.8
+- Fix: the Settings screen no longer overwrites newer settings (such as goals added on another device) with an old copy. It now saves only what you changed and shows settings that arrive from a sync.
+
 ## 1.5.7
 - `TILT_NAMES.streak` no longer hard-codes 2.
 

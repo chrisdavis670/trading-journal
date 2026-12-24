@@ -12,6 +12,7 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.5.8", title: "Goals no longer disappear", items: ["Fixed: goals or settings added on one device could be wiped by another device that had Settings open. Settings now saves only what you change, and new settings from a sync appear on the screen."] },
   { v: "1.5.7", title: "Tilt label follows your streak setting", items: [
     "Analytics, Tilt: the losing-streak line no longer says \"2+\" now that you can change that number. It reads \"Traded after hitting your losing-streak limit\".",
   ] },
