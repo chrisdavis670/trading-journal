@@ -12,6 +12,10 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.3.90", title: "Minimum trading days", items: [
+    "New optional box on each account (Settings, Trading Accounts, Edit): Minimum trading days needed. A trading day is any day with a trade.",
+    "If you fill it in, the Accounts card shows a Trading days line with a progress bar, for example 2 of 5. Leave it blank and nothing shows.",
+  ] },
   { v: "1.3.89", title: "Quick re-entry is now 1 minute", items: [
     "The tilt check for jumping back in after a loss now starts at 1 minute instead of 15, and counts from when the losing trade closed (if its exit time is saved). You can still change it in Settings, Daily & Weekly Goals.",
     "If you had typed your own number there before, that number stays; change it to 1 if you want the new setting.",

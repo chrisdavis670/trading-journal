@@ -4086,6 +4086,13 @@ function AccountsView({ entries, settings }) {
                   <Bar frac={wd / wdN} />
                 </div>
               )}
+              {pos(a.minTradingDays) > 0 && (() => { const need = pos(a.minTradingDays), have = days.length; return (
+                <div style={{ padding: "9px 0", borderBottom: `1px solid ${C.border}` }}>
+                  <div style={{ display: "flex", justifyContent: "space-between" }}><span style={{ fontSize: 13, color: C.muted }}>Trading days (minimum {need})</span><span style={{ fontSize: 15, fontWeight: 700, fontFamily: "'DM Mono', monospace", color: have >= need ? C.accent : C.text }}>{have} of {need}</span></div>
+                  <Bar frac={have / need} />
+                  <div style={{ fontSize: 11, color: C.muted, marginTop: 3 }}>{have >= need ? "Minimum reached." : `${need - have} more trading day${need - have === 1 ? "" : "s"} needed.`}</div>
+                </div>
+              ); })()}
               {lim.mini > 0 && <Row label="Max contracts" val={`${lim.mini} mini or ${lim.micro} micro`} color={over ? C.loss : C.text} note={over ? `${over} trade${over === 1 ? "" : "s"} over the max.` : undefined} />}
               {!bal && <div style={{ fontSize: 11, color: C.muted, marginTop: 8 }}>Add a starting balance in Settings to see its balance.</div>}
             </div>
@@ -4739,7 +4746,7 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore, sync
               {!needType && !isOpen && <div style={{ fontSize: 12, color: C.muted }}>{KIND_LABEL[a.kind] || "Type not set"}{a.closed ? " · closed" : ""}{!isLive && a.size ? ` · $${a.size}` : ""}{a.dailyLossLimit ? ` · daily loss limit ${a.dllMode === "pctDay" || a.dllMode === "pctStart" ? a.dailyLossLimit + "%" : "$" + a.dailyLossLimit}` : ""}. Tap Edit to change it.</div>}
               {!needType && isOpen && <>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-                {[["size", "Account size $ (for example 50000)"], ["maxDrawdown", "Max drawdown $"], ["profitTarget", "Profit target $"], ["consistencyPct", "Consistency rule: best day at most this % of total profit (blank = off)"], ["winDaysCount", "Winning days needed (blank = off)"], ["winDayMin", "A winning day = at least $"], ["maxMini", "Max contracts: minis (YM, ES, NQ)"], ["maxMicro", "Max contracts: micros (MYM, MES, MNQ). Blank = 10 × minis"]].filter(([k]) => !isLive || k === "maxMini" || k === "maxMicro").map(([k, label]) => (
+                {[["size", "Account size $ (for example 50000)"], ["maxDrawdown", "Max drawdown $"], ["profitTarget", "Profit target $"], ["consistencyPct", "Consistency rule: best day at most this % of total profit (blank = off)"], ["winDaysCount", "Winning days needed (blank = off)"], ["winDayMin", "A winning day = at least $"], ["minTradingDays", "Minimum trading days needed (blank = off). A trading day is any day with a trade"], ["maxMini", "Max contracts: minis (YM, ES, NQ)"], ["maxMicro", "Max contracts: micros (MYM, MES, MNQ). Blank = 10 × minis"]].filter(([k]) => !isLive || k === "maxMini" || k === "maxMicro").map(([k, label]) => (
                   <label key={k} style={{ fontSize: 11, color: C.muted }}>{label}
                     <input type="number" min="0" value={a[k] ?? ""} onChange={e => upd(k, e.target.value)} style={{ ...inputStyle, marginTop: 4, fontFamily: "'DM Mono',monospace" }} />
                   </label>

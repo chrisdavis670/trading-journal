@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.90
+- Account field `minTradingDays` (optional, Settings, Trading Accounts, Edit). Accounts card shows "Trading days (minimum N)" with a plain progress bar (days with at least one trade on that account) only when set. Glossary entry added.
+
 ## 1.3.89
 - `detectTilt`: default `reentryMinutes` 15 to 1; the gap is measured from the previous trade's `exitDateTime` when it is saved (and sits between its entry and this entry), else from its entry time. Max trades per day default stays 4 (setting `maxTradesPerDay`).
 
