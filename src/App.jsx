@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useMemo } from "react";
+import { useState, useEffect, useRef, useMemo, createContext, useContext } from "react";
 import { createPortal } from "react-dom";
 import { analyze, buildTrades, missingFields, toNewYork, resolvedZone, FIELD_LABELS, FIELDS_BY_MODE, hashAccount } from "./importer.js";
 import * as Sync from "./sync.js";
@@ -2437,6 +2437,7 @@ function Analytics({ entries: allEntries, settings, onDrillDown, nav }) {
       ];
       return (
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          <TipNote id="rules"><strong>Rule Following.</strong> This splits your trades into ones where you kept your rules and ones where you broke one (answered No to a discipline rule, or got a tilt warning), and shows what each group made. Mistake tags are not used.</TipNote>
           <Card title="Rule following vs rule breaking" full>
             <div style={{ fontSize: 12, color: C.muted, lineHeight: 1.6, marginBottom: 10 }}>A trade counts as <strong>rule-breaking</strong> if you answered No to one of your discipline rules on it, or the tilt detector flagged it (too many trades, quick re-entry after a loss, bigger size after a loss, trading after losses in a row, trading past the daily loss limit). It counts as <strong>rule-following</strong> if you answered at least one rule and none were No. Trades with no rule answers and no tilt flag are left out.</div>
             <div style={{ overflowX: "auto" }}>
@@ -2482,6 +2483,7 @@ function Analytics({ entries: allEntries, settings, onDrillDown, nav }) {
       if (!rep.daysWithDebrief) return <Card title="Debrief vs results" full><div style={{ color: C.muted, fontSize: 13, lineHeight: 1.6 }}>No trading days with a saved debrief yet. Fill in the daily debrief (grade, feel, the four questions) and this page shows how each answer lines up with that day's result.</div></Card>;
       return (
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          <TipNote id="debriefs"><strong>Debrief vs Results.</strong> Your daily debrief answers lined up with that day's result, so you can see which answers go with good days and which with bad ones. Nothing new to type.</TipNote>
           <Card title="Debrief answers vs the day's result" full>
             <div style={{ fontSize: 12, color: C.muted, lineHeight: 1.6 }}>For each answer you gave in a daily debrief, this shows how many days you gave it and what you made on average on those days. {rep.daysWithDebrief} trading day{rep.daysWithDebrief === 1 ? "" : "s"} with a debrief; all of them average {fmtDollar(rep.overall)} a day. Answers given on only a few days are hints, not patterns.</div>
           </Card>
@@ -2526,6 +2528,7 @@ function Analytics({ entries: allEntries, settings, onDrillDown, nav }) {
       ];
       return (
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          <TipNote id="edge"><strong>Edge Check.</strong> This compares your last 20 trades with all the trades before them, to show whether something has slipped (or improved) lately. Twenty trades is a small sample, so it is a nudge to look, not a verdict.</TipNote>
           <Card title="Edge check: last 20 trades vs the ones before" full>
             <div style={{ background: msg[1] + "18", border: `1px solid ${msg[1]}66`, borderRadius: 8, padding: "10px 12px", marginBottom: 12 }}>
               <div style={{ fontWeight: 700, color: msg[1], fontSize: 14 }}>{msg[0]}</div>
@@ -3500,6 +3503,7 @@ TRADE:
         );
       })()}
 
+      {displayed.length > 0 && <TipNote id="score"><strong>Scores and marks.</strong> Each trade shows a score out of 100. Tap it to see how it was worked out. The 🏆 is the best trade of the month and the red <strong>L</strong> the worst; a * on a score means something it needs (grade, checks, stop price, exit reason) isn't filled in yet.</TipNote>}
       {displayed.length > 1 && (
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10, fontSize: 12, color: C.muted }}>
           <label htmlFor="tj-log-sort" style={{ fontWeight: 600 }}>Sort by</label>
@@ -4110,6 +4114,7 @@ function AccountsView({ entries, settings }) {
           <input type="checkbox" checked={showClosed} onChange={e => setShowClosed(e.target.checked)} /> Show closed accounts
         </label>
       </div>
+      <TipNote id="limits"><strong>Limit bars.</strong> Each bar shows how much of a limit is used (daily loss, drawdown, most in one day): green under 70%, yellow from 70%, red at the limit. When you get close, the same warning also shows at the top of the Calendar and the Log.</TipNote>
       {accounts.length === 0 && <div style={{ color: C.muted, lineHeight: 1.7, padding: "40px 0", textAlign: "center" }}>No accounts yet. Add one in Settings, Trading Accounts (a nickname only, never the account number).</div>}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 14 }}>
         {accounts.map(a => {
@@ -5420,6 +5425,19 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore, sync
         <div style={{ fontSize: 12, color: C.muted, marginTop: 3 }}>Look and backups.</div>
       </div>
 
+      <CollapsibleSection title="💡 First-use tips" defaultOpen={false}>
+        <div style={{ fontSize: 12, color: C.muted, marginBottom: 12, lineHeight: 1.6 }}>
+          Small notes that appear once on a screen with something new. A "Got it" button hides each one, and once hidden it stays hidden on all your devices.
+        </div>
+        <div style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "center" }}>
+          <button onClick={() => { set("tipsSeen", {}); set("tipsOff", false); }} style={{ background: C.accent, color: C.onAccent, border: "none", borderRadius: 8, padding: "9px 14px", fontWeight: 700, fontSize: 13, cursor: "pointer", fontFamily: "inherit" }}>Show all tips again</button>
+          <label style={{ fontSize: 13, display: "flex", gap: 8, alignItems: "center", cursor: "pointer" }}>
+            <input type="checkbox" checked={!!local.tipsOff} onChange={e => set("tipsOff", e.target.checked)} /> Turn tips off completely
+          </label>
+        </div>
+        <div style={{ fontSize: 11, color: C.muted, marginTop: 10, lineHeight: 1.5 }}>{Object.keys(local.tipsSeen || {}).length} tip{Object.keys(local.tipsSeen || {}).length === 1 ? "" : "s"} dismissed so far. After "Show all tips again", open the Calendar to see the first one.</div>
+      </CollapsibleSection>
+
       <CollapsibleSection title="🚦 Start Screen" defaultOpen={false}>
         <label style={{ display: "flex", gap: 10, alignItems: "center", fontSize: 14, cursor: "pointer" }}>
           <input type="checkbox" checked={local.startScreen !== false} onChange={e => set("startScreen", e.target.checked)} />
@@ -5535,6 +5553,21 @@ function groupReasons(texts) {
   return order.map(k => { const g = map[k]; return g.n > 1 ? `${g.text} (${g.n} times)` : g.text; });
 }
 
+// First-use notes. Dismissed with "Got it"; the seen list is `settings.tipsSeen`, so it syncs to every device.
+const TipsCtx = createContext({ seen: {}, dismiss: () => {} });   // when tips are switched off, `seen` answers true for every id
+function useTipId(ids) { const { seen } = useContext(TipsCtx); return ids.find(i => !seen[i]) || null; }
+function TipNote({ id, children }) {
+  const { seen, dismiss } = useContext(TipsCtx);
+  if (!id || seen[id]) return null;
+  return (
+    <div role="note" style={{ display: "flex", gap: 10, alignItems: "flex-start", background: C.accentDim, border: `1px solid ${C.accent}55`, borderRadius: 10, padding: "10px 12px", marginBottom: 12, fontSize: 12, lineHeight: 1.55, color: C.text }}>
+      <span style={{ fontSize: 15, lineHeight: 1.2 }}>💡</span>
+      <div style={{ flex: 1, minWidth: 0 }}>{children}</div>
+      <button onClick={() => dismiss(id)} style={{ background: C.accent, color: C.onAccent, border: "none", borderRadius: 6, padding: "5px 10px", fontSize: 11, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", flexShrink: 0, whiteSpace: "nowrap" }}>Got it</button>
+    </div>
+  );
+}
+
 // Small pop-down list under a calendar icon: hover on the PC, tap on the phone. One reason per line, kept inside the screen.
 function DayTip({ title, lines, children }) {
   const [open, setOpen] = useState(false);
@@ -5589,6 +5622,7 @@ function CalendarView({ entries: allEntries, settings, onSelectDay, onSelectWeek
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth()); // 0-indexed
   const narrow = useMedia("(max-width: 900px)");
+  const calTip = useTipId(narrow ? ["score"] : ["menu", "score"]);
   // Desktop: size the day boxes so the whole month fits the window with no scrolling (the phone already does).
   const [winH, setWinH] = useState(typeof window !== "undefined" ? window.innerHeight : 800);
   useEffect(() => { const f = () => setWinH(window.innerHeight); window.addEventListener("resize", f); return () => window.removeEventListener("resize", f); }, []);
@@ -5726,6 +5760,11 @@ function CalendarView({ entries: allEntries, settings, onSelectDay, onSelectWeek
           style={{ background: "transparent", color: C.muted, border: `1px solid ${C.border}`, borderRadius: 6, padding: "6px 16px", cursor: "pointer", fontSize: 16 }}>→</button>
       </div>
 
+      {(() => { const tid = calTip; return tid === "menu" ? (
+        <TipNote id="menu"><strong>Finding your way.</strong> The menu on the left opens a list when you click Analytics, Accounts, Settings or Guide; click an item to jump straight to it. The small <strong>ⓘ Key</strong> under the month explains the symbols on this calendar.</TipNote>
+      ) : tid === "score" ? (
+        <TipNote id="score"><strong>Scores and marks.</strong> Every trade gets a score out of 100 (tap it in the Log to see how it was worked out). The 🏆 marks the best trade of the month and the red <strong>L</strong> the worst, once you have 5 fully scored trades that month.</TipNote>
+      ) : null; })()}
       <div style={{ position: "relative", textAlign: "center", marginBottom: 8 }}>
         <button onClick={() => setShowKey(k => !k)} title="What the symbols mean" aria-label="What the symbols mean" style={{ background: "transparent", color: C.muted, border: `1px solid ${C.border}`, borderRadius: 14, padding: "2px 10px", cursor: "pointer", fontSize: 11, fontFamily: "inherit", fontWeight: 600 }}>ⓘ Key</button>
         {showKey && (
@@ -9927,7 +9966,7 @@ function App() {
       ["Your rules", [["Trading Plan", "Trading Plan"], ["Confluences", "Confluences"], ["Discipline Rules", "Discipline Rules"], ["Mistake Tags", "Mistake Tags"], ["Setup Grade Descriptions", "Grade Descriptions"], ["Daily & Weekly Goals", "Daily & Weekly Goals"]]],
       ["Quick picks and replay", [["Exit & Debrief Quick Picks", "Exit & Debrief Quick Picks"], ["Chart URLs", "Chart URLs for Replay"], ["Trade Replay", "Trade Replay"]]],
       ["Connections", [["Cloud Sync", "Cloud Sync"], ["AI Provider", "AI Provider"]]],
-      ["This app", [["Start Screen", "Start Screen"], ["Appearance", "Appearance"], ["Backup & Restore", "Backup & Restore"]]],
+      ["This app", [["First-use tips", "First-use tips"], ["Start Screen", "Start Screen"], ["Appearance", "Appearance"], ["Backup & Restore", "Backup & Restore"]]],
     ],
     instructions: [
       [null, [["start", "Getting Started"], ["phone", "Phone App"], ["cloud", "Cloud Sync"], ["tips", "Tips & Backups"], ["glossary", "Glossary"], ["news", "What's new"]]],
@@ -10155,6 +10194,7 @@ function App() {
           })}
         </nav>
       )}
+      <TipsCtx.Provider value={{ seen: settings.tipsOff ? new Proxy({}, { get: () => true }) : (settings.tipsSeen || {}), dismiss: id => { const cur = settingsLive.current || settings; saveSettings({ ...cur, tipsSeen: { ...(cur.tipsSeen || {}), [id]: true } }); } }}>
       <div className="tj-main" style={{ padding: "20px 16px", maxWidth: 1040, margin: "0 auto", ...(phone ? {} : { marginLeft: "max(200px, calc(50vw - 420px))", marginRight: "auto" }) }}>
         {view === "new"       && <EntryForm onSave={saveEntry} onCancel={() => setView("calendar")} settings={settings} entries={entries} />}
         {view === "edit"      && editingEntry && <EntryForm onSave={updateEntry} onCancel={() => { setEditingEntry(null); setView("log"); }} settings={settings} initialEntry={editingEntry} entries={entries} />}
@@ -10166,6 +10206,7 @@ function App() {
         {view === "settings"      && <SettingsView settings={settings} onSave={saveSettingsWithAlert} onSaveSilent={saveSettings} entries={entries} onRestore={restoreBackup} onRetag={retagAccount} sync={{ linkCode: linkFromCode, signIn: supaSignIn, signOut: supaSignOut, syncNow, pushMySettings, pullCloudSettings, adoptCloudNow, lastSync: lastSyncState }} />}
         {view === "instructions"  && <InstructionsView nav={navItem} />}
       </div>
+      </TipsCtx.Provider>
 
       {/* Paste JSON Modal */}
       {showTvImport && (

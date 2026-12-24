@@ -12,6 +12,10 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.3.92", title: "First-use tips (you can turn them off)", items: [
+    "Small notes now appear once on a screen with something new (the side menu and ⓘ Key, scores and the 🏆 / L marks, the limit bars on Accounts, and the Rule Following, Debrief vs Results and Edge Check tabs). Tap Got it and it stays hidden on all your devices.",
+    "Settings, First-use tips: Show all tips again (acts like the first time), or turn tips off completely. Try them and keep or drop them.",
+  ] },
   { v: "1.3.91", title: "Edge Check, and three months in Monthly", items: [
     "New in Analytics: Edge Check. It compares your last 20 trades with all the trades before them (win rate, average R, average result) and tells you if you are doing worse, better or about the same as usual, with two charts of how it has moved. Needs at least 30 trades.",
     "The Monthly scorecard now shows three months side by side: the one you pick, the month before, and the month before that. Each arrow compares a month with the one on its right.",

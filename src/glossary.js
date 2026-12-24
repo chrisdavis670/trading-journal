@@ -28,5 +28,6 @@ export const GLOSSARY = [
   { term: "Eval / funded / live", text: "Eval is the test account you must pass. Funded is the prop firm's account after you pass. Live is your own money." },
   { term: "Restore point", text: "A saved copy of your trades and settings you can go back to, made automatically when a new version opens." },
   { term: "Side menu", text: "On the computer, the menu on the left. Click Analytics, Accounts, Settings or Guide to open its list, then click an item to jump to it. A dot beside an account is green when it is fine, yellow when 70% of a limit is used, and red when a limit is reached." },
+  { term: "First-use tips", text: "Small notes shown once on a screen with something new. Tap Got it to hide one. In Settings, First-use tips you can show them all again or turn them off." },
   { term: "Sync", text: "Keeping the same journal on your phone and computer through your own cloud (optional)." },
 ];

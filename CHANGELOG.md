@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.92
+- First-use tips: `TipNote` + `TipsCtx` (App provider), dismissed ids in `settings.tipsSeen` (syncs), `settings.tipsOff` hides all. Tips: menu + score (Calendar, one at a time), score (Log), limits (Accounts), rules, debriefs, edge (Analytics). Settings, "First-use tips": Show all tips again, Turn tips off completely (menu item under This app).
+
 ## 1.3.91
 - `src/edgecheck.js` (`edgeCheck`): last 20 trades vs the trades before; verdict from average R (0.25R gap, needs 10+ trades with a stop on both sides) else average dollars (half of the usual); rolling 20-trade win rate and average result. Analytics tab "Edge Check" (menu: Performance). Needs 30 trades. Glossary entry. Node tests 9.
 - Monthly scorecard shows three months (selected, previous, the one before) with an arrow between each pair.
