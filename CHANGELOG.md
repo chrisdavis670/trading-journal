@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.5.0
+- `detectTilt` (now exported) adds codes `dtarget` (running day points >= dailyPointTarget), `wlimit` (week $ <= -weeklyLossLimit), `wtarget` (week points >= weeklyPointTarget), checked before each trade; weeks Sunday-Saturday; per account group like the other flags. `TILT_NAMES` extended; Settings goals text and Glossary Tilt updated. Score effect unchanged (flat 10 tilt points per flagged trade). Test: /tmp/synctest/t_goals.mjs (8).
+
 ## 1.4.9
 - Trade form: instrument chips (US30 / XAUUSD / + Other and the futures grid) replaced by one select per market (forex list incl. 'Your usual' US30, XAUUSD; futures list from FUTURES_TABLE). Current value not in the list is added as an option so imported trades stay pre-selected. Lot size still uses `pickLot`. Tests: cmp/t_inst.py, t_inst2.py; t_qol.py updated to selects.
 

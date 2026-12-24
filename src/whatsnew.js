@@ -12,6 +12,11 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.5.0", title: "Tilt now follows all your goals", items: [
+    "Tilt now watches every goal in Settings, Your rules, Daily & Weekly Goals. A trade taken after you reached the daily point target, or after you hit the weekly loss limit or weekly point target, is flagged as tilt, just like trading past the daily loss limit.",
+    "Flagged trades lose the tilt points in their score, the same as the other tilt flags. Leave a goal empty to switch its flag off. Weeks run Sunday to Saturday, like the calendar.",
+    "The Tilt page in Analytics lists the new flags by name.",
+  ] },
   { v: "1.4.9", title: "Instrument is now a dropdown", items: [
     "On the trade form, the big instrument buttons are replaced by one dropdown per market: Forex (US30 and XAUUSD at the top, then pairs, indices, commodities, crypto) and Futures (YM, MYM, ES, MES, NQ, MNQ with the dollars per point).",
     "A futures account shows only the futures dropdown and a forex account only the forex dropdown. When a trade comes from a file or you edit it, its instrument is already selected.",

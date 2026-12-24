@@ -1992,7 +1992,7 @@ function Analytics({ entries: allEntries, settings, onDrillDown, nav, hideTabs }
   const otherTrades = entries.filter(e => !flaggedIds.has(e.id));
   const sumD = arr => arr.reduce((t, e) => t + tradeDollars(e), 0);
   const psychPoints = (() => { try { return (JSON.parse(localStorage.getItem("psychology_profile") || "null") || {}).weakPoints || []; } catch { return []; } })();
-  const TILT_NAMES = { over: "Over your daily trade cap", quick: "Quick re-entry after a loss", size: "Bigger size after a loss", streak: "Traded after 2+ losses in a row", limit: "Traded past the daily loss limit" };
+  const TILT_NAMES = { over: "Over your daily trade cap", quick: "Quick re-entry after a loss", size: "Bigger size after a loss", streak: "Traded after 2+ losses in a row", limit: "Traded past the daily loss limit", dtarget: "Traded past the daily point target", wlimit: "Traded past the weekly loss limit", wtarget: "Traded past the weekly point target" };
   // Exit patterns (quick picks)
   const groupBy = key => {
     const m = new Map();
@@ -3825,17 +3825,25 @@ function futuresFee(instrument, lots) {
 
 // ── TILT / OVERTRADING DETECTOR ──────────────────────────────────────────────
 // Plain rules, no AI. Looks at each day's trades in time order.
-function detectTilt(entries, settings) {
+export function detectTilt(entries, settings) {
   const maxTrades = parseFloat(settings?.maxTradesPerDay) > 0 ? parseFloat(settings.maxTradesPerDay) : 4;
   const reMin = parseFloat(settings?.reentryMinutes) > 0 ? parseFloat(settings.reentryMinutes) : 1;
   const dLoss = parseFloat(settings?.dailyLossLimit) > 0 ? parseFloat(settings.dailyLossLimit) : 0;
+  const dPtsGoal = parseFloat(settings?.dailyPointTarget) > 0 ? parseFloat(settings.dailyPointTarget) : 0;
+  const wLossGoal = parseFloat(settings?.weeklyLossLimit) > 0 ? parseFloat(settings.weeklyLossLimit) : 0;
+  const wPtsGoal = parseFloat(settings?.weeklyPointTarget) > 0 ? parseFloat(settings.weeklyPointTarget) : 0;
   const money = e => entryDollars(e, parseFloat(e.tradePipCount) || 0);
+  const pts = e => parseFloat(e.tradePipCount) || 0;
+  const weekKey = day => { const d = new Date(day + "T12:00:00"); d.setDate(d.getDate() - d.getDay()); return d.toISOString().slice(0, 10); }; // calendar weeks run Sunday to Saturday
+  let curWeek = "", wMoney = 0, wPts = 0;
   const byDay = {};
   entries.forEach(e => { const d = (e.dateTime || "").slice(0, 10); if (d) (byDay[d] = byDay[d] || []).push(e); });
   const days = [];
   Object.keys(byDay).sort().forEach(day => {
     const list = byDay[day].slice().sort((a, b) => (a.dateTime || "").localeCompare(b.dateTime || ""));
     const flags = []; // { code, text, tradeId }
+    { const wk = weekKey(day); if (wk !== curWeek) { curWeek = wk; wMoney = 0; wPts = 0; } }
+    let dayPts = 0;
     if (list.length > maxTrades) flags.push({ code: "over", text: `${list.length} trades (your cap is ${maxTrades})` });
     let running = 0, streak = 0;
     list.forEach((e, i) => {
@@ -3850,7 +3858,11 @@ function detectTilt(entries, settings) {
       if (streak >= 2) flags.push({ code: "streak", text: `Traded again after ${streak} losses in a row (${(e.dateTime || "").slice(11, 16)})`, tradeId: e.id });
       const dl = settings?.dllForDay ? settings.dllForDay(day) : dLoss;
       if (dl && running <= -dl) flags.push({ code: "limit", text: `Traded after hitting the daily loss limit (${(e.dateTime || "").slice(11, 16)})`, tradeId: e.id });
-      const m = money(e); running += m; streak = m < 0 ? streak + 1 : 0;
+      const hhmm = (e.dateTime || "").slice(11, 16);
+      if (dPtsGoal && dayPts >= dPtsGoal) flags.push({ code: "dtarget", text: `Traded after reaching the daily point target (${hhmm})`, tradeId: e.id });
+      if (wLossGoal && wMoney <= -wLossGoal) flags.push({ code: "wlimit", text: `Traded after hitting the weekly loss limit (${hhmm})`, tradeId: e.id });
+      if (wPtsGoal && wPts >= wPtsGoal) flags.push({ code: "wtarget", text: `Traded after reaching the weekly point target (${hhmm})`, tradeId: e.id });
+      const m = money(e); running += m; dayPts += pts(e); wMoney += m; wPts += pts(e); streak = m < 0 ? streak + 1 : 0;
     });
     days.push({ day, trades: list, flags, pnl: running });
   });
@@ -5042,7 +5054,7 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore, sync
       {/* Goals */}
       <CollapsibleSection title="🎯 Daily & Weekly Goals" defaultOpen={false}>
         <div style={{ fontSize: 12, color: C.muted, marginBottom: 12, lineHeight: 1.6 }}>
-          Optional. Days and weeks on the calendar get a 🎯 when you reach the point target and a 🛑 when you hit the loss limit. Leave a box empty to skip it.
+          Optional. Days and weeks on the calendar get a 🎯 when you reach the point target and a 🛑 when you hit the loss limit. Tilt uses them too: a trade taken after you reached the daily or weekly point target, or hit the daily or weekly loss limit, is flagged as tilt and loses the tilt points in its score. Leave a box empty to skip it.
         </div>
         {[
           { k: "dailyLossLimit", label: "Daily loss limit", unit: "$", ph: "600" },

@@ -18,7 +18,7 @@ export const GLOSSARY = [
   { term: "Confluence", text: "The checklist of reasons that line up behind a setup. More ticks, stronger setup." },
   { term: "Discipline rules", text: "Your own trading rules. On each trade you answer Yes or No to each one." },
   { term: "Rule following / rule breaking", text: "A trade breaks the rules if you answered No to a discipline rule or the tilt detector flagged it. Otherwise, with at least one rule answered, it followed them." },
-  { term: "Tilt", text: "Trading emotionally: too many trades, jumping back in right after a loss, bigger size after a loss, trading after several losses in a row, or past the daily loss limit." },
+  { term: "Tilt", text: "Trading emotionally: too many trades, jumping back in right after a loss, bigger size after a loss, trading after several losses in a row, or trading past a goal you set (daily loss limit, daily point target, weekly loss limit, weekly point target)." },
   { term: "Mistake tags", text: "Labels you put on a trade for what went wrong. The journal shows what each one cost you." },
   { term: "Debrief", text: "The short end-of-day review: grade, how it felt, and a few questions." },
   { term: "Daily loss limit", text: "The most an account may lose in one day before breaking its rules." },
