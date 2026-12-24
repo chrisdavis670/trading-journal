@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.88
+- `DayTip`: hover only for a real mouse (pointer events); touch taps toggle, a tap elsewhere or a scroll closes it, larger tap area. Before, a phone tap fired a fake hover plus a click and closed it at once.
+
 ## 1.3.87
 - Desktop side menu has dropdowns (`MENU_SUB` in App.jsx, `goNav`, `window.__tjNav` + `tj-nav` event): Analytics (4 groups), Settings (5 groups, opens and scrolls to the matching `CollapsibleSection` by title), Guide pages, Accounts (one item per account with a limit-status dot from `computeLimitWarnings`, plus + Add account). Analytics and InstructionsView take a `nav` prop. Phone unchanged.
 - Removed the duplicate "Accounts" sub-tab from Analytics (the view code `accounts:` stays unused in `views`); Accounts tab gets a "Worst day" row.

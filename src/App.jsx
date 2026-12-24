@@ -5458,10 +5458,21 @@ function DayTip({ title, lines, children }) {
     } catch {}
     setOpen(true);
   };
+  // Touch screens fake a hover when tapped, so hover is for a real mouse only; a tap toggles.
+  const ptr = useRef("mouse");
+  useEffect(() => {
+    if (!open) return;
+    const away = ev => { try { if (ref.current && !ref.current.contains(ev.target)) setOpen(false); } catch {} };
+    document.addEventListener("pointerdown", away, true);
+    window.addEventListener("scroll", () => setOpen(false), { once: true, capture: true });
+    return () => document.removeEventListener("pointerdown", away, true);
+  }, [open]);
   return (
-    <span ref={ref} style={{ position: "relative", display: "inline-block" }}
-      onMouseEnter={show} onMouseLeave={() => setOpen(false)}
-      onClick={ev => { ev.stopPropagation(); if (open) setOpen(false); else show(); }}>
+    <span ref={ref} style={{ position: "relative", display: "inline-block", padding: "4px 6px", margin: "-4px -6px" }}
+      onPointerDown={ev => { ptr.current = ev.pointerType || "mouse"; }}
+      onPointerEnter={ev => { if (ev.pointerType === "mouse") show(); }}
+      onPointerLeave={ev => { if (ev.pointerType === "mouse") setOpen(false); }}
+      onClick={ev => { ev.stopPropagation(); if (ptr.current === "mouse") show(); else if (open) setOpen(false); else show(); }}>
       {children}
       {open && createPortal(
         <span style={{ position: "fixed", top: pos.top, left: pos.left, zIndex: 130, width: pos.w,

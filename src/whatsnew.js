@@ -12,6 +12,9 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.3.88", title: "Calendar icons work by tap on the phone", items: [
+    "On the phone, tap a ⚠️ (or 🎯, 🛑, 🏆, L) on the calendar to see its list. Tap it again, or tap anywhere else, to close it. On the computer you still just hover.",
+  ] },
   { v: "1.3.87", title: "Side menu with lists", items: [
     "On the computer, Analytics, Accounts, Settings and the Guide now open a short list in the left menu. Click an item to jump straight to it (Analytics is grouped as Performance, When and where, Quality, Behavior; Settings as Trading setup, Your rules, Quick picks and replay, Connections, This app).",
     "Under Accounts, each of your accounts is listed with a dot: green is fine, yellow is close to a limit, red is at a limit. Click a name to jump to its card, or choose + Add account.",
