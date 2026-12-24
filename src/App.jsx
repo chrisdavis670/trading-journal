@@ -3025,13 +3025,12 @@ TRADE:
 
   const [logSort, setLogSortRaw] = useState(() => { try { return localStorage.getItem("tj_log_sort") || "newest"; } catch { return "newest"; } });
   const setLogSort = v => { setLogSortRaw(v); try { localStorage.setItem("tj_log_sort", v); } catch {} };
-  const displayed = (() => {
+  const scopedList = (() => {
     let list = analyticsFilter
       ? entries.filter(e => analyticsFilter.ids.includes(e.id))
       : filterDay
       ? entries.filter(e => (e.dateTime || "").slice(0, 10) === filterDay)
       : entries;
-    if (needsOnly) list = list.filter(needsJournaling);
     // Apply date range filter
     if (!filterDay) {
       if (dateFrom) list = list.filter(e => (e.dateTime || "").slice(0, 10) >= dateFrom);
@@ -3039,6 +3038,10 @@ TRADE:
     }
     return list;
   })();
+  // Needs journaling counts only the trades inside what the Log is showing now (day, range, account), and the filter is off when there are none.
+  const nNeedHere = scopedList.filter(needsJournaling).length;
+  const needsActive = needsOnly && nNeedHere > 0;
+  const displayed = needsActive ? scopedList.filter(needsJournaling) : scopedList;
 
   const filterDate = filterDay
     ? new Date(filterDay + "T12:00:00").toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" })
@@ -3341,19 +3344,16 @@ TRADE:
       })()}
 
       {displayed.length > 0 && <TipNote id="score"><strong>Scores and marks.</strong> Each trade shows a score out of 100. Tap it to see how it was worked out. The 🏆 is the best trade of the month and the red <strong>L</strong> the worst; a * on a score means something it needs (grade, checks, stop price, exit reason) isn't filled in yet.</TipNote>}
-      {(() => {
-        const nNeed = entries.filter(needsJournaling).length;
-        if (!nNeed && !needsOnly) return null;
+      {nNeedHere > 0 && (() => {
         const nextOne = [...displayed].sort((x, y) => String(y.dateTime || "").localeCompare(String(x.dateTime || "")))[0];
         return (
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10, flexWrap: "wrap" }}>
             <button type="button" onClick={() => setNeedsOnly(!needsOnly)} style={{ padding: "6px 12px", borderRadius: 8, fontSize: 12, fontWeight: 700, cursor: "pointer", fontFamily: "inherit",
-              background: needsOnly ? C.accentDim : "transparent", color: needsOnly ? C.accent : C.muted, border: `1px solid ${needsOnly ? C.accent + "55" : C.border}` }}>
-              📝 Needs journaling ({nNeed}){needsOnly ? " ✓" : ""}
+              background: needsActive ? C.accentDim : "transparent", color: needsActive ? C.accent : C.muted, border: `1px solid ${needsActive ? C.accent + "55" : C.border}` }}>
+              📝 Needs journaling ({nNeedHere}){needsActive ? " ✓" : ""}
             </button>
-            {needsOnly && nextOne && <button type="button" onClick={() => onEditEntry(nextOne)} style={{ padding: "6px 12px", borderRadius: 8, fontSize: 12, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", background: C.accent, color: C.onAccent || C.bg, border: "none" }}>Open the newest one →</button>}
-            {needsOnly && !nextOne && <span style={{ fontSize: 12, color: C.muted }}>All caught up. Every trade here has rule answers.</span>}
-            {!needsOnly && <span style={{ fontSize: 11, color: C.muted }}>Trades with no rule answers yet</span>}
+            {needsActive && nextOne && <button type="button" onClick={() => onEditEntry(nextOne)} style={{ padding: "6px 12px", borderRadius: 8, fontSize: 12, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", background: C.accent, color: C.onAccent || C.bg, border: "none" }}>Open the newest one →</button>}
+            {!needsActive && <span style={{ fontSize: 11, color: C.muted }}>Trades with no rule answers yet</span>}
           </div>
         );
       })()}

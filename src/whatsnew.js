@@ -12,6 +12,9 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.4.7", title: "Needs journaling follows what you're viewing", items: [
+    "The 📝 Needs journaling button now counts only the trades inside the day or date range you are looking at, and it disappears when there are none there.",
+  ] },
   { v: "1.4.6", title: "Faster journaling", items: [
     "New trade form: an ✓ All Yes button answers every rule with Yes in one tap. Tap No on the ones you broke.",
     "Contracts / lot size now start from what you used last time on that instrument (same account first). Type your own number and it stays.",

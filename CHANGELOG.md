@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.4.7
+- Log 'Needs journaling': counts trades in the current scope only (`scopedList`: day / analytics filter / date range / account); hidden when 0; `needsActive` ignores the saved filter when nothing needs journaling. Test: cmp/t_need.py.
+
 ## 1.4.6
 - Quality of life: All Yes button on rule compliance (only unanswered rules); last-used lot size per instrument/account (`pickLot`, `lotTouched` ref); Log 'Needs journaling' filter (`needsJournaling`, state `logNeeds` kept in App) with 'Open the newest one'; price sanity prompt on save/update (`priceLooksOff`: 8+ earlier trades, more than 20% from median entry, window.confirm). Fixed `entry.screenshots.some` crash for trades without a screenshots list. Glossary: Needs journaling, All Yes. Tests: /tmp/synctest/t_qol.mjs (12), cmp/t_qol.py.
 
