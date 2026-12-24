@@ -1889,7 +1889,7 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
 }
 
 // ── ANALYTICS ─────────────────────────────────────────────────────────────────
-function Analytics({ entries: allEntries, settings, onDrillDown, nav }) {
+function Analytics({ entries: allEntries, settings, onDrillDown, nav, hideTabs }) {
   const anNarrow = useMedia("(max-width: 700px)");
   const [sub, setSub] = useState((nav && nav.view === "analytics" && nav.key) || "overview");
   useEffect(() => { if (nav && nav.view === "analytics" && nav.key) setSub(nav.key); }, [nav && nav.n]);
@@ -1937,7 +1937,7 @@ function Analytics({ entries: allEntries, settings, onDrillDown, nav }) {
       </div>
     )}
     <div style={{
-      display: "flex", gap: 6, marginBottom: 24, flexWrap: "wrap",
+      display: hideTabs ? "none" : "flex", gap: 6, marginBottom: 24, flexWrap: "wrap",
     }}>
       {SUB_TABS.map(([key, label]) => (
         <button key={key} onClick={() => setSub(key)} style={{
@@ -4082,9 +4082,11 @@ function fmtDollar(n) {
 }
 
 // ── ACCOUNTS TAB ─────────────────────────────────────────────────────────────
-function AccountsView({ entries, settings }) {
+function AccountsView({ entries, settings, nav }) {
   const [showClosed, setShowClosed] = useState(false);
-  const accounts = (settings?.propAccounts || []).filter(a => showClosed || !a.closed);
+  const [only, setOnly] = useState(() => (nav && nav.view === "accounts" && nav.key && nav.key.startsWith("acct:") && nav.key !== "acct:all") ? nav.key.slice(5) : null);
+  useEffect(() => { if (nav && nav.view === "accounts") setOnly(nav.key && nav.key.startsWith("acct:") && nav.key !== "acct:all" ? nav.key.slice(5) : null); }, [nav && nav.n]);
+  const accounts = (settings?.propAccounts || []).filter(a => only ? a.id === only : (showClosed || !a.closed));
   const pos = v => { const n = parseFloat(v); return isFinite(n) && n > 0 ? n : 0; };
   const money = n => `$${Number(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   const tk = new Date(); const todayKey = `${tk.getFullYear()}-${String(tk.getMonth() + 1).padStart(2, "0")}-${String(tk.getDate()).padStart(2, "0")}`;
@@ -7487,7 +7489,7 @@ function NoticeCard({ kind, seen, onClose, onLink }) {
   );
 }
 
-function InstructionsView({ nav }) {
+function InstructionsView({ nav, hideTabs }) {
   const [tab, setTab] = useState((nav && nav.view === "instructions" && nav.key) || "start");
   useEffect(() => { if (nav && nav.view === "instructions" && nav.key) setTab(nav.key); }, [nav && nav.n]);
 
@@ -7687,7 +7689,7 @@ function InstructionsView({ nav }) {
       <div style={{ fontSize: 13, color: C.muted, marginBottom: 24 }}>Install it, put it on your phone, and keep your devices in sync.</div>
 
       {/* Tab bar */}
-      <div style={{ display: "flex", gap: 6, marginBottom: 28, flexWrap: "wrap" }}>
+      <div style={{ display: hideTabs ? "none" : "flex", gap: 6, marginBottom: 28, flexWrap: "wrap" }}>
         {TABS.map(([key, label]) => (
           <button key={key} onClick={() => setTab(key)} style={{
             background: tab === key ? C.accent : C.panel,
@@ -9452,6 +9454,7 @@ function App() {
   const [view, setView] = useState("calendar");
   const [navItem, setNavItem] = useState(null);
   const [menuOpen, setMenuOpen] = useState({});
+  const [grpOpen, setGrpOpen] = useState({});
   const [showStart, setShowStart] = useState(true);
   const [linkOpen, setLinkOpen] = useState(false);
   const [installEvt, setInstallEvt] = useState(null);
@@ -10160,7 +10163,7 @@ function App() {
                 <button onClick={() => {
                     if (v === "errors") { setShowErrorLog(true); return; }
                     if (hasSub && active) setMenuOpen(m => ({ ...m, [v]: m[v] === false }));
-                    else { setMenuOpen(m => ({ ...m, [v]: true })); goNav(v, null); if (v === "log" && !filterDay) setLogAcctKeep("all"); }
+                    else { setMenuOpen(m => ({ ...m, [v]: true })); goNav(v, { analytics: "overview", instructions: "start", accounts: "acct:all" }[v] || null); if (v === "log" && !filterDay) setLogAcctKeep("all"); }
                   }}
                   style={{ display: "flex", alignItems: "center", gap: 10, textAlign: "left", background: active ? C.accentDim : "transparent", color: active ? C.accent : C.muted, border: "none", borderRadius: 8, width: "100%",
                     padding: "10px 12px", fontSize: 13, fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap", fontFamily: "inherit" }}>
@@ -10170,19 +10173,27 @@ function App() {
                   <span style={{ flex: 1 }}>{label}</span>
                   {hasSub && <span style={{ fontSize: 9, transition: "transform 0.15s", transform: open ? "rotate(180deg)" : "none" }}>▼</span>}
                 </button>
-                {open && MENU_SUB[v] && MENU_SUB[v].map(([g, items]) => (
-                  <div key={g || "x"} style={{ marginBottom: 4 }}>
-                    {g && <div style={{ fontSize: 9, letterSpacing: 1.5, textTransform: "uppercase", color: C.muted, opacity: 0.8, fontWeight: 700, padding: "8px 10px 3px 38px" }}>{g}</div>}
-                    {items.map(([k, lbl]) => {
-                      const cur = navItem && navItem.view === v && navItem.key === k;
-                      return <button key={k} onClick={() => goNav(v, k)} style={{ ...subBtn, color: cur ? C.accent : C.muted }}>{lbl}</button>;
-                    })}
-                  </div>
-                ))}
+                {open && MENU_SUB[v] && MENU_SUB[v].map(([g, items]) => {
+                  const gk = v + ":" + g;
+                  const hasCur = !!(navItem && navItem.view === v && items.some(([k]) => k === navItem.key));
+                  const gOpen = !g || (grpOpen[gk] !== undefined ? grpOpen[gk] : hasCur);
+                  return (
+                    <div key={g || "x"} style={{ marginBottom: 2 }}>
+                      {g && <button onClick={() => setGrpOpen(m => ({ ...m, [gk]: !gOpen }))} style={{ ...subBtn, fontWeight: 700, color: hasCur ? C.accent : C.text, justifyContent: "space-between", paddingLeft: 30 }}>
+                        <span>{g}</span><span style={{ fontSize: 8, transition: "transform 0.15s", transform: gOpen ? "rotate(180deg)" : "none", color: C.muted }}>▼</span>
+                      </button>}
+                      {gOpen && items.map(([k, lbl]) => {
+                        const cur = navItem && navItem.view === v && navItem.key === k;
+                        return <button key={k} onClick={() => goNav(v, k)} style={{ ...subBtn, paddingLeft: g ? 46 : 38, color: cur ? C.accent : C.muted, background: cur ? C.accentDim : "transparent" }}>{lbl}</button>;
+                      })}
+                    </div>
+                  );
+                })}
                 {open && v === "accounts" && (
                   <div style={{ marginBottom: 4 }}>
+                    <button onClick={() => goNav("accounts", "acct:all")} style={{ ...subBtn, color: navItem && navItem.view === "accounts" && (!navItem.key || navItem.key === "acct:all") ? C.accent : C.muted, background: navItem && navItem.view === "accounts" && (!navItem.key || navItem.key === "acct:all") ? C.accentDim : "transparent" }}>All accounts</button>
                     {(settings?.propAccounts || []).slice().sort((x, y) => (x.closed ? 1 : 0) - (y.closed ? 1 : 0)).map(ac => (
-                      <button key={ac.id} onClick={() => goNav("accounts", "acct:" + ac.id)} style={{ ...subBtn, opacity: ac.closed ? 0.6 : 1 }}>
+                      <button key={ac.id} onClick={() => goNav("accounts", "acct:" + ac.id)} style={{ ...subBtn, opacity: ac.closed ? 0.6 : 1, color: navItem && navItem.key === "acct:" + ac.id ? C.accent : C.muted, background: navItem && navItem.key === "acct:" + ac.id ? C.accentDim : "transparent" }}>
                         {dot(ac.closed ? "ok" : acctLevel(ac.nickname || "Account"))}<span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{ac.nickname || "Account"}</span>
                       </button>
                     ))}
@@ -10200,11 +10211,11 @@ function App() {
         {view === "edit"      && editingEntry && <EntryForm onSave={updateEntry} onCancel={() => { setEditingEntry(null); setView("log"); }} settings={settings} initialEntry={editingEntry} entries={entries} />}
         {view === "calendar"  && <CalendarView entries={entries} settings={settings} initialAcct={calAcctKeep} onAcctChange={setCalAcctKeep} onSelectDay={(key, _d, acct) => { setFilterDay(key); setLogAcctKeep(acct || "all"); setView("log"); }} onSelectWeek={(start, end, wEntries) => setWeekModal({ weekStart: start, weekEnd: end, weekEntries: wEntries })} />}
         {view === "log"       && <TradeLog key={logAcctKeep + (filterDay || "")} initialAcct={logAcctKeep} entries={entries} onEditEntry={(e) => { setEditingEntry(e); setView("edit"); }} onDelete={deleteEntry} settings={settings} filterDay={filterDay} onClearFilter={() => { setFilterDay(null); setAnalyticsFilter(null); setView("calendar"); }} onViewPlan={() => setPlanViewerOpen(true)} analyticsFilter={analyticsFilter} onClearAnalyticsFilter={() => { setAnalyticsFilter(null); setView("analytics"); }} />}
-        {view === "analytics" && <Analytics nav={navItem} entries={entries} settings={settings} onDrillDown={(filter) => { setAnalyticsFilter(filter); setFilterDay(null); setLogAcctKeep("all"); setView("log"); }} />}
-        {view === "accounts"     && <AccountsView entries={entries} settings={settings} />}
+        {view === "analytics" && <Analytics hideTabs={!phone} nav={navItem} entries={entries} settings={settings} onDrillDown={(filter) => { setAnalyticsFilter(filter); setFilterDay(null); setLogAcctKeep("all"); setView("log"); }} />}
+        {view === "accounts"     && <AccountsView nav={navItem} entries={entries} settings={settings} />}
         {view === "psychology"   && <PsychologyView entries={entries} settings={settings} />}
         {view === "settings"      && <SettingsView settings={settings} onSave={saveSettingsWithAlert} onSaveSilent={saveSettings} entries={entries} onRestore={restoreBackup} onRetag={retagAccount} sync={{ linkCode: linkFromCode, signIn: supaSignIn, signOut: supaSignOut, syncNow, pushMySettings, pullCloudSettings, adoptCloudNow, lastSync: lastSyncState }} />}
-        {view === "instructions"  && <InstructionsView nav={navItem} />}
+        {view === "instructions"  && <InstructionsView hideTabs={!phone} nav={navItem} />}
       </div>
       </TipsCtx.Provider>
 

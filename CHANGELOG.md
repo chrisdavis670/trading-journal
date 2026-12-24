@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.93
+- Desktop side menu: group titles are collapsible (`grpOpen`; the group holding the current page opens by itself), Analytics opens "overview", Guide opens "start", Accounts opens "All accounts"; Analytics and Guide pill tabs are hidden on desktop (`hideTabs`, shown on phone). AccountsView takes `nav` and shows only the chosen account (`acct:<id>`) or all (`acct:all`).
+
 ## 1.3.92
 - First-use tips: `TipNote` + `TipsCtx` (App provider), dismissed ids in `settings.tipsSeen` (syncs), `settings.tipsOff` hides all. Tips: menu + score (Calendar, one at a time), score (Log), limits (Accounts), rules, debriefs, edge (Analytics). Settings, "First-use tips": Show all tips again, Turn tips off completely (menu item under This app).
 

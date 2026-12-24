@@ -12,6 +12,11 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.3.93", title: "Side menu is now the navigation", items: [
+    "On the computer, the left menu groups are now folders: click Performance, Quality and so on to open or close them, then click a page.",
+    "Clicking Analytics opens Overview, and the row of tabs across the top of Analytics and the Guide is gone on the computer because the menu does that job. The phone keeps its tabs.",
+    "Under Accounts, All accounts shows every card, and clicking one account shows only that account.",
+  ] },
   { v: "1.3.92", title: "First-use tips (you can turn them off)", items: [
     "Small notes now appear once on a screen with something new (the side menu and ⓘ Key, scores and the 🏆 / L marks, the limit bars on Accounts, and the Rule Following, Debrief vs Results and Edge Check tabs). Tap Got it and it stays hidden on all your devices.",
     "Settings, First-use tips: Show all tips again (acts like the first time), or turn tips off completely. Try them and keep or drop them.",
