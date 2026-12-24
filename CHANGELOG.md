@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.81
+- Accounts cards: `Row` takes a `bar` fraction; daily loss limit, drawdown (or biggest drop from a peak) and most-in-one-day rows show a bar, green under 70%, yellow from 70%, red at 100%.
+
 ## 1.3.80
 - `src/limits.js` (`buildWarnings`, yellow at 70% used, red at 100%) and `LimitStrip` at the top of Calendar and Log: daily loss limit, drawdown room (against the max drawdown amount), consistency cap (largest day vs target x consistency %). Open accounts only. Fixed thresholds, nothing to set.
 

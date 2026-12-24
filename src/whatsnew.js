@@ -12,6 +12,9 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.3.81", title: "Limit bars on the Accounts cards", items: [
+    "On each Accounts card, the daily loss limit, drawdown and most-in-one-day rows now have a progress bar. Green under 70%, yellow from 70%, red at 100%, the same as the warning bar on the Calendar and Log.",
+  ] },
   { v: "1.3.80", title: "Early warnings before you hit a limit", items: [
     "A yellow or red bar now shows at the top of the Calendar and the Log when an account is getting close to a limit. Yellow starts when 70% is used, red at 100%.",
     "It watches three things for each open account: today's loss against the daily loss limit, how close the balance is to the drawdown floor, and today's profit against the most you can make in one day (the consistency rule).",

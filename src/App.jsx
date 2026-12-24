@@ -3874,12 +3874,15 @@ function AccountsView({ entries, settings }) {
   const money = n => `$${Number(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   const tk = new Date(); const todayKey = `${tk.getFullYear()}-${String(tk.getMonth() + 1).padStart(2, "0")}-${String(tk.getDate()).padStart(2, "0")}`;
   const KIND = { eval: "Evaluation", funded: "Funded", live: "Live" };
-  const Row = ({ label, val, color, note }) => (
+  // Limit rows: green under 70% used, yellow from 70%, red at 100% (same as the warning bar on Calendar and Log).
+  const lvColor = f => (f >= 1 ? C.loss : f >= 0.7 ? C.yellow : C.accent);
+  const Row = ({ label, val, color, note, bar }) => (
     <div style={{ padding: "9px 0", borderBottom: `1px solid ${C.border}` }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
         <span style={{ fontSize: 13, color: C.muted }}>{label}</span>
-        <span style={{ fontSize: 15, fontWeight: 700, fontFamily: "'DM Mono', monospace", color: color || C.text, textAlign: "right" }}>{val}</span>
+        <span style={{ fontSize: 15, fontWeight: 700, fontFamily: "'DM Mono', monospace", color: bar != null && bar >= 0.7 ? lvColor(bar) : (color || C.text), textAlign: "right" }}>{val}</span>
       </div>
+      {bar != null && isFinite(bar) && <Bar frac={bar} color={lvColor(bar)} />}
       {note && <div style={{ fontSize: 11, color: C.muted, marginTop: 3 }}>{note}</div>}
     </div>
   );
@@ -3934,15 +3937,15 @@ function AccountsView({ entries, settings }) {
                   <Bar frac={cum / target} />
                 </div>
               )}
-              {dll > 0 && <Row label="Daily loss limit" val={`${fmtDollar(Math.min(0, today))} of -$${dll.toLocaleString("en-US", { maximumFractionDigits: 2 })}`} color={today <= -dll ? C.loss : C.text} note={(a.dllMode || "usd") !== "usd" ? `${a.dailyLossLimit}% of ${a.dllMode === "pctDay" ? "the balance at the start of today" : "the starting balance"}` : undefined} />}
-              {ddS && <Row label={`Drawdown floor (${{ static: "fixed", trailing: "trailing", trailLock: ddS.locked ? "trailing, now locked" : "trailing until it locks" }[ddS.type]})`} val={money(ddS.floor)} color={ddS.room <= 0 ? C.loss : C.text}
+              {dll > 0 && <Row label="Daily loss limit" val={`${fmtDollar(Math.min(0, today))} of -$${dll.toLocaleString("en-US", { maximumFractionDigits: 2 })}`} color={today <= -dll ? C.loss : C.text} bar={Math.max(0, -today) / dll} note={(a.dllMode || "usd") !== "usd" ? `${a.dailyLossLimit}% of ${a.dllMode === "pctDay" ? "the balance at the start of today" : "the starting balance"}` : undefined} />}
+              {ddS && <Row label={`Drawdown floor (${{ static: "fixed", trailing: "trailing", trailLock: ddS.locked ? "trailing, now locked" : "trailing until it locks" }[ddS.type]})`} val={money(ddS.floor)} color={ddS.room <= 0 ? C.loss : C.text} bar={mdd > 0 ? 1 - ddS.room / mdd : null}
                 note={`Balance ${money(ddS.bal)}. Room before the floor: ${money(Math.max(0, ddS.room))}${ddS.room <= 0 ? ". The floor is hit." : ""}${ddS.type !== "static" && !ddS.locked ? ` Highest balance so far ${money(ddS.peak)}.` : ""} Updates when a trade closes; open trades are not counted.`} />}
-              {mdd > 0 && !ddS && <Row label="Biggest drop from a peak" val={`${fmtDollar(-dd)} of -$${mdd.toLocaleString("en-US")}`} color={dd >= mdd ? C.loss : C.text} note="Measured from your best point in this journal. The firm's own drawdown rule may differ." />}
+              {mdd > 0 && !ddS && <Row label="Biggest drop from a peak" val={`${fmtDollar(-dd)} of -$${mdd.toLocaleString("en-US")}`} color={dd >= mdd ? C.loss : C.text} bar={dd / mdd} note="Measured from your best point in this journal. The firm's own drawdown rule may differ." />}
               {cons > 0 && (
                 <>
                   <Row label={`Consistency: best day vs total profit (limit ${cons}%)`} val={cum > 0 ? `${pct.toFixed(0)}%` : "—"} color={checked && pct > cons ? C.loss : C.text}
                     note={cum > 0 ? `Best day ${fmtDollar(best)} of ${fmtDollar(cum)} total.${checked ? "" : " The rule is checked when you reach the target, so this will change."}` : "No profit yet."} />
-                  {cap > 0 && <Row label={`Most in one day (${cons}% of $${target.toLocaleString("en-US")})`} val={`$${cap.toLocaleString("en-US")}`} color={best > cap ? C.loss : C.text} note={`Room left today: ${money(Math.max(0, cap - Math.max(0, today)))}${best > cap ? `. A day over the cap breaks the rule; you would need about $${Math.ceil(best / (cons / 100)).toLocaleString("en-US")} total profit to still pass.` : ""}`} />}
+                  {cap > 0 && <Row label={`Most in one day (${cons}% of $${target.toLocaleString("en-US")})`} val={`$${cap.toLocaleString("en-US")}`} color={best > cap ? C.loss : C.text} bar={best / cap} note={`Room left today: ${money(Math.max(0, cap - Math.max(0, today)))}${best > cap ? `. A day over the cap breaks the rule; you would need about $${Math.ceil(best / (cons / 100)).toLocaleString("en-US")} total profit to still pass.` : ""}`} />}
                 </>
               )}
               {wdN > 0 && (
