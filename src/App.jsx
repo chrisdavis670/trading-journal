@@ -210,24 +210,6 @@ function fileToBase64(file) {
   });
 }
 
-async function parseTradeFromText(text) {
-  const systemPrompt = `You are a trading journal assistant. Extract trade details from the user's description and return ONLY valid JSON with this exact shape:
-{"instrument":string,"session":string,"risk":string,"result":"WIN"|"LOSS","entryPrice":string,"exitPrice":string,"tradePipCount":string,"movePipCount":string,"htfTrend":string,"htfNotes":string,"ltfTrend":string,"ltfNotes":string,"structureSupport":boolean,"structureResistance":boolean,"candleReason":string,"whatWentWrong":string,"whatWentRight":string}
-session must be one of: London, New York, Asian, London/NY Overlap. If a field is not mentioned use "" or false. No markdown.`;
-  const res = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "anthropic-version": "2023-06-01",
-      "anthropic-dangerous-direct-browser-access": "true",
-    },
-    body: JSON.stringify({ model: CLAUDE_MODEL, max_tokens: 1000, system: systemPrompt, messages: [{ role: "user", content: text }] }),
-  });
-  const data = await res.json();
-  const raw = data.content.map(i => i.text || "").join("");
-  try { return JSON.parse(raw.replace(/```json|```/g, "").trim()); } catch { return null; }
-}
-
 async function analyzeCharts(screenshots, tradeContext, provider, geminiKey, claudeKey) {
   const filled = screenshots.filter(s => s.data);
   if (filled.length === 0) return "No charts uploaded.";
@@ -1047,24 +1029,10 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
     if (accts.length) b.accountId = (accts.find(a => a.id === settings.lastAccountId) || accts[0]).id;
     return b;
   });
-  const [aiText, setAiText] = useState("");
-  const [aiLoading, setAiLoading] = useState(false);
-  const [aiError, setAiError] = useState("");
   const [chartAnalyzing, setChartAnalyzing] = useState(false);
-  const [tab, setTab] = useState(initialEntry ? "manual" : "ai");
+  const [tab, setTab] = useState("manual");
 
   function set(k, v) { setEntry(p => ({ ...p, [k]: v })); }
-
-  async function handleAI() {
-    if (!aiText.trim()) return;
-    setAiLoading(true); setAiError("");
-    try {
-      const parsed = await parseTradeFromText(aiText);
-      if (parsed) { setEntry(p => ({ ...p, ...parsed })); setTab("manual"); }
-      else setAiError("Couldn't parse. Add more detail and try again.");
-    } catch { setAiError("API error. Please try again."); }
-    setAiLoading(false);
-  }
 
   async function handleAnalyzeCharts() {
     if (!entry.screenshots.some(s => s.data)) return;
@@ -1078,41 +1046,6 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
 
   return (
     <div style={{ maxWidth: 720, margin: "0 auto" }}>
-      <div style={{ display: initialEntry ? "none" : "flex", gap: 8, marginBottom: 24 }}>
-        {["ai","manual"].map(t => (
-          <button key={t} onClick={() => setTab(t)} style={{
-            background: tab === t ? C.accent : "transparent",
-            color: tab === t ? C.bg : C.muted,
-            border: `1px solid ${tab === t ? C.accent : C.border}`,
-            borderRadius: 6, padding: "8px 20px", cursor: "pointer",
-            fontFamily: "'DM Mono', monospace", fontWeight: 700, fontSize: 12,
-            textTransform: "uppercase", letterSpacing: 1,
-          }}>{t === "ai" ? "⚡ AI Fill" : "✏ Manual"}</button>
-        ))}
-      </div>
-
-      {tab === "ai" && (
-        <div style={{ background: C.panel, border: `1px solid ${C.border}`, borderRadius: 10, padding: 24, marginBottom: 24 }}>
-          <div style={{ fontSize: 13, color: C.muted, marginBottom: 12 }}>
-            Describe your trade in plain English — AI fills every field automatically.
-          </div>
-          <textarea
-            value={aiText} onChange={e => setAiText(e.target.value)}
-            placeholder={`e.g. "Took a long on XAUUSD during London, 1% risk. HTF bullish on 4hr, confirmed entry on 15m. Entered 2310, exited 2340. Won 30 pips, full move was 50. Should have waited for candle close."`}
-            style={{ ...textareaStyle, minHeight: 110, width: "100%", marginBottom: 12 }}
-          />
-          {aiError && <div style={{ color: C.loss, fontSize: 12, marginBottom: 8 }}>{aiError}</div>}
-          <button onClick={handleAI} disabled={aiLoading} style={{
-            background: aiLoading ? C.muted : C.accent, color: C.bg, border: "none", borderRadius: 6,
-            padding: "10px 24px", fontFamily: "'DM Mono', monospace", fontWeight: 700, fontSize: 13,
-            cursor: aiLoading ? "not-allowed" : "pointer",
-          }}>{aiLoading ? "Parsing…" : "Parse Trade →"}</button>
-          <div style={{ fontSize: 11, color: C.muted, marginTop: 10 }}>
-            Switch to Manual tab to review fields and upload your chart screenshots.
-          </div>
-        </div>
-      )}
-
       {tab === "manual" && (
         <div>
 
@@ -9941,8 +9874,8 @@ function App() {
   const MENU_SUB = {
     analytics: [
       ["Performance", [["overview", "Overview"], ["pnl", "P&L Curve"], ["monthly", "Monthly"], ["edge", "Edge Check"]]],
-      ["When and where", [["sessions", "Sessions"], ["timeofday", "Time of Day"], ["winloss", "Win / Loss"], ["setups", "Setups"]]],
-      ["Quality", [["grades", "Setup Grades"], ["rscore", "R & Score"], ["rules", "Rule Following"]]],
+      ["When and where", [["sessions", "Sessions"], ["timeofday", "Time of Day"], ["winloss", "Win / Loss"]]],
+      ["Quality", [["setups", "Setups"], ["grades", "Setup Grades"], ["rscore", "R & Score"], ["rules", "Rule Following"]]],
       ["Behavior", [["mistakes", "Mistakes"], ["tilt", "Tilt"], ["debriefs", "Debrief vs Results"]]],
     ],
     settings: [

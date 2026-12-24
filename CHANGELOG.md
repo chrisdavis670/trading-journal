@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.96
+- Analytics menu: Setups moved from "When and where" to Quality.
+- Removed the AI Fill tab (and parseTradeFromText) from the new-trade form; it opens on the manual form.
+
 ## 1.3.95
 - Calendar, account selected: removed the balance text and the drawdown/most-in-a-day/daily-limit line; a "Balance" stat square (5th) shows next to the month squares (compact $49.1k on the phone). The "add a starting balance" note was removed too.
 

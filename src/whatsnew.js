@@ -12,6 +12,10 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.3.96", title: "Tidier menu, AI Fill removed", items: [
+    "Setups now sits in the Quality group of the Analytics menu, next to Setup Grades.",
+    "The AI Fill tab on New trade is gone (it did not work and was built for forex). New trade opens straight to the form.",
+  ] },
   { v: "1.3.95", title: "Calendar: just the balance", items: [
     "When you pick an account on the Calendar, the long line of account details is gone. The balance now shows as a square next to Month P&L, Trades, Wins and Losses. (The full details are on the Accounts tab.)",
   ] },
