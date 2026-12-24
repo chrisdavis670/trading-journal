@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.4.1
+- New accounts ask for Market (futures/forex) as step 2 (`needMarket`); existing accounts without one get the guessed value saved once on load, so it no longer changes with their trades.
+
 ## 1.4.0
 - Trade form: account first; instruments filtered by account Market (futures/forex, acctMarket); minis/micros label; session is automatic (no picker); Market read and screenshots in FormFold.
 - Sessions read the entry time as Eastern wall clock: Asian 17-03, London 03-08, New York 08-17 (no overlap bucket). Saved trades are re-sessioned automatically on load. Analytics shows "Old overlap" only if legacy values remain.

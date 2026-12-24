@@ -12,6 +12,9 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.4.1", title: "Market chosen when you make an account", items: [
+    "A new account now asks Futures or Forex right after its type, so it is fixed from the start. Accounts you already had were filled in once from their trades and stay that way. You can still change it any time in Settings, Trading Accounts.",
+  ] },
   { v: "1.4.0", title: "New trade form and sessions", items: [
     "Pick the account first. A futures account shows only your futures contracts, a forex account shows only forex. Set each account's Market in Settings, Trading Accounts. Futures sizes say minis or micros.",
     "Sessions follow your entry time in Eastern time, the same hours all year: Asian 5pm to 3am, London 3 to 8am, New York 8am to 5pm. A trade counts in one session only (your 9:30 open is New York). Older trades were moved to these hours automatically.",

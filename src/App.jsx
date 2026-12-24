@@ -4620,6 +4620,7 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore, sync
         {(local.propAccounts || []).map((a, i) => {
           const upd = (k, v) => set("propAccounts", (local.propAccounts || []).map((r, j) => j === i ? { ...r, [k]: v } : r));
           const isLive = a.kind === "live";
+          const needMarket = !!a.fresh && !!a.kind && !a.market;   // step 2 for a new account: futures or forex
           const needType = !!a.fresh && !a.kind;          // a brand new account: pick the type first
           const isOpen = !!openAccts[a.id] || needType;
           const KIND_LABEL = { eval: "Prop, evaluation", funded: "Prop, funded", live: "Live (own money)" };
@@ -4633,6 +4634,13 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore, sync
                 </label>
               </div>}
               {needType && <div style={{ fontSize: 12, color: C.muted }}>The right fields will show once you pick a type.</div>}
+              {needMarket && <label style={{ fontSize: 11, color: C.muted, display: "block", marginBottom: 10 }}>Step 2: which market does this account trade?
+                <select value="" onChange={e => upd("market", e.target.value)} style={{ ...inputStyle, marginTop: 4 }}>
+                  <option value="">Choose a market…</option>
+                  <option value="futures">Futures (index and commodity contracts)</option>
+                  <option value="forex">Forex (pairs, gold, indices, commodities)</option>
+                </select>
+              </label>}
               {!needType && <div style={{ display: "flex", gap: 8, marginBottom: 8 }}>
                 <input value={a.nickname} onChange={e => upd("nickname", e.target.value)} placeholder="Nickname, for example Lucid 50k" style={{ ...inputStyle, flex: 1, fontWeight: 700 }} />
                 <button onClick={() => setOpenAccts(o => ({ ...o, [a.id]: !isOpen }))} title={isOpen ? "Hide the details" : "Show the details"}
@@ -4640,8 +4648,8 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore, sync
                 <button onClick={() => { if (window.confirm(`Remove the account "${a.nickname || "Account"}"? Trades tagged to it keep their tag but it will no longer show a name.`)) set("propAccounts", (local.propAccounts || []).filter((_, j) => j !== i)); }}
                   style={{ background: "transparent", border: `1px solid ${C.border}`, color: C.muted, borderRadius: 6, padding: "6px 10px", cursor: "pointer", fontFamily: "inherit" }}>✕</button>
               </div>}
-              {!needType && !isOpen && <div style={{ fontSize: 12, color: C.muted }}>{KIND_LABEL[a.kind] || "Type not set"}{a.closed ? " · closed" : ""}{!isLive && a.size ? ` · $${a.size}` : ""}{a.dailyLossLimit ? ` · daily loss limit ${a.dllMode === "pctDay" || a.dllMode === "pctStart" ? a.dailyLossLimit + "%" : "$" + a.dailyLossLimit}` : ""}. Tap Edit to change it.</div>}
-              {!needType && isOpen && <>
+              {!needType && !needMarket && !isOpen && <div style={{ fontSize: 12, color: C.muted }}>{KIND_LABEL[a.kind] || "Type not set"}{a.closed ? " · closed" : ""}{!isLive && a.size ? ` · $${a.size}` : ""}{a.dailyLossLimit ? ` · daily loss limit ${a.dllMode === "pctDay" || a.dllMode === "pctStart" ? a.dailyLossLimit + "%" : "$" + a.dailyLossLimit}` : ""}. Tap Edit to change it.</div>}
+              {!needType && !needMarket && isOpen && <>
               <label style={{ fontSize: 11, color: C.muted, display: "block", marginBottom: 10 }}>Market (decides which instruments the trade form shows)
                 <select value={acctMarket(a, entries)} onChange={e => upd("market", e.target.value)} style={{ ...inputStyle, marginTop: 4 }}>
                   <option value="futures">Futures (index and commodity contracts)</option>
@@ -9627,6 +9635,14 @@ function App() {
     showToast("✓ Trades attached to the account");
     return n;
   }
+  // Accounts made before "market" existed get it filled in once (guessed from their trades), so it stays fixed from then on.
+  useEffect(() => {
+    if (!loaded) return;
+    const cur = settingsLive.current || {};
+    const accts = cur.propAccounts || [];
+    if (!accts.some(a => a.kind && !a.market && !a.fresh)) return;
+    saveSettings({ ...cur, propAccounts: accts.map(a => (a.kind && !a.market && !a.fresh) ? { ...a, market: acctMarket(a, entries) } : a) });
+  }, [loaded]);
   // Keep every saved trade on the session hours (from its entry time, Eastern). Trades already right are left alone, so this settles after one pass.
   useEffect(() => {
     if (!loaded) return;
