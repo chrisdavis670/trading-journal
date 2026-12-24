@@ -1112,44 +1112,55 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
                 {/* Instrument */}
                 <div style={{ marginBottom: 16 }}>
                   <SectionTitle>Instrument</SectionTitle>
-                  {showForex && <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10 }}>
-                    <BB label="🇺🇸 US30"   active={entry.instrument==="US30"}   colorKey="blue" onClick={()=>setEntry(p=>({...p,instrument:"US30",   lotSize: pickLot(p, "US30", String(settings.defaultUS30Lots))}))} />
-                    <BB label="🥇 XAUUSD" active={entry.instrument==="XAUUSD"} colorKey="blue" onClick={()=>setEntry(p=>({...p,instrument:"XAUUSD", lotSize: pickLot(p, "XAUUSD", String(settings.defaultXAULots))}))} />
-                    <BB label="+ Other" active={!!entry.instrument && entry.instrument!=="US30" && entry.instrument!=="XAUUSD" && !futureInfo(entry.instrument)} colorKey="blue" onClick={()=>setEntry(p=>({ ...p, instrument: (p.instrument && p.instrument!=="US30" && p.instrument!=="XAUUSD") ? p.instrument : "Other", lotSize: (p.instrument && p.instrument!=="US30" && p.instrument!=="XAUUSD") ? p.lotSize : "" }))} />
-                  </div>}
+                  {showForex && <>
+                  {showFutures && <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, margin: "0 0 6px", fontWeight: 600 }}>Forex</div>}
+                  {(() => {
+                    const cur = futureInfo(entry.instrument) ? "" : (entry.instrument === "Other" ? "" : (entry.instrument || ""));
+                    const listed = ["US30", "XAUUSD", "EURUSD", "GBPUSD", "USDJPY", "USDCHF", "AUDUSD", "USDCAD", "NZDUSD", "US500", "US100", "UK100", "GER40", "JP225", "USOIL", "UKOIL", "SILVER", "NATGAS", "BTCUSD", "ETHUSD"];
+                    const pick = v => setEntry(p => ({ ...p, instrument: v, lotSize: v === "US30" ? pickLot(p, "US30", String(settings.defaultUS30Lots)) : v === "XAUUSD" ? pickLot(p, "XAUUSD", String(settings.defaultXAULots)) : (v ? pickLot(p, v, (p.instrument && !futureInfo(p.instrument) && p.instrument !== "US30" && p.instrument !== "XAUUSD") ? p.lotSize : "") : p.lotSize) }));
+                    return (
+                      <select value={cur} onChange={e => pick(e.target.value)} style={{ ...inputStyle, cursor: "pointer", border: `1px solid ${cur ? C.accent : C.border}`, background: C.bg, color: cur ? C.text : C.muted }}>
+                        <option value="">— Select instrument —</option>
+                        {cur && !listed.includes(cur) && <option value={cur}>{cur}</option>}
+                        <optgroup label="Your usual">
+                          <option value="US30">🇺🇸 US30</option><option value="XAUUSD">🥇 XAUUSD</option>
+                        </optgroup>
+                        <optgroup label="Major Forex">
+                          <option>EURUSD</option><option>GBPUSD</option><option>USDJPY</option>
+                          <option>USDCHF</option><option>AUDUSD</option><option>USDCAD</option><option>NZDUSD</option>
+                        </optgroup>
+                        <optgroup label="Other Indices">
+                          <option>US500</option><option>US100</option><option>UK100</option>
+                          <option>GER40</option><option>JP225</option>
+                        </optgroup>
+                        <optgroup label="Commodities">
+                          <option>USOIL</option><option>UKOIL</option><option>SILVER</option><option>NATGAS</option>
+                        </optgroup>
+                        <optgroup label="Crypto">
+                          <option>BTCUSD</option><option>ETHUSD</option>
+                        </optgroup>
+                      </select>
+                    );
+                  })()}
+                  </>}
                   {showFutures && <>
-                  <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, margin: "12px 0 6px", fontWeight: 600 }}>Futures</div>
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 10 }}>
-                    {FUTURES_TABLE.map(f => (
-                      <BB key={f.sym} label={f.sym} sub={`$${f.perPt}/pt`} active={futureInfo(entry.instrument)?.sym === f.sym} colorKey="blue"
-                        onClick={()=>setEntry(p=>({...p, instrument: f.sym, lotSize: pickLot(p, f.sym, String(settings.defaultFuturesContracts || 1))}))} />
-                    ))}
-                  </div>
+                  {showForex && <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, margin: "12px 0 6px", fontWeight: 600 }}>Futures</div>}
+                  {(() => {
+                    const cur = futureInfo(entry.instrument)?.sym || "";
+                    return (
+                      <select value={cur} onChange={e => { const v = e.target.value; if (v) setEntry(p => ({ ...p, instrument: v, lotSize: pickLot(p, v, String(settings.defaultFuturesContracts || 1)) })); }}
+                        style={{ ...inputStyle, cursor: "pointer", border: `1px solid ${cur ? C.accent : C.border}`, background: C.bg, color: cur ? C.text : C.muted }}>
+                        <option value="">— Select contract —</option>
+                        {FUTURES_TABLE.map(f => <option key={f.sym} value={f.sym}>{f.sym} · ${f.perPt}/pt</option>)}
+                      </select>
+                    );
+                  })()}
                   </>}
                   {futureInfo(entry.instrument) && (
                     <div style={{ marginTop: 10 }}>
                       <input type="text" value={entry.contract || ""} onChange={e => set("contract", e.target.value.toUpperCase())}
                         placeholder={`Contract month. Left empty it is filled in from the date${entry.dateTime ? " (" + frontContract(futureInfo(entry.instrument).sym, entry.dateTime) + ")" : ""}`} style={inputStyle} />
                     </div>
-                  )}
-                  {showForex && entry.instrument && entry.instrument!=="US30" && entry.instrument!=="XAUUSD" && !futureInfo(entry.instrument) && (
-                    <select autoFocus value={entry.instrument==="Other"?"":entry.instrument} onChange={e=>setEntry(p=>({...p,instrument:e.target.value||"Other"}))} style={{...inputStyle, marginTop:8, cursor:"pointer", border:`1px solid ${C.accent}`, background: C.bg, color: C.text}}>
-                      <option value="">— Select instrument —</option>
-                      <optgroup label="Major Forex">
-                        <option>EURUSD</option><option>GBPUSD</option><option>USDJPY</option>
-                        <option>USDCHF</option><option>AUDUSD</option><option>USDCAD</option><option>NZDUSD</option>
-                      </optgroup>
-                      <optgroup label="Other Indices">
-                        <option>US500</option><option>US100</option><option>UK100</option>
-                        <option>GER40</option><option>JP225</option>
-                      </optgroup>
-                      <optgroup label="Commodities">
-                        <option>USOIL</option><option>UKOIL</option><option>SILVER</option><option>NATGAS</option>
-                      </optgroup>
-                      <optgroup label="Crypto">
-                        <option>BTCUSD</option><option>ETHUSD</option>
-                      </optgroup>
-                    </select>
                   )}
                 </div>
 

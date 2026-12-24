@@ -12,6 +12,10 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.4.9", title: "Instrument is now a dropdown", items: [
+    "On the trade form, the big instrument buttons are replaced by one dropdown per market: Forex (US30 and XAUUSD at the top, then pairs, indices, commodities, crypto) and Futures (YM, MYM, ES, MES, NQ, MNQ with the dollars per point).",
+    "A futures account shows only the futures dropdown and a forex account only the forex dropdown. When a trade comes from a file or you edit it, its instrument is already selected.",
+  ] },
   { v: "1.4.8", title: "Folded sections show if they are filled in", items: [
     "On the trade form, Market read and Chart screenshots now show a tag in their header: \"Not filled in\" (amber), \"2 of 5\", or \"✓ Done\", so a folded section can't be skipped by accident.",
   ] },

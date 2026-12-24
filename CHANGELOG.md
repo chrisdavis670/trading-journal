@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.4.9
+- Trade form: instrument chips (US30 / XAUUSD / + Other and the futures grid) replaced by one select per market (forex list incl. 'Your usual' US30, XAUUSD; futures list from FUTURES_TABLE). Current value not in the list is added as an option so imported trades stay pre-selected. Lot size still uses `pickLot`. Tests: cmp/t_inst.py, t_inst2.py; t_qol.py updated to selects.
+
 ## 1.4.8
 - FormFold takes `done`/`total` and shows a status tag (Not filled in / n of N / Done). Market read counts 5 fields (htfTrend, ltfTrend, structureReason, entryType, candleReason); Chart screenshots counts 4 slots. Test: cmp/t_fold.py.
 
