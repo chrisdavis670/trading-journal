@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.82
+- `src/rulefollow.js`: `classifyTrade` (broke = a discipline rule answered No, using the trade's snapshot rules, or a tilt flag with its id; followed = rules answered, none No; unknown otherwise), `ruleFollowReport` (counts, win rate, average R, totals, two running-total lines), `debriefReport` (average day result per debrief answer). Tags are not used.
+- Analytics tabs "Rule Following" and "Debrief vs Results".
+
 ## 1.3.81
 - Accounts cards: `Row` takes a `bar` fraction; daily loss limit, drawdown (or biggest drop from a peak) and most-in-one-day rows show a bar, green under 70%, yellow from 70%, red at 100%.
 

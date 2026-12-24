@@ -12,6 +12,11 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.3.82", title: "Rule following and debrief results", items: [
+    "New in Analytics: Rule Following. It compares the trades where you followed your rules with the trades where you broke one: number of trades, win rate, average R, and total result, plus a chart with a running total for each.",
+    "A trade counts as rule-breaking if you answered No to a discipline rule on it, or the tilt detector flagged it. Mistake tags are not used. Trades with no rule answers are left out, and the page tells you how many.",
+    "New in Analytics: Debrief vs Results. For each answer in your daily debrief (grade, how it felt, the four questions) it shows how many days you gave it and what you made on average on those days. Nothing new to type.",
+  ] },
   { v: "1.3.81", title: "Limit bars on the Accounts cards", items: [
     "On each Accounts card, the daily loss limit, drawdown and most-in-one-day rows now have a progress bar. Green under 70%, yellow from 70%, red at 100%, the same as the warning bar on the Calendar and Log.",
   ] },

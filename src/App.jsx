@@ -5,6 +5,7 @@ import { WELCOME, RELEASES, newer } from "./whatsnew.js";
 import { SETUP_SQL, STEP_NAMES, runSetup } from "./supasetup.js";
 import { buildWeekReportHtml } from "./weekreport.js";
 import { buildWarnings } from "./limits.js";
+import { ruleFollowReport, debriefReport } from "./rulefollow.js";
 import { scoreAll, monthStats, rReport, tradeR, exitWhyKind } from "./scoring.js";
 import { builtinProfile } from "./coaching.js";
 import { collectExtras, applyExtras, parseBackup, buildBackup, mergeEntries } from "./extras.js";
@@ -1910,6 +1911,8 @@ function Analytics({ entries: allEntries, settings, onDrillDown }) {
     ["setups",    "Setups"],
     ["grades",    "Setup Grades"],
     ["rscore",    "R & Score"],
+    ["rules",     "Rule Following"],
+    ["debriefs",  "Debrief vs Results"],
     ["monthly",   "Monthly"],
     ["mistakes",  "Mistakes"],
     ["tilt",      "Tilt"],
@@ -2406,6 +2409,95 @@ function Analytics({ entries: allEntries, settings, onDrillDown }) {
               </div>
             )}
           </Card>
+        </div>
+      );
+    })(); },
+
+    get rules() { return (() => {
+      const rules = settings?.disciplineRules || [];
+      const rep = ruleFollowReport(entries, { rules, tiltIds: scoreData.tiltIds, dollars: scoreData.dollars });
+      const f1 = v => v == null ? "—" : (v >= 0 ? "+" : "") + (Math.round(v * 100) / 100) + "R";
+      const cell = { padding: "8px", borderBottom: `1px solid ${C.border}`, textAlign: "right", fontFamily: "'DM Mono', monospace" };
+      const col = v => v == null ? C.text : v >= 0 ? C.accent : C.loss;
+      if (!rep.judged) return (
+        <Card title="Rule following" full>
+          <div style={{ color: C.muted, fontSize: 13, lineHeight: 1.6 }}>Nothing to compare yet. A trade counts as rule-following when you answered Yes to your discipline rules on it (in the trade form) with no tilt warning, and as rule-breaking when you answered No to a rule or the tilt detector flagged it. {rules.length === 0 ? "You haven't set discipline rules yet: add them in Settings." : ""} {rep.unknown} trade{rep.unknown === 1 ? " has" : "s have"} no rule answers.</div>
+        </Card>
+      );
+      const rows = [
+        ["Trades", rep.followed.n, rep.broke.n, v => String(v)],
+        ["Win rate", rep.followed.winRate, rep.broke.winRate, v => v == null ? "—" : Math.round(v) + "%"],
+        ["Average R", rep.followed.avgR, rep.broke.avgR, f1],
+        ["Average result per trade", rep.followed.avgDollars, rep.broke.avgDollars, v => v == null ? "—" : fmtDollar(v)],
+        ["Total result", rep.followed.net, rep.broke.net, v => fmtDollar(v)],
+      ];
+      return (
+        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          <Card title="Rule following vs rule breaking" full>
+            <div style={{ fontSize: 12, color: C.muted, lineHeight: 1.6, marginBottom: 10 }}>A trade counts as <strong>rule-breaking</strong> if you answered No to one of your discipline rules on it, or the tilt detector flagged it (too many trades, quick re-entry after a loss, bigger size after a loss, trading after losses in a row, trading past the daily loss limit). It counts as <strong>rule-following</strong> if you answered at least one rule and none were No. Trades with no rule answers and no tilt flag are left out.</div>
+            <div style={{ overflowX: "auto" }}>
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+                <thead><tr>{["", "Followed the rules", "Broke a rule"].map((h, i) => <th key={i} style={{ textAlign: i ? "right" : "left", color: C.muted, fontWeight: 600, fontSize: 11, padding: "6px 8px", borderBottom: `1px solid ${C.border}`, whiteSpace: "nowrap" }}>{h}</th>)}</tr></thead>
+                <tbody>{rows.map(([label, fv, bv, fn]) => (
+                  <tr key={label}>
+                    <td style={{ padding: "8px", borderBottom: `1px solid ${C.border}`, color: C.muted }}>{label}</td>
+                    <td style={{ ...cell, color: label === "Trades" || label === "Win rate" ? C.text : col(fv) }}>{fv == null ? "—" : fn(fv)}</td>
+                    <td style={{ ...cell, color: label === "Trades" || label === "Win rate" ? C.text : col(bv) }}>{bv == null ? "—" : fn(bv)}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+            <div style={{ fontSize: 11, color: C.muted, marginTop: 10, lineHeight: 1.6 }}>
+              {rep.judged} of {rep.total} trades could be judged; {rep.unknown} left out (no rule answers). Of the rule-breaking trades, {rep.brokeByRule} had a rule marked No and {rep.brokeByTilt} were flagged by tilt only.
+              {rep.judged < 20 ? " This is a small sample, so read it as a hint." : ""}
+            </div>
+          </Card>
+          <Card title="Running total: followed vs broke" full>
+            <ResponsiveContainer width="100%" height={260}>
+              <LineChart data={rep.series}>
+                <CartesianGrid stroke={C.border} strokeDasharray="3 3" />
+                <XAxis dataKey="i" stroke={C.muted} tick={{ fontSize: 10 }} />
+                <YAxis stroke={C.muted} tick={{ fontSize: 10 }} tickFormatter={v => `$${v}`} width={56} />
+                <Tooltip {...tooltipProps} labelFormatter={(i, p) => `Trade ${i}${p && p[0] ? " · " + p[0].payload.label : ""}`} formatter={(v, n) => [fmtDollar(v), n]} />
+                <Line type="monotone" dataKey="followed" name="Followed the rules" stroke={C.accent} dot={false} strokeWidth={2} />
+                <Line type="monotone" dataKey="broke" name="Broke a rule" stroke={C.loss} dot={false} strokeWidth={2} />
+              </LineChart>
+            </ResponsiveContainer>
+            <div style={{ fontSize: 11, color: C.muted, marginTop: 6 }}>Each line adds up only its own trades, in the order you took them.</div>
+          </Card>
+        </div>
+      );
+    })(); },
+
+    get debriefs() { return (() => {
+      const deb = loadDebriefs();
+      const dayNet = {};
+      entries.forEach(e => { const d = (e.dateTime || "").slice(0, 10); if (d) dayNet[d] = (dayNet[d] || 0) + scoreData.dollars(e); });
+      const days = Object.keys(dayNet).map(d => ({ day: d, net: dayNet[d], debrief: deb[d] }));
+      const rep = debriefReport(days);
+      if (!rep.daysWithDebrief) return <Card title="Debrief vs results" full><div style={{ color: C.muted, fontSize: 13, lineHeight: 1.6 }}>No trading days with a saved debrief yet. Fill in the daily debrief (grade, feel, the four questions) and this page shows how each answer lines up with that day's result.</div></Card>;
+      return (
+        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          <Card title="Debrief answers vs the day's result" full>
+            <div style={{ fontSize: 12, color: C.muted, lineHeight: 1.6 }}>For each answer you gave in a daily debrief, this shows how many days you gave it and what you made on average on those days. {rep.daysWithDebrief} trading day{rep.daysWithDebrief === 1 ? "" : "s"} with a debrief; all of them average {fmtDollar(rep.overall)} a day. Answers given on only a few days are hints, not patterns.</div>
+          </Card>
+          <div style={{ display: "grid", gridTemplateColumns: anNarrow ? "minmax(0,1fr)" : "1fr 1fr", gap: 14 }}>
+            {rep.sections.map(s => (
+              <Card key={s.key} title={s.label}>
+                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+                  <thead><tr>{["Answer", "Days", "Avg day", "Green days"].map((h, i) => <th key={i} style={{ textAlign: i ? "right" : "left", color: C.muted, fontWeight: 600, fontSize: 11, padding: "6px 6px", borderBottom: `1px solid ${C.border}`, whiteSpace: "nowrap" }}>{h}</th>)}</tr></thead>
+                  <tbody>{s.rows.map(r2 => (
+                    <tr key={r2.value}>
+                      <td style={{ padding: "7px 6px", borderBottom: `1px solid ${C.border}`, overflowWrap: "anywhere" }}>{r2.value}</td>
+                      <td style={{ padding: "7px 6px", borderBottom: `1px solid ${C.border}`, textAlign: "right", fontFamily: "'DM Mono', monospace" }}>{r2.days}</td>
+                      <td style={{ padding: "7px 6px", borderBottom: `1px solid ${C.border}`, textAlign: "right", fontFamily: "'DM Mono', monospace", color: r2.avg >= 0 ? C.accent : C.loss, whiteSpace: "nowrap" }}>{fmtDollar(r2.avg)}</td>
+                      <td style={{ padding: "7px 6px", borderBottom: `1px solid ${C.border}`, textAlign: "right", fontFamily: "'DM Mono', monospace" }}>{Math.round(r2.winRate)}%</td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+              </Card>
+            ))}
+          </div>
         </div>
       );
     })(); },
@@ -3832,6 +3924,11 @@ function LimitStrip({ entries, settings }) {
       })}
     </div>
   );
+}
+function loadDebriefs() {
+  const out = {};
+  try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && /^debrief_\d{4}-\d\d-\d\d$/.test(k)) { try { out[k.slice(8)] = JSON.parse(localStorage.getItem(k) || "{}"); } catch {} } } } catch {}
+  return out;
 }
 function debriefDaySet() {
   const s = new Set();
