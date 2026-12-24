@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.4.8
+- FormFold takes `done`/`total` and shows a status tag (Not filled in / n of N / Done). Market read counts 5 fields (htfTrend, ltfTrend, structureReason, entryType, candleReason); Chart screenshots counts 4 slots. Test: cmp/t_fold.py.
+
 ## 1.4.7
 - Log 'Needs journaling': counts trades in the current scope only (`scopedList`: day / analytics filter / date range / account); hidden when 0; `needsActive` ignores the saved filter when nothing needs journaling. Test: cmp/t_need.py.
 

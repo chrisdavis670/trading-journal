@@ -12,6 +12,9 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.4.8", title: "Folded sections show if they are filled in", items: [
+    "On the trade form, Market read and Chart screenshots now show a tag in their header: \"Not filled in\" (amber), \"2 of 5\", or \"✓ Done\", so a folded section can't be skipped by accident.",
+  ] },
   { v: "1.4.7", title: "Needs journaling follows what you're viewing", items: [
     "The 📝 Needs journaling button now counts only the trades inside the day or date range you are looking at, and it disappears when there are none there.",
   ] },

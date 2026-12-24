@@ -591,13 +591,17 @@ function contractNoun(sym) {
 }
 
 // A section the form keeps folded until you open it.
-function FormFold({ title, hint, startOpen, children }) {
+function FormFold({ title, hint, startOpen, done, total, children }) {
   const [open, setOpen] = useState(!!startOpen);
   return (
     <div style={{ background: C.bg, border: `1px solid ${C.border}`, borderRadius: 10, marginBottom: 16 }}>
       <button type="button" onClick={() => setOpen(o => !o)} style={{ width: "100%", display: "flex", alignItems: "center", gap: 10, background: "transparent", border: "none", cursor: "pointer", padding: "14px 16px", fontFamily: "inherit", color: C.text, textAlign: "left" }}>
         <span style={{ fontSize: 14, fontWeight: 700, flex: 1 }}>{title}</span>
-        <span style={{ fontSize: 11, color: C.muted }}>{hint}</span>
+        {total ? (() => { const full = done >= total, none = !done; return (
+          <span style={{ fontSize: 11, fontWeight: 700, padding: "2px 9px", borderRadius: 10, whiteSpace: "nowrap",
+            color: full ? C.accent : none ? "#f59e0b" : C.text, background: full ? C.accentDim : none ? "#f59e0b1f" : C.panel, border: `1px solid ${full ? C.accent + "55" : none ? "#f59e0b66" : C.border}` }}>
+            {full ? "✓ Done" : none ? "Not filled in" : `${done} of ${total}`}
+          </span>); })() : <span style={{ fontSize: 11, color: C.muted }}>{hint}</span>}
         <span style={{ fontSize: 10, color: C.muted, transform: open ? "rotate(180deg)" : "none" }}>▼</span>
       </button>
       {open && <div style={{ padding: "0 16px 16px" }}>{children}</div>}
@@ -1307,7 +1311,7 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
 
                 <Divider />
 
-                <FormFold title="Market read" hint="trend, structure, entry type, candle" startOpen={!!(entry.htfTrend || entry.ltfTrend || entry.structureReason || entry.entryType || entry.candleReason)}>
+                <FormFold title="Market read" hint="trend, structure, entry type, candle" total={5} done={[entry.htfTrend, entry.ltfTrend, entry.structureReason, entry.entryType, entry.candleReason].filter(Boolean).length} startOpen={!!(entry.htfTrend || entry.ltfTrend || entry.structureReason || entry.entryType || entry.candleReason)}>
                 {/* HTF */}
                 <SectionTitle>HTF Trend — 1hr / 4hr</SectionTitle>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10, marginBottom: 12 }}>
@@ -1664,7 +1668,7 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
           })()}
 
           {/* Screenshots section */}
-          <FormFold title="Chart screenshots" hint="4 slots" startOpen={(entry.screenshots || []).some(x => x.data)}>
+          <FormFold title="Chart screenshots" hint="4 slots" total={4} done={(entry.screenshots || []).filter(x => x && x.data).length} startOpen={(entry.screenshots || []).some(x => x.data)}>
             <ScreenshotUploader screenshots={entry.screenshots} onChange={ss=>set("screenshots",ss)}/>
           </FormFold>
 
