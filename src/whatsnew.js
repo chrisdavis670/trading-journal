@@ -12,6 +12,10 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.3.89", title: "Quick re-entry is now 1 minute", items: [
+    "The tilt check for jumping back in after a loss now starts at 1 minute instead of 15, and counts from when the losing trade closed (if its exit time is saved). You can still change it in Settings, Daily & Weekly Goals.",
+    "If you had typed your own number there before, that number stays; change it to 1 if you want the new setting.",
+  ] },
   { v: "1.3.88", title: "Calendar icons work by tap on the phone", items: [
     "On the phone, tap a ⚠️ (or 🎯, 🛑, 🏆, L) on the calendar to see its list. Tap it again, or tap anywhere else, to close it. On the computer you still just hover.",
   ] },

@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.89
+- `detectTilt`: default `reentryMinutes` 15 to 1; the gap is measured from the previous trade's `exitDateTime` when it is saved (and sits between its entry and this entry), else from its entry time. Max trades per day default stays 4 (setting `maxTradesPerDay`).
+
 ## 1.3.88
 - `DayTip`: hover only for a real mouse (pointer events); touch taps toggle, a tap elsewhere or a scroll closes it, larger tap area. Before, a phone tap fired a fake hover plus a click and closed it at once.
 

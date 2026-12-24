@@ -3874,7 +3874,7 @@ function futuresFee(instrument, lots) {
 // Plain rules, no AI. Looks at each day's trades in time order.
 function detectTilt(entries, settings) {
   const maxTrades = parseFloat(settings?.maxTradesPerDay) > 0 ? parseFloat(settings.maxTradesPerDay) : 4;
-  const reMin = parseFloat(settings?.reentryMinutes) > 0 ? parseFloat(settings.reentryMinutes) : 15;
+  const reMin = parseFloat(settings?.reentryMinutes) > 0 ? parseFloat(settings.reentryMinutes) : 1;
   const dLoss = parseFloat(settings?.dailyLossLimit) > 0 ? parseFloat(settings.dailyLossLimit) : 0;
   const money = e => entryDollars(e, parseFloat(e.tradePipCount) || 0);
   const byDay = {};
@@ -3887,7 +3887,10 @@ function detectTilt(entries, settings) {
     let running = 0, streak = 0;
     list.forEach((e, i) => {
       const prev = list[i - 1];
-      const t = new Date(e.dateTime).getTime(), pt = prev ? new Date(prev.dateTime).getTime() : 0;
+      const t = new Date(e.dateTime).getTime();
+      // Gap is counted from when the previous trade closed (if its exit time is saved), otherwise from its entry.
+      let pt = prev ? new Date(prev.dateTime).getTime() : 0;
+      if (prev && prev.exitDateTime) { const px = new Date(prev.exitDateTime).getTime(); if (isFinite(px) && px >= pt && px <= t) pt = px; }
       const prevLoss = prev && money(prev) < 0;
       if (prevLoss && t - pt >= 0 && (t - pt) / 60000 <= reMin) flags.push({ code: "quick", text: `Re-entered within ${reMin} min of a losing trade (${(e.dateTime || "").slice(11, 16)})`, tradeId: e.id });
       if (prevLoss && (parseFloat(e.lotSize) || 0) > (parseFloat(prev.lotSize) || 0)) flags.push({ code: "size", text: `Bigger size right after a loss (${prev.lotSize} to ${e.lotSize}) at ${(e.dateTime || "").slice(11, 16)}`, tradeId: e.id });
@@ -5056,7 +5059,7 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore, sync
           { k: "weeklyLossLimit", label: "Weekly loss limit", unit: "$", ph: "" },
           { k: "weeklyPointTarget", label: "Weekly point target", unit: "pts", ph: "" },
           { k: "maxTradesPerDay", label: "Max trades per day (tilt check)", unit: "", ph: "4" },
-          { k: "reentryMinutes", label: "Quick re-entry window after a loss", unit: "min", ph: "15" },
+          { k: "reentryMinutes", label: "Quick re-entry window after a loss (from when the last trade closed)", unit: "min", ph: "1" },
         ].map(g => (
           <div key={g.k} style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
             <span style={{ flex: 1, fontSize: 13 }}>{g.label}</span>
