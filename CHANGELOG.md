@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.95
+- Calendar, account selected: removed the balance text and the drawdown/most-in-a-day/daily-limit line; a "Balance" stat square (5th) shows next to the month squares (compact $49.1k on the phone). The "add a starting balance" note was removed too.
+
 ## 1.3.94
 - Log "Sort by": newest/oldest now sort by each trade's own dateTime (the stored list order is not reliable); the other sorts start from newest first.
 

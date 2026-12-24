@@ -12,6 +12,9 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.3.95", title: "Calendar: just the balance", items: [
+    "When you pick an account on the Calendar, the long line of account details is gone. The balance now shows as a square next to Month P&L, Trades, Wins and Losses. (The full details are on the Accounts tab.)",
+  ] },
   { v: "1.3.94", title: "Log sorting fixed", items: [
     "Newest first now really puts the newest trade at the top, and Oldest first puts the oldest at the top. Before, they were the wrong way round.",
   ] },

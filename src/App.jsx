@@ -5715,37 +5715,17 @@ function CalendarView({ entries: allEntries, settings, onSelectDay, onSelectWeek
             {accountsList.map(a => <option key={a.id} value={a.id}>{(a.nickname || "Account") + (a.closed ? " (closed)" : "")}</option>)}
             <option value="none">No account</option>
           </select>
-          {bal && (
-            <span style={{ fontSize: 13, fontFamily: "'DM Mono', monospace" }}>
-              Balance <strong>${bal.balance.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
-              <span style={{ color: C.muted }}> (started ${bal.start.toLocaleString("en-US")}{bal.cash ? `, deposits/withdrawals ${bal.cash >= 0 ? "+" : "-"}$${Math.abs(bal.cash).toLocaleString("en-US")}` : ""}, trades {bal.pnl >= 0 ? "+" : "-"}${Math.abs(bal.pnl).toLocaleString("en-US", { maximumFractionDigits: 2 })})</span>
-            </span>
-          )}
-          {selAcct && !bal && <span style={{ fontSize: 12, color: C.muted }}>Add a starting balance in Settings to see its balance here.</span>}
-          {selAcct && (() => {
-            const ts = accountTrades(selAcct, allEntries);
-            const dd = drawdownStatus(selAcct, ts);
-            const tgt = parseFloat(selAcct.profitTarget), cp = parseFloat(selAcct.consistencyPct);
-            const cap = tgt > 0 && cp > 0 ? tgt * cp / 100 : 0;
-            const tk = new Date(); const key = `${tk.getFullYear()}-${String(tk.getMonth() + 1).padStart(2, "0")}-${String(tk.getDate()).padStart(2, "0")}`;
-            const today = ts.filter(e => (e.dateTime || "").slice(0, 10) === key).reduce((x, e) => x + entryDollars(e, parseFloat(e.tradePipCount) || 0), 0);
-            const bits = [];
-            if (dd) bits.push(<span key="f" style={{ color: dd.room <= 0 ? C.loss : C.text }}>Drawdown floor <strong>${dd.floor.toLocaleString("en-US", { maximumFractionDigits: 2 })}</strong> ({dd.room > 0 ? "$" + dd.room.toLocaleString("en-US", { maximumFractionDigits: 2 }) + " room" : "hit"})</span>);
-            if (cap) bits.push(<span key="c">Most in one day <strong>${cap.toLocaleString("en-US")}</strong> (${Math.max(0, cap - Math.max(0, today)).toLocaleString("en-US", { maximumFractionDigits: 2 })} left today)</span>);
-            const dl = dailyLimitFor(selAcct, allEntries, "9999-12-31");
-            if (dl > 0) bits.push(<span key="d">Daily loss limit <strong>${dl.toLocaleString("en-US", { maximumFractionDigits: 2 })}</strong>{(selAcct.dllMode || "usd") !== "usd" ? ` (${selAcct.dailyLossLimit}% of ${selAcct.dllMode === "pctDay" ? "balance, set each morning" : "starting balance"})` : ""}</span>);
-            return bits.length ? <div style={{ width: "100%", fontSize: 12, color: C.muted, display: "flex", gap: 16, flexWrap: "wrap", fontFamily: "'DM Mono', monospace" }}>{bits}</div> : null;
-          })()}
         </div>
       )}
       <LimitStrip entries={allEntries} settings={settings} />
       {/* Month summary bar */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(4,minmax(0,1fr))", gap: narrow ? 4 : 12, marginBottom: narrow ? 8 : 24 }}>
+      <div style={{ display: "grid", gridTemplateColumns: `repeat(${bal ? 5 : 4},minmax(0,1fr))`, gap: narrow ? 4 : 12, marginBottom: narrow ? 8 : 24 }}>
         {[
           { label: "Month P&L", val: fmtDollar(monthPnL), color: monthPnL >= 0 ? C.accent : C.loss },
           { label: "Trades", val: monthEntries.length, color: C.text },
           { label: "Wins", val: monthWins, color: C.accent },
           { label: "Losses", val: monthLosses, color: C.loss },
+          ...(bal ? [{ label: "Balance", val: narrow ? (Math.abs(bal.balance) >= 1000 ? "$" + (bal.balance / 1000).toFixed(Math.abs(bal.balance) >= 100000 ? 0 : 1) + "k" : "$" + Math.round(bal.balance)) : "$" + bal.balance.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }), color: C.text }] : []),
         ].map(({ label, val, color }) => (
           <div key={label} style={{ background: C.panel, border: `1px solid ${C.border}`, borderRadius: 8, padding: narrow ? "6px 6px" : "14px 18px", minWidth: 0 }}>
             <div style={{ fontSize: narrow ? 8 : 10, color: C.muted, textTransform: "uppercase", letterSpacing: narrow ? 0.5 : 2, marginBottom: narrow ? 2 : 6, whiteSpace: "nowrap" }}>{narrow ? label.replace("Month P&L", "Month") : label}</div>
