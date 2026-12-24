@@ -12,6 +12,10 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.3.91", title: "Edge Check, and three months in Monthly", items: [
+    "New in Analytics: Edge Check. It compares your last 20 trades with all the trades before them (win rate, average R, average result) and tells you if you are doing worse, better or about the same as usual, with two charts of how it has moved. Needs at least 30 trades.",
+    "The Monthly scorecard now shows three months side by side: the one you pick, the month before, and the month before that. Each arrow compares a month with the one on its right.",
+  ] },
   { v: "1.3.90", title: "Minimum trading days", items: [
     "New optional box on each account (Settings, Trading Accounts, Edit): Minimum trading days needed. A trading day is any day with a trade.",
     "If you fill it in, the Accounts card shows a Trading days line with a progress bar, for example 2 of 5. Leave it blank and nothing shows.",

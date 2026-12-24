@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.91
+- `src/edgecheck.js` (`edgeCheck`): last 20 trades vs the trades before; verdict from average R (0.25R gap, needs 10+ trades with a stop on both sides) else average dollars (half of the usual); rolling 20-trade win rate and average result. Analytics tab "Edge Check" (menu: Performance). Needs 30 trades. Glossary entry. Node tests 9.
+- Monthly scorecard shows three months (selected, previous, the one before) with an arrow between each pair.
+
 ## 1.3.90
 - Account field `minTradingDays` (optional, Settings, Trading Accounts, Edit). Accounts card shows "Trading days (minimum N)" with a plain progress bar (days with at least one trade on that account) only when set. Glossary entry added.
 

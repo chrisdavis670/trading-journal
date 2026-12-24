@@ -23,6 +23,7 @@ export const GLOSSARY = [
   { term: "Drawdown", text: "How far the balance has fallen. A drawdown floor is the lowest the balance may go; static stays put, trailing rises as you make profit." },
   { term: "Consistency rule", text: "On some prop accounts no single day may be more than a set share of your total profit. The warning bar compares your best day with that cap." },
   { term: "Yellow / red bar", text: "Yellow means 70% or more of a limit is used. Red means it is reached." },
+  { term: "Edge check", text: "Compares your last 20 trades with the trades before them (win rate, average R, average result) and says whether you are doing worse, better or the same as usual. Needs at least 30 trades." },
   { term: "Minimum trading days", text: "Some prop firms need a set number of days with at least one trade before you can pass or take a payout. Set it on the account; the Accounts card then shows how many you have. Leave it blank and nothing shows." },
   { term: "Eval / funded / live", text: "Eval is the test account you must pass. Funded is the prop firm's account after you pass. Live is your own money." },
   { term: "Restore point", text: "A saved copy of your trades and settings you can go back to, made automatically when a new version opens." },

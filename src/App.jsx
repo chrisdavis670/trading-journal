@@ -8,13 +8,14 @@ import { buildWeekReportHtml } from "./weekreport.js";
 import { buildWarnings } from "./limits.js";
 import { ruleFollowReport, debriefReport } from "./rulefollow.js";
 import { GLOSSARY } from "./glossary.js";
+import { edgeCheck } from "./edgecheck.js";
 import { scoreAll, monthStats, rReport, tradeR, exitWhyKind } from "./scoring.js";
 import { builtinProfile } from "./coaching.js";
 import { collectExtras, applyExtras, parseBackup, buildBackup, mergeEntries } from "./extras.js";
 import { makeLink, decodeLink, friendlySyncProblem } from "./phonelink.js";
 import QRCode from "qrcode";
 import jsQR from "jsqr";
-import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, LineChart, Line, CartesianGrid } from "recharts";
+import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, LineChart, Line, CartesianGrid, ReferenceLine } from "recharts";
 
 const STORAGE_KEY = "trading_journal_entries";
 const SETTINGS_KEY = "trading_journal_settings";
@@ -1917,6 +1918,7 @@ function Analytics({ entries: allEntries, settings, onDrillDown, nav }) {
     ["rules",     "Rule Following"],
     ["debriefs",  "Debrief vs Results"],
     ["monthly",   "Monthly"],
+    ["edge",      "Edge Check"],
     ["mistakes",  "Mistakes"],
     ["tilt",      "Tilt"],
   ];
@@ -2504,6 +2506,78 @@ function Analytics({ entries: allEntries, settings, onDrillDown, nav }) {
       );
     })(); },
 
+    get edge() { return (() => {
+      const rep = edgeCheck(entries, { dollars: scoreData.dollars });
+      if (!rep.enough) return <Card title="Edge check" full><div style={{ color: C.muted, fontSize: 13, lineHeight: 1.6 }}>This compares your last 20 trades with the trades before them, so it needs at least {rep.need} trades. You have {rep.total}.</div></Card>;
+      const { recent: R, before: B } = rep;
+      const f1 = v => v == null ? "—" : (v >= 0 ? "+" : "") + (Math.round(v * 100) / 100) + "R";
+      const msg = {
+        below: ["🔻 Your last 20 trades are doing worse than usual.", C.loss, "Look at what changed: your setups, the time of day, size, rule-following, or how you were feeling. The Rule Following and Debrief vs Results tabs can help."],
+        above: ["🔺 Your last 20 trades are doing better than usual.", C.accent, "Worth noticing what you are doing differently, so you can keep doing it."],
+        inline: ["▬ Your last 20 trades are in line with your usual.", C.muted, "Nothing has shifted much."],
+      }[rep.verdict];
+      const td = { padding: "8px", borderBottom: `1px solid ${C.border}`, textAlign: "right", fontFamily: "'DM Mono', monospace" };
+      const rows = [
+        ["Trades", R.n, B.n, v => String(v)],
+        ["Win rate", R.winRate, B.winRate, v => Math.round(v) + "%"],
+        ["Average R", R.avgR, B.avgR, f1],
+        ["Average result per trade", R.avgDollars, B.avgDollars, v => fmtDollar(v)],
+        ["Total result", R.net, B.net, v => fmtDollar(v)],
+      ];
+      return (
+        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          <Card title="Edge check: last 20 trades vs the ones before" full>
+            <div style={{ background: msg[1] + "18", border: `1px solid ${msg[1]}66`, borderRadius: 8, padding: "10px 12px", marginBottom: 12 }}>
+              <div style={{ fontWeight: 700, color: msg[1], fontSize: 14 }}>{msg[0]}</div>
+              <div style={{ fontSize: 12, color: C.muted, marginTop: 4, lineHeight: 1.5 }}>{msg[2]}</div>
+            </div>
+            <div style={{ overflowX: "auto" }}>
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+                <thead><tr>{["", "Last 20", `The ${B.n} before`].map((h, i) => <th key={i} style={{ textAlign: i ? "right" : "left", color: C.muted, fontWeight: 600, fontSize: 11, padding: "6px 8px", borderBottom: `1px solid ${C.border}`, whiteSpace: "nowrap" }}>{h}</th>)}</tr></thead>
+                <tbody>{rows.map(([label, rv, bv, fn]) => (
+                  <tr key={label}>
+                    <td style={{ padding: "8px", borderBottom: `1px solid ${C.border}`, color: C.muted }}>{label}</td>
+                    <td style={{ ...td, fontWeight: 700 }}>{rv == null ? "—" : fn(rv)}</td>
+                    <td style={{ ...td, color: C.muted }}>{bv == null ? "—" : fn(bv)}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+            <div style={{ fontSize: 11, color: C.muted, marginTop: 10, lineHeight: 1.5 }}>
+              "Worse" or "better" is judged on {rep.basis === "R" ? "average R (a gap of 0.25R or more)" : "average result per trade (a gap of half your usual or more), because too few trades have a stop price for R"}. Twenty trades is a small sample, so treat this as a nudge to look, not a verdict.
+            </div>
+          </Card>
+          <Card title="Rolling win rate (each point = the 20 trades ending there)" full>
+            <ResponsiveContainer width="100%" height={220}>
+              <LineChart data={rep.series}>
+                <CartesianGrid stroke={C.border} strokeDasharray="3 3" />
+                <XAxis dataKey="i" stroke={C.muted} tick={{ fontSize: 10 }} />
+                <YAxis stroke={C.muted} tick={{ fontSize: 10 }} tickFormatter={v => v + "%"} width={44} domain={[0, 100]} />
+                <Tooltip {...tooltipProps} labelFormatter={(i, p) => `Trade ${i}${p && p[0] ? " · " + p[0].payload.label : ""}`} formatter={v => [v + "%", "Win rate"]} />
+                <ReferenceLine y={rep.overall.winRate} stroke={C.muted} strokeDasharray="4 4" />
+                <Line type="monotone" dataKey="winRate" stroke={C.accent} dot={false} strokeWidth={2} />
+              </LineChart>
+            </ResponsiveContainer>
+            <div style={{ fontSize: 11, color: C.muted, marginTop: 6 }}>The dashed line is your win rate across all {rep.total} trades.</div>
+          </Card>
+          <Card title="Rolling average result per trade" full>
+            <ResponsiveContainer width="100%" height={220}>
+              <LineChart data={rep.series}>
+                <CartesianGrid stroke={C.border} strokeDasharray="3 3" />
+                <XAxis dataKey="i" stroke={C.muted} tick={{ fontSize: 10 }} />
+                <YAxis stroke={C.muted} tick={{ fontSize: 10 }} tickFormatter={v => "$" + v} width={52} />
+                <Tooltip {...tooltipProps} labelFormatter={(i, p) => `Trade ${i}${p && p[0] ? " · " + p[0].payload.label : ""}`} formatter={v => [fmtDollar(v), "Average per trade"]} />
+                <ReferenceLine y={rep.overall.avgDollars} stroke={C.muted} strokeDasharray="4 4" />
+                <ReferenceLine y={0} stroke={C.border} />
+                <Line type="monotone" dataKey="avgDollars" stroke={C.accent} dot={false} strokeWidth={2} />
+              </LineChart>
+            </ResponsiveContainer>
+            <div style={{ fontSize: 11, color: C.muted, marginTop: 6 }}>The dashed line is your average across all trades.</div>
+          </Card>
+        </div>
+      );
+    })(); },
+
     get monthly() { return (() => {
       const months = [...new Set(entries.map(e => (e.dateTime || "").slice(0, 7)).filter(Boolean))].sort();
       if (!months.length) return <Card title="Monthly scorecard" full><div style={{ color: C.muted, textAlign: "center", padding: "40px 0" }}>No trades yet.</div></Card>;
@@ -2514,23 +2588,26 @@ function Analytics({ entries: allEntries, settings, onDrillDown, nav }) {
       const es = settingsForAccount(settings, acctObj, allEntries);
       const dll = es.dllForDay ? es.dllForDay : (parseFloat(es.dailyLossLimit) > 0 ? () => parseFloat(es.dailyLossLimit) : null);
       const opts = { dollars: scoreData.dollars, tiltIds: scoreData.tiltIds, wrongTags: scoreData.wrongTags, scores: scoreData.byId, debriefDays: debriefDaySet(), dllForDay: dll };
-      const A = monthStats(entries, cur, opts), B = monthStats(entries, prevM, opts);
+      const prev2M = (() => { const [y, m] = cur.split("-").map(Number); const d = new Date(y, m - 3, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; })();
+      const A = monthStats(entries, cur, opts), B = monthStats(entries, prevM, opts), Cm = monthStats(entries, prev2M, opts);
       const name = m => { const [y, mo] = m.split("-").map(Number); return new Date(y, mo - 1, 1).toLocaleDateString("en-GB", { month: "long", year: "numeric" }); };
       const pct = v => v == null ? "—" : Math.round(v) + "%";
       const rr = v => v == null ? "—" : (v >= 0 ? "+" : "") + (Math.round(v * 100) / 100) + "R";
       // [label, A value, B value, text fn, higherIsBetter]
-      const rows = [
-        ["Net P&L", A.net, B.trades ? B.net : null, v => fmtDollar(v), true],
-        ["Trades", A.trades, B.trades || null, v => String(v), null],
-        ["Win rate", A.winRate, B.winRate, pct, true],
-        ["Trades with no mistake or tilt warning", A.cleanRate, B.cleanRate, pct, true],
-        ["Mistake tags", A.mistakes, B.trades ? B.mistakes : null, v => String(v), false],
-        ["Average R", A.avgR, B.avgR, rr, true],
-        ["Average setup grade", A.avgGrade, B.avgGrade, v => v, "grade"],
-        ["Average trade score", A.avgScore, B.avgScore, v => String(Math.round(v)), true],
-        ["Days within your loss limit", A.limitDays ? A.limitDays.within / A.limitDays.of * 100 : null, B.limitDays ? B.limitDays.within / B.limitDays.of * 100 : null, (v, S) => S && S.limitDays ? `${S.limitDays.within} of ${S.limitDays.of}` : pct(v), true],
-        ["Debriefs done", A.debriefs && A.debriefs.of ? A.debriefs.done / A.debriefs.of * 100 : null, B.debriefs && B.debriefs.of ? B.debriefs.done / B.debriefs.of * 100 : null, (v, S) => S && S.debriefs ? `${S.debriefs.done} of ${S.debriefs.of} days` : pct(v), true],
+      const vals = S => [
+        S.trades ? S.net : null, S.trades || null, S.winRate, S.cleanRate, S.trades ? S.mistakes : null, S.avgR, S.avgGrade, S.avgScore,
+        S.limitDays ? S.limitDays.within / S.limitDays.of * 100 : null,
+        S.debriefs && S.debriefs.of ? S.debriefs.done / S.debriefs.of * 100 : null,
       ];
+      const meta = [
+        ["Net P&L", v => fmtDollar(v), true], ["Trades", v => String(v), null], ["Win rate", pct, true],
+        ["Trades with no mistake or tilt warning", pct, true], ["Mistake tags", v => String(v), false], ["Average R", rr, true],
+        ["Average setup grade", v => v, "grade"], ["Average trade score", v => String(Math.round(v)), true],
+        ["Days within your loss limit", (v, S) => S && S.limitDays ? `${S.limitDays.within} of ${S.limitDays.of}` : pct(v), true],
+        ["Debriefs done", (v, S) => S && S.debriefs ? `${S.debriefs.done} of ${S.debriefs.of} days` : pct(v), true],
+      ];
+      const vA = vals(A), vB = vals(B), vC = vals(Cm);
+      const rows = meta.map(([label, fn, hib], i) => [label, vA[i], vB[i], vC[i], fn, hib]);
       const GN = { "A+": 4, "B+": 3, "C+": 2, "F": 1 };
       const arrow = (av, bv, hib) => {
         if (av == null || bv == null || hib === null) return null;
@@ -2546,25 +2623,28 @@ function Analytics({ entries: allEntries, settings, onDrillDown, nav }) {
               <button disabled={idx <= 0} onClick={() => setMonthSel(months[idx - 1])} style={{ background: "transparent", color: C.muted, border: `1px solid ${C.border}`, borderRadius: 6, padding: "5px 12px", cursor: idx <= 0 ? "default" : "pointer", opacity: idx <= 0 ? 0.4 : 1 }}>←</button>
               <select value={cur} onChange={e => setMonthSel(e.target.value)} style={{ ...inputStyle, width: "auto" }}>{months.slice().reverse().map(m => <option key={m} value={m}>{name(m)}</option>)}</select>
               <button disabled={idx >= months.length - 1} onClick={() => setMonthSel(months[idx + 1])} style={{ background: "transparent", color: C.muted, border: `1px solid ${C.border}`, borderRadius: 6, padding: "5px 12px", cursor: idx >= months.length - 1 ? "default" : "pointer", opacity: idx >= months.length - 1 ? 0.4 : 1 }}>→</button>
-              <span style={{ fontSize: 12, color: C.muted }}>compared with {name(prevM)}</span>
+              <span style={{ fontSize: 12, color: C.muted }}>compared with {name(prevM)} and {name(prev2M)}</span>
             </div>
             <div style={{ overflowX: "auto" }}>
               <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
-                <thead><tr>{["", name(cur), name(prevM), ""].map((h, i) => <th key={i} style={{ textAlign: i ? "right" : "left", color: C.muted, fontWeight: 600, fontSize: 11, padding: "6px 8px", borderBottom: `1px solid ${C.border}`, whiteSpace: "nowrap" }}>{h}</th>)}</tr></thead>
-                <tbody>{rows.map(([label, av, bv, fn, hib]) => {
-                  const ar = arrow(av, bv, hib);
+                <thead><tr>{["", name(cur), "", name(prevM), "", name(prev2M)].map((h, i) => <th key={i} style={{ textAlign: i ? "right" : "left", color: C.muted, fontWeight: 600, fontSize: 11, padding: "6px 8px", borderBottom: `1px solid ${C.border}`, whiteSpace: "nowrap", width: i === 2 || i === 4 ? 28 : undefined }}>{h}</th>)}</tr></thead>
+                <tbody>{rows.map(([label, av, bv, cv, fn, hib]) => {
+                  const ar1 = arrow(av, bv, hib), ar2 = arrow(bv, cv, hib);
+                  const td = { padding: "8px", borderBottom: `1px solid ${C.border}`, textAlign: "right", fontFamily: "'DM Mono', monospace" };
                   return (
                     <tr key={label}>
                       <td style={{ padding: "8px", borderBottom: `1px solid ${C.border}`, color: C.muted }}>{label}</td>
-                      <td style={{ padding: "8px", borderBottom: `1px solid ${C.border}`, textAlign: "right", fontFamily: "'DM Mono', monospace", fontWeight: 700 }}>{av == null ? "—" : fn(av, A)}</td>
-                      <td style={{ padding: "8px", borderBottom: `1px solid ${C.border}`, textAlign: "right", fontFamily: "'DM Mono', monospace", color: C.muted }}>{bv == null ? "—" : fn(bv, B)}</td>
-                      <td style={{ padding: "8px", borderBottom: `1px solid ${C.border}`, textAlign: "right", color: ar ? ar.c : C.muted, width: 28 }}>{ar ? ar.t : ""}</td>
+                      <td style={{ ...td, fontWeight: 700 }}>{av == null ? "—" : fn(av, A)}</td>
+                      <td style={{ ...td, fontFamily: "inherit", color: ar1 ? ar1.c : C.muted, width: 28 }}>{ar1 ? ar1.t : ""}</td>
+                      <td style={{ ...td, color: C.muted }}>{bv == null ? "—" : fn(bv, B)}</td>
+                      <td style={{ ...td, fontFamily: "inherit", color: ar2 ? ar2.c : C.muted, width: 28 }}>{ar2 ? ar2.t : ""}</td>
+                      <td style={{ ...td, color: C.muted, opacity: 0.8 }}>{cv == null ? "—" : fn(cv, Cm)}</td>
                     </tr>
                   );
                 })}</tbody>
               </table>
             </div>
-            <div style={{ fontSize: 11, color: C.muted, marginTop: 10, lineHeight: 1.5 }}>Green arrows mean better than the month before, red mean worse. {A.rCount < A.trades ? `Average R counts ${A.rCount} of ${A.trades} trades (the rest have no stop price). ` : ""}The loss-limit row needs a daily loss limit in Settings, and "Debriefs done" counts days with a saved debrief on this device.</div>
+            <div style={{ fontSize: 11, color: C.muted, marginTop: 10, lineHeight: 1.5 }}>Each arrow compares the month on its left with the month on its right: green means better, red means worse. {A.rCount < A.trades ? `Average R counts ${A.rCount} of ${A.trades} trades (the rest have no stop price). ` : ""}The loss-limit row needs a daily loss limit in Settings, and "Debriefs done" counts days with a saved debrief on this device.</div>
           </Card>
         </div>
       );
@@ -9837,7 +9917,7 @@ function App() {
   };
   const MENU_SUB = {
     analytics: [
-      ["Performance", [["overview", "Overview"], ["pnl", "P&L Curve"], ["monthly", "Monthly"]]],
+      ["Performance", [["overview", "Overview"], ["pnl", "P&L Curve"], ["monthly", "Monthly"], ["edge", "Edge Check"]]],
       ["When and where", [["sessions", "Sessions"], ["timeofday", "Time of Day"], ["winloss", "Win / Loss"], ["setups", "Setups"]]],
       ["Quality", [["grades", "Setup Grades"], ["rscore", "R & Score"], ["rules", "Rule Following"]]],
       ["Behavior", [["mistakes", "Mistakes"], ["tilt", "Tilt"], ["debriefs", "Debrief vs Results"]]],
