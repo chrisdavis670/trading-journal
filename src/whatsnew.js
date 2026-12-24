@@ -12,6 +12,10 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.3.83", title: "Side menu on the computer", items: [
+    "On the computer, the tabs that ran across the top are now a menu down the left side (Calendar, Log, Analytics, Accounts, Psychology, Settings, Guide, Errors).",
+    "The phone is unchanged: it keeps the bar along the bottom. The app still opens on the same screen as before.",
+  ] },
   { v: "1.3.82", title: "Rule following and debrief results", items: [
     "New in Analytics: Rule Following. It compares the trades where you followed your rules with the trades where you broke one: number of trades, win rate, average R, and total result, plus a chart with a running total for each.",
     "A trade counts as rule-breaking if you answered No to a discipline rule on it, or the tilt detector flagged it. Mistake tags are not used. Trades with no rule answers are left out, and the page tells you how many.",

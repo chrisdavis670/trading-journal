@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.83
+- Desktop (width over 900 px): top nav replaced by a fixed left side menu (`.tj-side`, 176 px, same `NAV_TABS` and icons as the phone bar); main column shifts right. Phone bottom bar unchanged. Start screen unchanged.
+
 ## 1.3.82
 - `src/rulefollow.js`: `classifyTrade` (broke = a discipline rule answered No, using the trade's snapshot rules, or a tilt flag with its id; followed = rules answered, none No; unknown otherwise), `ruleFollowReport` (counts, win rate, average R, totals, two running-total lines), `debriefReport` (average day result per debrief answer). Tags are not used.
 - Analytics tabs "Rule Following" and "Debrief vs Results".

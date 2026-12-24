@@ -9675,6 +9675,7 @@ function App() {
     }
   }
 
+  const SIDE_W = 176;
   const NAV_TABS = [
     ["calendar",     "📅", "Calendar"],
     ["log",          "📋", "Log"],
@@ -9783,20 +9784,6 @@ function App() {
               <span style={{ marginLeft: 6, fontSize: 11, color: C.muted }}>Downloading update…</span>
             )}
           </div>
-          {!phone && (
-            <nav className="tj-nav" style={{ display: "flex", gap: compact ? 0 : 4, minWidth: 0, overflowX: "auto", scrollbarWidth: "none" }}>
-              {NAV_TABS.map(([v, , label]) => {
-                const active = view === v;
-                return (
-                  <button key={v} onClick={() => { if (v === "errors") { setShowErrorLog(true); return; } setView(v); if (v !== "log") setFilterDay(null); else if (!filterDay) setLogAcctKeep("all"); }}
-                    style={{ background: active ? C.accentDim : "transparent", color: active ? C.accent : C.muted, border: "none", borderRadius: 8,
-                      padding: compact ? "7px 8px" : "7px 12px", fontSize: 13, fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap", fontFamily: "inherit", flexShrink: 0 }}>
-                    {label}{v === "errors" && errorLog.length > 0 && <span style={{ display: "inline-block", width: 7, height: 7, borderRadius: 4, background: C.loss, marginLeft: 5, verticalAlign: "middle" }} />}
-                  </button>
-                );
-              })}
-            </nav>
-          )}
         </div>
         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
           {supaReady() && (
@@ -9863,7 +9850,25 @@ function App() {
       </div>
 
       {/* Content */}
-      <div className="tj-main" style={{ padding: "20px 16px", maxWidth: 1040, margin: "0 auto" }}>
+      {/* Side menu (desktop). The phone keeps its bottom bar. */}
+      {!phone && (
+        <nav className="tj-side" style={{ position: "fixed", left: 0, top: 54, bottom: 0, width: SIDE_W, background: C.panel, borderRight: `1px solid ${C.border}`, padding: "12px 8px", display: "flex", flexDirection: "column", gap: 2, overflowY: "auto", zIndex: 90 }}>
+          {NAV_TABS.map(([v, , label]) => {
+            const active = view === v;
+            return (
+              <button key={v} onClick={() => { if (v === "errors") { setShowErrorLog(true); return; } setView(v); if (v !== "log") setFilterDay(null); else if (!filterDay) setLogAcctKeep("all"); }}
+                style={{ display: "flex", alignItems: "center", gap: 10, textAlign: "left", background: active ? C.accentDim : "transparent", color: active ? C.accent : C.muted, border: "none", borderRadius: 8,
+                  padding: "10px 12px", fontSize: 13, fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap", fontFamily: "inherit" }}>
+                <span style={{ position: "relative", display: "flex" }}><NavIcon v={v} />
+                  {v === "errors" && errorLog.length > 0 && <span style={{ position: "absolute", top: -3, right: -5, width: 8, height: 8, borderRadius: 4, background: C.loss }} />}
+                </span>
+                {label}
+              </button>
+            );
+          })}
+        </nav>
+      )}
+      <div className="tj-main" style={{ padding: "20px 16px", maxWidth: 1040, margin: "0 auto", ...(phone ? {} : { marginLeft: "max(176px, calc(50vw - 432px))", marginRight: "auto" }) }}>
         {view === "new"       && <EntryForm onSave={saveEntry} onCancel={() => setView("calendar")} settings={settings} entries={entries} />}
         {view === "edit"      && editingEntry && <EntryForm onSave={updateEntry} onCancel={() => { setEditingEntry(null); setView("log"); }} settings={settings} initialEntry={editingEntry} entries={entries} />}
         {view === "calendar"  && <CalendarView entries={entries} settings={settings} initialAcct={calAcctKeep} onAcctChange={setCalAcctKeep} onSelectDay={(key, _d, acct) => { setFilterDay(key); setLogAcctKeep(acct || "all"); setView("log"); }} onSelectWeek={(start, end, wEntries) => setWeekModal({ weekStart: start, weekEnd: end, weekEntries: wEntries })} />}
