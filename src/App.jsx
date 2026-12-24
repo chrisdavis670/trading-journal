@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useMemo } from "react";
+import { createPortal } from "react-dom";
 import { analyze, buildTrades, missingFields, toNewYork, resolvedZone, FIELD_LABELS, FIELDS_BY_MODE, hashAccount } from "./importer.js";
 import * as Sync from "./sync.js";
 import { WELCOME, RELEASES, newer } from "./whatsnew.js";
@@ -5388,6 +5389,50 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore, sync
 }
 
 // ── CALENDAR VIEW ─────────────────────────────────────────────────────────────
+// Same reason repeated many times in a day becomes one line with a count ("... x9").
+function groupReasons(texts) {
+  const order = [], map = {};
+  texts.forEach(t => {
+    const clean = String(t).replace(/\s*\(\d{1,2}:\d\d\)/g, "");
+    const m = clean.match(/after (\d+) losses/);
+    const key = clean.replace(/after \d+ losses/, "after N losses");
+    if (!map[key]) { map[key] = { text: clean, n: 0, max: 0, tpl: !!m }; order.push(key); }
+    const g = map[key]; g.n++;
+    if (m && +m[1] > g.max) { g.max = +m[1]; g.text = clean; }
+  });
+  return order.map(k => { const g = map[k]; return g.n > 1 ? `${g.text} (${g.n} times)` : g.text; });
+}
+
+// Small pop-down list under a calendar icon: hover on the PC, tap on the phone. One reason per line, kept inside the screen.
+function DayTip({ title, lines, children }) {
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState({ left: 8, top: 0, w: 240 });
+  const ref = useRef(null);
+  const show = () => {
+    try {
+      const r = ref.current.getBoundingClientRect();
+      const w = Math.min(240, window.innerWidth - 16);
+      setPos({ w, top: r.bottom + 4, left: Math.max(8, Math.min(r.left, window.innerWidth - w - 8)) });
+    } catch {}
+    setOpen(true);
+  };
+  return (
+    <span ref={ref} style={{ position: "relative", display: "inline-block" }}
+      onMouseEnter={show} onMouseLeave={() => setOpen(false)}
+      onClick={ev => { ev.stopPropagation(); if (open) setOpen(false); else show(); }}>
+      {children}
+      {open && createPortal(
+        <span style={{ position: "fixed", top: pos.top, left: pos.left, zIndex: 130, width: pos.w,
+          background: C.panel, color: C.text, border: `1px solid ${C.border}`, borderRadius: 8, padding: "8px 10px", boxShadow: "0 6px 20px rgba(0,0,0,0.3)",
+          fontSize: 11, fontWeight: 500, lineHeight: 1.45, textAlign: "left", whiteSpace: "normal", display: "block", textTransform: "none", letterSpacing: 0, fontFamily: "'DM Sans', sans-serif", maxHeight: Math.max(120, window.innerHeight - pos.top - 16), overflowY: "auto", pointerEvents: "none" }}>
+          {title && <span style={{ display: "block", fontWeight: 700, marginBottom: 4 }}>{title}</span>}
+          {lines.map((t, i) => <span key={i} style={{ display: "block", marginBottom: i < lines.length - 1 ? 4 : 0 }}>{lines.length > 1 ? "• " : ""}{t}</span>)}
+        </span>, document.body
+      )}
+    </span>
+  );
+}
+
 function CalendarView({ entries: allEntries, settings, onSelectDay, onSelectWeek, initialAcct, onAcctChange }) {
   const now = new Date();
   const [acct, setAcctRaw] = useState(initialAcct || "all");
@@ -5408,7 +5453,7 @@ function CalendarView({ entries: allEntries, settings, onSelectDay, onSelectWeek
   const effSettings = settingsForAccount(settings, selAcct, allEntries);
   const goals = { dLoss: num(effSettings?.dailyLossLimit), dPts: num(settings?.dailyPointTarget), wLoss: num(settings?.weeklyLossLimit), wPts: num(settings?.weeklyPointTarget) };
   const tiltByDay = {};
-  detectTilt(entries, effSettings).forEach(d => { if (d.flags.length) tiltByDay[d.day] = d.flags.map(f => f.text).join("; "); });
+  detectTilt(entries, effSettings).forEach(d => { if (d.flags.length) tiltByDay[d.day] = d.flags.map(f => f.text); });
   const hasGoals = goals.dLoss || effSettings.dllForDay || goals.dPts || goals.wLoss || goals.wPts;
   // "breach" beats "hit" if both happen
   const goalFlag = (pnl, pts, lossLim, ptsTarget) =>
@@ -5639,7 +5684,7 @@ function CalendarView({ entries: allEntries, settings, onSelectDay, onSelectWeek
                       <div style={{ fontSize: 10, fontFamily: "'DM Mono', monospace", color: light ? C.muted : "rgba(255,255,255,0.7)", marginTop: 2, display: narrow ? "none" : "block" }}>
                         {netPts >= 0 ? "+" : ""}{round2(netPts)} pts
                       </div>
-                      {tilted && <div title={tilted} style={{ fontSize: narrow ? 10 : 11, marginTop: 2 }}>⚠️</div>}
+                      {tilted && <DayTip title="Tilt warnings" lines={groupReasons(tilted)}><div style={{ fontSize: narrow ? 10 : 11, marginTop: 2 }}>⚠️</div></DayTip>}
                       {(() => {
                         const mo = scoreData.months[key.slice(0, 7)];
                         if (!mo || !mo.marks) return null;
@@ -5647,12 +5692,12 @@ function CalendarView({ entries: allEntries, settings, onSelectDay, onSelectWeek
                         if (!hb && !hw) return null;
                         return (
                           <div style={{ display: "flex", gap: 3, marginTop: 2, alignItems: "center" }}>
-                            {hb && <span title="Best trade of the month" style={{ fontSize: narrow ? 10 : 12 }}>🏆</span>}
-                            {hw && <span title="Worst trade of the month" style={{ background: C.loss, color: "#fff", borderRadius: 3, padding: narrow ? "0 3px" : "0 5px", fontSize: narrow ? 9 : 11, fontWeight: 700, lineHeight: narrow ? "12px" : "15px" }}>L</span>}
+                            {hb && <DayTip lines={["Best trade of the month"]}><span style={{ fontSize: narrow ? 10 : 12 }}>🏆</span></DayTip>}
+                            {hw && <DayTip lines={["Worst trade of the month"]}><span style={{ background: C.loss, color: "#fff", borderRadius: 3, padding: narrow ? "0 3px" : "0 5px", fontSize: narrow ? 9 : 11, fontWeight: 700, lineHeight: narrow ? "12px" : "15px" }}>L</span></DayTip>}
                           </div>
                         );
                       })()}
-                      {flag && <div title={flag === "hit" ? "Daily point target reached" : "Daily loss limit reached"} style={{ fontSize: narrow ? 10 : 11, marginTop: 2 }}>{flag === "hit" ? "🎯" : "🛑"}</div>}
+                      {flag && <DayTip lines={[flag === "hit" ? "Daily point target reached" : "Daily loss limit reached"]}><div style={{ fontSize: narrow ? 10 : 11, marginTop: 2 }}>{flag === "hit" ? "🎯" : "🛑"}</div></DayTip>}
                     </div>
                   )}
                 </div>

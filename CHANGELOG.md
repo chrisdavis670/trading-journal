@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.85
+- Calendar icons use `DayTip` (portal, fixed position clamped to the screen, hover on PC, tap on phone). Tilt reasons are one line each, repeats grouped by `groupReasons`. `tiltByDay` now holds arrays of texts.
+
 ## 1.3.84
 - `src/glossary.js` (`GLOSSARY`): one list for the Guide tab "Glossary" (searchable) and the calendar ⓘ Key popup (entries with `key: true`). The wordy symbol legend under the calendar was removed.
 

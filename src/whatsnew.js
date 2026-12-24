@@ -12,6 +12,10 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.3.85", title: "Calendar icons show a short list", items: [
+    "Hover over (or tap) the ⚠️ on a calendar day and the reasons drop down as a short list, one per line, instead of one long line. Repeats are combined, for example \"Re-entered within 15 min of a losing trade (9 times)\".",
+    "The 🎯, 🛑, 🏆 and L icons use the same small pop-down.",
+  ] },
   { v: "1.3.84", title: "Glossary and a cleaner calendar", items: [
     "The long line of symbol meanings under the calendar is gone. A small ⓘ Key button now opens a short list when you want it.",
     "New in the Guide: Glossary. A searchable list of every symbol and word the journal uses (R, score, tilt, drawdown, and more).",
