@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.5.14
+- The yellow "this time is when the trade closed" note now clears when you change the time, when you leave the time box with a new time, and when you save with a different time. It also has a "This time is right, hide this" button, and the wording says to change the time box.
+
 ## 1.5.13
 - Fix (phone): when you open a saved trade, the bottom menu bar covered the floating Back and Save Trade bar. The menu is now hidden while editing a trade, as it already was for a new trade, so Back and Save stay visible at the bottom.
 

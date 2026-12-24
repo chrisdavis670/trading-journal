@@ -1094,8 +1094,8 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
                 {/* Date & Time */}
                 <div style={{ marginBottom: 16 }}>
                   <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 6, fontWeight: 600 }}>Date & Time</div>
-                  {entry.timeIsClose && <div style={{ fontSize: 11, color: C.yellow, marginBottom: 6 }}>⚠ This time is when the trade <strong>closed</strong>. The broker file had no open time. Type the time you entered below, and the warning goes away. The close time is kept.</div>}
-                  <input type="datetime-local" value={entry.dateTime} onChange={e => { set("dateTime", e.target.value); if (entry.timeIsClose) set("timeIsClose", false); const s = sessionFromTime(e.target.value); if (s) set("session", s); }} style={inputStyle} />
+                  {entry.timeIsClose && <div style={{ fontSize: 11, color: C.yellow, marginBottom: 6 }}>⚠ This time is when the trade <strong>closed</strong>. The broker file had no open time. Change the time in the box below to when you entered, and the warning goes away. The close time is kept. <button type="button" onClick={() => set("timeIsClose", false)} style={{ marginLeft: 4, background: "none", border: `1px solid ${C.yellow}`, color: C.yellow, borderRadius: 5, padding: "2px 8px", fontSize: 11, cursor: "pointer", fontFamily: "inherit" }}>This time is right, hide this</button></div>}
+                  <input type="datetime-local" value={entry.dateTime} onBlur={e => { if (entry.timeIsClose && e.target.value && e.target.value !== (initialEntry && initialEntry.dateTime)) set("timeIsClose", false); }} onChange={e => { set("dateTime", e.target.value); if (entry.timeIsClose) set("timeIsClose", false); const s = sessionFromTime(e.target.value); if (s) set("session", s); }} style={inputStyle} />
                   <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, margin: "10px 0 6px", fontWeight: 600 }}>Close time (optional)</div>
                   <input type="datetime-local" value={entry.exitDateTime || ""} onChange={e => set("exitDateTime", e.target.value)} style={inputStyle} />
                 </div>
@@ -9947,6 +9947,7 @@ function App() {
     }
   }
   function updateEntry(updated) {
+    { const was = entries.find(e => e.id === updated.id); if (updated.timeIsClose && was && was.dateTime !== updated.dateTime) updated = { ...updated, timeIsClose: false }; }   // you changed the time: it is no longer the close time
     { const warn = priceLooksOff(updated, entries); if (warn && !window.confirm(warn)) return; }
     // Preserve snapshotRules on edit — don't overwrite with current settings
     if (!updated.contract && futureInfo(updated.instrument)) updated = { ...updated, contract: frontContract(futureInfo(updated.instrument).sym, updated.dateTime) || updated.contract };
