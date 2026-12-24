@@ -1028,6 +1028,7 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
   const pickLot = (p, sym, dflt) => (lotTouched.current && p.lotSize) ? p.lotSize : (lastLotFor(sym, p.accountId) || dflt);
 
   function set(k, v) { setEntry(p => ({ ...p, [k]: v })); }
+  const saveReady = e => (e.timeIsClose && !e.exitDateTime ? { ...e, exitDateTime: e.dateTime } : e);   // only the close time is known: keep it as the close time
 
 
   return (
@@ -1094,10 +1095,10 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
                 {/* Date & Time */}
                 <div style={{ marginBottom: 16 }}>
                   <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, marginBottom: 6, fontWeight: 600 }}>Date & Time</div>
-                  {entry.timeIsClose && <div style={{ fontSize: 11, color: C.yellow, marginBottom: 6 }}>⚠ This time is when the trade <strong>closed</strong>. The broker file had no open time. Change the time in the box below to when you entered, and the warning goes away. The close time is kept. <button type="button" onClick={() => set("timeIsClose", false)} style={{ marginLeft: 4, background: "none", border: `1px solid ${C.yellow}`, color: C.yellow, borderRadius: 5, padding: "2px 8px", fontSize: 11, cursor: "pointer", fontFamily: "inherit" }}>This time is right, hide this</button></div>}
-                  <input type="datetime-local" value={entry.dateTime} onBlur={e => { if (entry.timeIsClose && e.target.value && e.target.value !== (initialEntry && initialEntry.dateTime)) set("timeIsClose", false); }} onChange={e => { set("dateTime", e.target.value); if (entry.timeIsClose) set("timeIsClose", false); const s = sessionFromTime(e.target.value); if (s) set("session", s); }} style={inputStyle} />
+                  {entry.timeIsClose && <div style={{ fontSize: 11, color: C.yellow, marginBottom: 6 }}>⚠ Add the open time. The broker file only had the time the trade <strong>closed</strong> ({String(entry.exitDateTime || entry.dateTime || "").slice(11, 16)}), which is saved under Close time below. Enter when you entered the trade and this note goes away. Until then the trade is placed on its close time.</div>}
+                  <input type="datetime-local" value={entry.timeIsClose ? "" : entry.dateTime} onBlur={e => { if (entry.timeIsClose && e.target.value && e.target.value !== (initialEntry && initialEntry.dateTime)) set("timeIsClose", false); }} onChange={e => { if (entry.timeIsClose && !e.target.value) return; if (entry.timeIsClose && !entry.exitDateTime) set("exitDateTime", entry.dateTime); set("dateTime", e.target.value); if (entry.timeIsClose && e.target.value) set("timeIsClose", false); const s = sessionFromTime(e.target.value); if (s) set("session", s); }} style={inputStyle} />
                   <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: 2, margin: "10px 0 6px", fontWeight: 600 }}>Close time (optional)</div>
-                  <input type="datetime-local" value={entry.exitDateTime || ""} onChange={e => set("exitDateTime", e.target.value)} style={inputStyle} />
+                  <input type="datetime-local" value={entry.exitDateTime || (entry.timeIsClose ? entry.dateTime : "") || ""} onChange={e => set("exitDateTime", e.target.value)} style={inputStyle} />
                 </div>
 
                 {(settings.propAccounts || []).length > 0 && (
@@ -1697,7 +1698,7 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
           )}
 
           {!formPhone && <div style={{ display: "flex", gap: 12 }}>
-            <button onClick={()=>onSave(entry)} style={{
+            <button onClick={()=>onSave(saveReady(entry))} style={{
               background: C.accent, color: C.bg, border: "none", borderRadius: 6,
               padding: "12px 32px", fontFamily: "'DM Mono', monospace", fontWeight: 700, fontSize: 13, cursor: "pointer",
             }}>Save Trade</button>
@@ -1714,7 +1715,7 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
           background: C.panel, borderTop: `1px solid ${C.border}`, padding: "10px 12px max(10px, calc(env(safe-area-inset-bottom, 0px) - 10px))", margin: "16px -12px 0", boxShadow: "0 -6px 14px rgba(0,0,0,0.12)",
         }}>
           <button onClick={onCancel} style={{ background: "transparent", color: C.muted, border: `1px solid ${C.border}`, borderRadius: 6, padding: "10px 18px", fontFamily: "'DM Mono', monospace", fontSize: 13, cursor: "pointer" }}>← Back</button>
-          <button onClick={() => onSave(entry)} style={{ background: C.accent, color: C.onAccent || C.bg, border: "none", borderRadius: 6, padding: "10px 26px", fontFamily: "'DM Mono', monospace", fontWeight: 700, fontSize: 13, cursor: "pointer" }}>Save Trade</button>
+          <button onClick={() => onSave(saveReady(entry))} style={{ background: C.accent, color: C.onAccent || C.bg, border: "none", borderRadius: 6, padding: "10px 26px", fontFamily: "'DM Mono', monospace", fontWeight: 700, fontSize: 13, cursor: "pointer" }}>Save Trade</button>
         </div>
       )}
     </div>

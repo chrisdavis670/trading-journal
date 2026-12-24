@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.5.15
+- When a broker file only has the time a trade closed, the trade form now shows that time under Close time, leaves the open time box empty and says "Add the open time". Entering the open time clears the note. The "hide this" button from 1.5.14 is gone. A broker file with an open time shows no note and the close time stays optional.
+
 ## 1.5.14
 - The yellow "this time is when the trade closed" note now clears when you change the time, when you leave the time box with a new time, and when you save with a different time. It also has a "This time is right, hide this" button, and the wording says to change the time box.
 

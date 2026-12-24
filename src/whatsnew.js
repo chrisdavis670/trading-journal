@@ -12,6 +12,7 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.5.15", title: "Close time goes in Close time", items: ["If the broker only gives the closing time, it now sits under Close time and the form asks you to add the open time. Add it and the note goes away."] },
   { v: "1.5.14", title: "The closed-time warning clears reliably", items: ["Change the time and the yellow warning goes away (also after Save). New button: \"This time is right, hide this\"."] },
   { v: "1.5.13", title: "Back and Save stay visible on saved trades", items: ["On the phone, opening a saved trade now shows the floating Back and Save Trade bar, just like a new trade."] },
   { v: "1.5.12", title: "Every instrument gets a breakdown", items: ["Analytics Overview now shows a breakdown card for every instrument you trade (MYM, futures, anything), not just US30 and gold."] },
