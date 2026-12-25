@@ -3028,7 +3028,7 @@ export function priceLooksOff(e, others) {
   return "";
 }
 
-function TradeLog({ initialAcct, entries: allLogEntries, onDelete, onEditEntry, settings, filterDay, onClearFilter, onViewPlan, analyticsFilter, onClearAnalyticsFilter, needsKeep, onNeedsChange }) {
+function TradeLog({ initialAcct, entries: allLogEntries, onDelete, onDeleteMany, onEditEntry, settings, filterDay, onClearFilter, onViewPlan, analyticsFilter, onClearAnalyticsFilter, needsKeep, onNeedsChange }) {
   const [needsOnly, setNeedsOnlyRaw] = useState(!!needsKeep);
   const setNeedsOnly = v => { setNeedsOnlyRaw(v); if (onNeedsChange) onNeedsChange(v); };
   const [lightbox, setLightbox] = useState(null);
@@ -3037,6 +3037,10 @@ function TradeLog({ initialAcct, entries: allLogEntries, onDelete, onEditEntry, 
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [deleteConfirm, setDeleteConfirm] = useState(null);
+  const [selMode, setSelMode] = useState(false);
+  const [sel, setSel] = useState([]);
+  const [bulkConfirm, setBulkConfirm] = useState(false);
+  const toggleSel = id => setSel(p => p.includes(id) ? p.filter(x => x !== id) : [...p, id]);
   const [showDebrief, setShowDebrief] = useState(false);
   const [logAcct, setLogAcct] = useState(initialAcct || "all");
   const logAccounts = settings?.propAccounts || [];
@@ -3407,6 +3411,23 @@ TRADE:
           </div>
         );
       })()}
+      {displayed.length > 0 && onDeleteMany && (
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10, flexWrap: "wrap" }}>
+          <button type="button" data-testid="sel-toggle" onClick={() => { setSelMode(!selMode); setSel([]); }} style={{ padding: "6px 12px", borderRadius: 8, fontSize: 12, fontWeight: 700, cursor: "pointer", fontFamily: "inherit",
+            background: selMode ? C.accentDim : "transparent", color: selMode ? C.accent : C.muted, border: `1px solid ${selMode ? C.accent + "55" : C.border}` }}>
+            {selMode ? "Done selecting" : "☑ Select trades"}
+          </button>
+          {selMode && <>
+            <button type="button" data-testid="sel-all" onClick={() => setSel(sel.length === displayed.length ? [] : displayed.map(e => e.id))} style={{ padding: "6px 12px", borderRadius: 8, fontSize: 12, cursor: "pointer", fontFamily: "inherit", background: "transparent", color: C.text, border: `1px solid ${C.border}` }}>
+              {sel.length === displayed.length ? "Clear selection" : `Select all ${displayed.length} shown`}
+            </button>
+            <button type="button" data-testid="sel-delete" disabled={sel.length === 0} onClick={() => setBulkConfirm(true)} style={{ padding: "6px 12px", borderRadius: 8, fontSize: 12, fontWeight: 700, fontFamily: "inherit", cursor: sel.length ? "pointer" : "default", opacity: sel.length ? 1 : 0.4, background: "transparent", color: C.loss, border: `1px solid ${C.loss}66` }}>
+              🗑 Delete {sel.length} selected
+            </button>
+            <span style={{ fontSize: 11, color: C.muted }}>Tap trades to tick them. "Shown" means what the filters above are showing.</span>
+          </>}
+        </div>
+      )}
       {displayed.length > 1 && (
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10, fontSize: 12, color: C.muted }}>
           <label htmlFor="tj-log-sort" style={{ fontWeight: 600 }}>Sort by</label>
@@ -3461,9 +3482,9 @@ TRADE:
               return answered > 0 ? { yes, total: entryRules.length, answered } : null;
             })() : null;
             return (
-              <div key={entry.id} onClick={() => onEditEntry && onEditEntry(entry)} style={{
-                background: C.panel,
-                border: `1px solid ${entry.result==="WIN" ? C.accent+"44" : C.loss+"44"}`,
+              <div key={entry.id} data-testid={selMode ? "sel-card" : undefined} onClick={() => selMode ? toggleSel(entry.id) : (onEditEntry && onEditEntry(entry))} style={{
+                background: selMode && sel.includes(entry.id) ? C.accentDim : C.panel,
+                border: selMode && sel.includes(entry.id) ? `2px solid ${C.accent}` : `1px solid ${entry.result==="WIN" ? C.accent+"44" : C.loss+"44"}`,
                 borderRadius: 10, padding: "16px 20px",
                 display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap",
                 boxSizing: "border-box", maxWidth: "100%", minWidth: 0, overflowWrap: "anywhere",
@@ -3472,6 +3493,7 @@ TRADE:
                 borderLeft: isChildCard ? `3px solid ${C.accent}55` : undefined,
               }}>
                 <div style={{ display: "flex", gap: 16, alignItems: "center", flexWrap: "wrap", flex: "1 1 260px", minWidth: 0 }}>
+                  {selMode && <span aria-hidden="true" style={{ width: 22, height: 22, borderRadius: 6, flexShrink: 0, display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 15, fontWeight: 800, border: `2px solid ${sel.includes(entry.id) ? C.accent : C.muted}`, background: sel.includes(entry.id) ? C.accent : "transparent", color: C.onAccent || C.bg }}>{sel.includes(entry.id) ? "✓" : ""}</span>}
                   {badge && <span style={{ fontSize: 11, color: C.accent, fontWeight: 700, fontFamily: "'DM Mono', monospace" }}>{badge}</span>}
                   {tradeNo[entry.id] && <span title="Trade number, oldest first. Same number as on the P&L curve." style={{ fontSize: 11, color: C.muted, fontWeight: 700, fontFamily: "'DM Mono', monospace" }}>#{tradeNo[entry.id]}</span>}
                   <div style={{
@@ -3693,6 +3715,19 @@ TRADE:
         />
       )}
 
+      {bulkConfirm && (
+        <div style={{ position: "fixed", inset: 0, background: "#000a", zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center" }} onClick={() => setBulkConfirm(false)}>
+          <div onClick={e => e.stopPropagation()} style={{ background: C.panel, border: `1px solid ${C.border}`, borderRadius: 14, padding: "32px 36px", maxWidth: 380, width: "90%", textAlign: "center" }}>
+            <div style={{ fontSize: 32, marginBottom: 12 }}>🗑️</div>
+            <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 8 }}>Delete {sel.length} trade{sel.length === 1 ? "" : "s"}?</div>
+            <div style={{ color: C.muted, fontSize: 13, marginBottom: 28 }}>This cannot be undone, and they are removed from your other devices too. To keep a copy first, cancel and use Settings → Backup.</div>
+            <div style={{ display: "flex", gap: 12, justifyContent: "center" }}>
+              <button onClick={() => setBulkConfirm(false)} style={{ background: "transparent", border: `1px solid ${C.border}`, color: C.muted, borderRadius: 8, padding: "10px 24px", cursor: "pointer", fontSize: 13, fontFamily: "inherit" }}>Cancel</button>
+              <button data-testid="bulk-confirm" onClick={() => { onDeleteMany(sel); setSel([]); setBulkConfirm(false); setSelMode(false); }} style={{ background: C.loss, border: "none", color: "#fff", borderRadius: 8, padding: "10px 24px", cursor: "pointer", fontSize: 13, fontFamily: "inherit", fontWeight: 700 }}>Delete {sel.length}</button>
+            </div>
+          </div>
+        </div>
+      )}
       {/* Delete confirmation modal */}
       {deleteConfirm && (
         <div style={{
@@ -9995,6 +10030,18 @@ function App() {
     }
   }
 
+  function deleteEntries(ids) {
+    const gone = new Set(ids.map(String));
+    if (!gone.size) return;
+    setEntries(p => p.filter(e => !gone.has(String(e.id))));
+    { const cur = settingsLive.current.syncState || {}; const at = new Date().toISOString();
+      saveSettingsQuiet({ syncState: { ...cur, deleted: [...(cur.deleted || []).filter(d => !gone.has(String(d.id))), ...ids.map(id => ({ id, at }))] } }); }
+    if (_supaSettings.url && _supaSettings.key) {
+      setSyncStatus("syncing");
+      Promise.all(ids.map(id => sbDelete(id))).then(() => setSyncStatus("ok")).catch(err => { logError("Supabase Delete", err); setSyncStatus("error"); });
+    }
+  }
+
   async function handleImport(e) {
     if (IS_ELECTRON) {
       try {
@@ -10329,7 +10376,7 @@ function App() {
         {view === "new"       && <EntryForm onSave={saveEntry} onCancel={() => setView("calendar")} settings={settings} entries={entries} />}
         {view === "edit"      && editingEntry && <EntryForm onSave={updateEntry} onCancel={() => { setEditingEntry(null); setView("log"); }} settings={settings} initialEntry={editingEntry} entries={entries} />}
         {view === "calendar"  && <CalendarView entries={entries} settings={settings} initialAcct={calAcctKeep} onAcctChange={setCalAcctKeep} onSelectDay={(key, _d, acct) => { setFilterDay(key); setLogAcctKeep(acct || "all"); setView("log"); }} onSelectWeek={(start, end, wEntries) => setWeekModal({ weekStart: start, weekEnd: end, weekEntries: wEntries })} />}
-        {view === "log"       && <TradeLog key={logAcctKeep + (filterDay || "")} needsKeep={logNeeds} onNeedsChange={setLogNeeds} initialAcct={logAcctKeep} entries={entries} onEditEntry={(e) => { setEditingEntry(e); setView("edit"); }} onDelete={deleteEntry} settings={settings} filterDay={filterDay} onClearFilter={() => { setFilterDay(null); setAnalyticsFilter(null); setView("calendar"); }} onViewPlan={() => setPlanViewerOpen(true)} analyticsFilter={analyticsFilter} onClearAnalyticsFilter={() => { setAnalyticsFilter(null); setView("analytics"); }} />}
+        {view === "log"       && <TradeLog key={logAcctKeep + (filterDay || "")} needsKeep={logNeeds} onNeedsChange={setLogNeeds} initialAcct={logAcctKeep} entries={entries} onEditEntry={(e) => { setEditingEntry(e); setView("edit"); }} onDelete={deleteEntry} onDeleteMany={deleteEntries} settings={settings} filterDay={filterDay} onClearFilter={() => { setFilterDay(null); setAnalyticsFilter(null); setView("calendar"); }} onViewPlan={() => setPlanViewerOpen(true)} analyticsFilter={analyticsFilter} onClearAnalyticsFilter={() => { setAnalyticsFilter(null); setView("analytics"); }} />}
         {view === "analytics" && <Analytics hideTabs={!phone} nav={navItem} entries={entries} settings={settings} onDrillDown={(filter) => { setAnalyticsFilter(filter); setFilterDay(null); setLogAcctKeep("all"); setView("log"); }} />}
         {view === "accounts"     && <AccountsView nav={navItem} entries={entries} settings={settings} />}
         {view === "psychology"   && <PsychologyView entries={entries} settings={settings} />}

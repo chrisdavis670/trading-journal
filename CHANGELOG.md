@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.5.20
+- Log: Select trades mode with tick boxes, Select all shown, and one-step delete with confirmation (syncs the deletes).
+
 ## 1.5.19
 - Importer: a remembered column choice from an older import no longer forces the rounded "Avg Fill Price" column; the exact "avgPrice" column is used when present.
 
