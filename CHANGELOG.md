@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.5.19
+- Importer: a remembered column choice from an older import no longer forces the rounded "Avg Fill Price" column; the exact "avgPrice" column is used when present.
+
 ## 1.5.18
 - Import: a trade you scaled into or out of (several buys, several sells) now uses everything you bought for its dollar result and commission, not the biggest position held. Fixes results that were too low on scaled trades. The most held at once is kept separately (peak size) for the contract-limit rule and the tilt size check. The trade form and details show a note on scaled trades. Only affects trades imported from now on.
 

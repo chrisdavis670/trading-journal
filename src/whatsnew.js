@@ -12,6 +12,7 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.5.19", title: "Exact prices on re-import", items: ["If you imported a broker file before, the app remembered the old rounded price column and kept using it. It now switches to the exact average price column when the file has one, so imported dollars match your broker to the cent."] },
   { v: "1.5.18", title: "Scaled trades get the right dollars", items: ["If you add to or take off part of a position, the imported trade now counts everything you bought, so the dollars and commission match your broker. Applies to trades imported from now on."] },
   { v: "1.5.17", title: "Calendar follows the broker's trading day", items: ["A trade placed after 6 PM Eastern now counts on the next day, the same as your broker. You can turn this off in Settings, Sessions.", "CSV import now uses the exact average price when the file has one, so dollars match the broker more closely."] },
   { v: "1.5.16", title: "Easier first start", items: ["New users now get a \"Show me how to start\" button on the welcome card, and the Guide starts with a simple 7-step list."] },

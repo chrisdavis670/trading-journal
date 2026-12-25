@@ -79,6 +79,11 @@ export function analyze(csvText, saved) {
   const signature = headerSignature(header);
   let mode, mapping;
   if (saved && saved.mapping) { mode = saved.mode || "fills"; mapping = { ...saved.mapping }; }
+  // Older versions picked the rounded "Avg Fill Price" column; switch to the exact "avgPrice" column when the file has one.
+  if (saved && saved.mapping && mapping.avg !== undefined) {
+    const auto = mapHeaders(header);
+    if (auto.avg !== undefined && auto.avg !== mapping.avg && norm(header[auto.avg]) === "avgprice" && norm(header[mapping.avg]) === norm("avg fill price")) mapping.avg = auto.avg;
+  }
   else {
     mapping = mapHeaders(header);
     mode = mapping.entryPrice !== undefined && mapping.exitPrice !== undefined ? "trades" : "fills";
