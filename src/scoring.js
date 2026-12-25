@@ -1,9 +1,9 @@
 // Trade R multiple, 0-100 trade score, best/worst of the month, monthly scorecard.
 // Pure functions: no storage, no React. App passes in the pieces it already has.
 
+import { dayOf } from "./tradingday.js";
 const num = v => { const n = parseFloat(v); return isFinite(n) ? n : NaN; };
-const monthOf = e => (e.dateTime || "").slice(0, 7);
-const dayOf = e => (e.dateTime || "").slice(0, 10);
+const monthOf = e => dayOf(e).slice(0, 7);
 
 export const EXIT_WHY_GOOD = ["Hit my plan target", "Plan reason (structure / invalidation)"];
 export const EXIT_WHY_BAD = ["Fear of giving back profit", "Impatience"];

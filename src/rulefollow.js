@@ -1,7 +1,7 @@
 // Rule following vs rule breaking, and debrief answers vs the day's result. Pure functions.
 import { tradeR } from "./scoring.js";
+import { dayOf } from "./tradingday.js";
 
-const dayOf = e => (e.dateTime || "").slice(0, 10);
 
 // "broke": answered No to a discipline rule on this trade, or the tilt detector flagged it.
 // "followed": answered at least one rule, none of them No, no tilt flag.

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5.17
+- Trading day: a trade placed after 6:00 PM Eastern now counts on the next day everywhere days are grouped (Calendar, Analytics, daily and weekly goals, account limits, tilt, weekly review and report), matching futures brokers. The trade keeps its real time. Switch off in Settings, Sessions.
+- Import: the CSV's exact average price (avgPrice) is used when the file has one, instead of the price rounded to the tick. Fixes small dollar differences from the broker. Only affects trades imported from now on.
+
 ## 1.5.16
 - First launch: the welcome card now has a "Show me how to start" button that opens the Guide. The Guide's Getting Started tab begins with a 7-step Start here list written for someone who has never seen the app. The notes for whoever shares the app moved below it.
 

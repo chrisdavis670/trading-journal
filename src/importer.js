@@ -35,7 +35,7 @@ const SYN = {
   type:       ["order type", "ord type", "type"],
   limit:      ["limit price", "limit"],
   stop:       ["stop price", "stop"],
-  avg:        ["avg fill price", "average fill price", "avg price", "fill price", "executed price", "exec price", "price"],
+  avg:        ["avgprice", "avg fill price", "average fill price", "avg price", "fill price", "executed price", "exec price", "price"],
   qty:        ["filled qty", "fill qty", "filled quantity", "qty filled", "qty", "quantity", "size", "contracts", "lots", "true volume", "volume", "filled"],
   time:       ["fill time", "filled time", "timestamp", "time", "date/time", "datetime", "execution time", "date"],
   status:     ["status", "order status"],

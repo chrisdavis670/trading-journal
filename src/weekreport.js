@@ -1,3 +1,4 @@
+import { tradeDay } from "./tradingday.js";
 // Builds a one-week report as a printable page. Pure function: App.jsx passes in the numbers it already has.
 const esc = s => String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const num = v => { const n = parseFloat(v); return isNaN(n) ? 0 : n; };
@@ -13,7 +14,7 @@ export function buildWeekReportHtml({ weekStart, weekEnd, entries, facts = [], r
   const winRate = entries.length ? Math.round(wins.length / entries.length * 100) : 0;
   const pf = grossL > 0 ? (grossW / grossL).toFixed(2) : "—";
   const days = {};
-  entries.forEach(e => { const d = (e.dateTime || "").slice(0, 10); (days[d] = days[d] || []).push(e); });
+  entries.forEach(e => { const d = tradeDay(e.dateTime); (days[d] = days[d] || []).push(e); });
   const dayKeys = Object.keys(days).sort();
   const dayRows = dayKeys.map(d => {
     const es = days[d], pnl = es.reduce((s, e) => s + m(e), 0), p = es.reduce((s, e) => s + num(e.tradePipCount), 0);

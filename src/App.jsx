@@ -8,6 +8,7 @@ import { buildWeekReportHtml } from "./weekreport.js";
 import { buildWarnings } from "./limits.js";
 import { ruleFollowReport, debriefReport } from "./rulefollow.js";
 import { GLOSSARY } from "./glossary.js";
+import { dayOf, tradeDay, tradeDayNow, setTradingDay } from "./tradingday.js";
 import { edgeCheck } from "./edgecheck.js";
 import { scoreAll, monthStats, rReport, tradeR, exitWhyKind } from "./scoring.js";
 import { builtinProfile } from "./coaching.js";
@@ -1987,13 +1988,13 @@ function Analytics({ entries: allEntries, settings, onDrillDown, nav, hideTabs }
     const perDay = {}; let cum = 0, peak = 0, dd = 0, overContracts = 0;
     ts.forEach(e => {
       const m = tradeDollars(e); cum += m; peak = Math.max(peak, cum); dd = Math.max(dd, peak - cum);
-      const d = (e.dateTime || "").slice(0, 10); perDay[d] = (perDay[d] || 0) + m;
+      const d = dayOf(e); perDay[d] = (perDay[d] || 0) + m;
       if (overAccountMax(e, a)) overContracts++;
     });
     const days = Object.entries(perDay);
     const lim = parseFloat(a.dailyLossLimit) > 0 ? parseFloat(a.dailyLossLimit) : 0;
     const best = days.length ? Math.max(...days.map(x => x[1])) : 0;
-    const tk = new Date(); const todayKey = `${tk.getFullYear()}-${String(tk.getMonth() + 1).padStart(2, "0")}-${String(tk.getDate()).padStart(2, "0")}`;
+    const todayKey = tradeDayNow();
     const today = perDay[todayKey] || 0;
     return { a, best, today, n: ts.length, net: cum, dd, worst: days.length ? Math.min(...days.map(x => x[1])) : 0, overLimitDays: lim ? days.filter(x => { const l = dailyLimitFor(a, allEntries, x[0]); return l && x[1] <= -l; }).map(x => x[0]) : [], overContracts };
   });
@@ -2320,7 +2321,7 @@ function Analytics({ entries: allEntries, settings, onDrillDown, nav, hideTabs }
     get debriefs() { return (() => {
       const deb = loadDebriefs();
       const dayNet = {};
-      entries.forEach(e => { const d = (e.dateTime || "").slice(0, 10); if (d) dayNet[d] = (dayNet[d] || 0) + scoreData.dollars(e); });
+      entries.forEach(e => { const d = dayOf(e); if (d) dayNet[d] = (dayNet[d] || 0) + scoreData.dollars(e); });
       const days = Object.keys(dayNet).map(d => ({ day: d, net: dayNet[d], debrief: deb[d] }));
       const rep = debriefReport(days);
       if (!rep.daysWithDebrief) return <Card title="Debrief vs results" full><div style={{ color: C.muted, fontSize: 13, lineHeight: 1.6 }}>No trading days with a saved debrief yet. Fill in the daily debrief (grade, feel, the four questions) and this page shows how each answer lines up with that day's result.</div></Card>;
@@ -2425,7 +2426,7 @@ function Analytics({ entries: allEntries, settings, onDrillDown, nav, hideTabs }
     })(); },
 
     get monthly() { return (() => {
-      const months = [...new Set(entries.map(e => (e.dateTime || "").slice(0, 7)).filter(Boolean))].sort();
+      const months = [...new Set(entries.map(e => dayOf(e).slice(0, 7)).filter(Boolean))].sort();
       if (!months.length) return <Card title="Monthly scorecard" full><div style={{ color: C.muted, textAlign: "center", padding: "40px 0" }}>No trades yet.</div></Card>;
       const cur = months.includes(monthSel) ? monthSel : months[months.length - 1];
       const idx = months.indexOf(cur);
@@ -2826,7 +2827,7 @@ function Analytics({ entries: allEntries, settings, onDrillDown, nav, hideTabs }
         {tiltFlagged.length > 0 && (
           <Card title="Flagged days">
             {tiltFlagged.slice().reverse().slice(0, 30).map(d => (
-              <div key={d.day} onClick={() => drillDown(`${d.day} trades`, x => (x.dateTime || "").slice(0, 10) === d.day)} style={{ padding: "10px 0", borderBottom: `1px solid ${C.border}`, cursor: "pointer" }}>
+              <div key={d.day} onClick={() => drillDown(`${d.day} trades`, x => dayOf(x) === d.day)} style={{ padding: "10px 0", borderBottom: `1px solid ${C.border}`, cursor: "pointer" }}>
                 <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, fontWeight: 600 }}>
                   <span>{d.day} · {d.trades.length} trade{d.trades.length === 1 ? "" : "s"}</span>
                   <span style={{ fontFamily: "'DM Mono', monospace", color: d.pnl >= 0 ? C.accent : C.loss }}>{fmtDollar(d.pnl)}</span>
@@ -3076,12 +3077,12 @@ TRADE:
     let list = analyticsFilter
       ? entries.filter(e => analyticsFilter.ids.includes(e.id))
       : filterDay
-      ? entries.filter(e => (e.dateTime || "").slice(0, 10) === filterDay)
+      ? entries.filter(e => dayOf(e) === filterDay)
       : entries;
     // Apply date range filter
     if (!filterDay) {
-      if (dateFrom) list = list.filter(e => (e.dateTime || "").slice(0, 10) >= dateFrom);
-      if (dateTo)   list = list.filter(e => (e.dateTime || "").slice(0, 10) <= dateTo);
+      if (dateFrom) list = list.filter(e => dayOf(e) >= dateFrom);
+      if (dateTo)   list = list.filter(e => dayOf(e) <= dateTo);
     }
     return list;
   })();
@@ -3486,7 +3487,7 @@ TRADE:
 
                   {(() => {
                     const sc = scoreData.byId[entry.id]; if (!sc) return null;
-                    const mo = scoreData.months[(entry.dateTime || "").slice(0, 7)] || {};
+                    const mo = scoreData.months[dayOf(entry).slice(0, 7)] || {};
                     const best = mo.best === entry.id, worst = mo.worst === entry.id;
                     const col = worst ? C.loss : best ? C.accent : sc.score >= 70 ? C.accent : sc.score >= 45 ? C.yellow : C.loss;
                     return (
@@ -3630,7 +3631,7 @@ TRADE:
                 </div>
                 {openScore === entry.id && scoreData.byId[entry.id] && (() => {
                   const sc = scoreData.byId[entry.id];
-                  const mo = scoreData.months[(entry.dateTime || "").slice(0, 7)] || {};
+                  const mo = scoreData.months[dayOf(entry).slice(0, 7)] || {};
                   return (
                     <div onClick={ev => ev.stopPropagation()} style={{ flexBasis: "100%", borderTop: `1px solid ${C.border}`, paddingTop: 10, fontSize: 12, cursor: "default" }}>
                       <div style={{ fontWeight: 700, marginBottom: 6 }}>Score {sc.score} out of 100{sc.partial ? " (partial: some information is missing)" : ""}</div>
@@ -3812,7 +3813,7 @@ function dailyLimitFor(a, allEntries, day) {
   const inclDay = live ? (c => !c.date || c.date <= day) : (c => !c.date || c.date < day);
   const flowSum = (a.cashflows || []).filter(inclDay).reduce((x, c) => x + flowAmt(a, c), 0);
   const cash = live ? flowSum - start : flowSum;
-  const pnl = allEntries.filter(e => e.accountId === a.id && (e.dateTime || "").slice(0, 10) < day && (!from || (e.dateTime || "").slice(0, 10) >= from))
+  const pnl = allEntries.filter(e => e.accountId === a.id && dayOf(e) < day && (!from || (e.dateTime || "").slice(0, 10) >= from))
     .reduce((x, e) => x + entryDollars(e, parseFloat(e.tradePipCount) || 0), 0);
   return Math.max(0, (start + cash + pnl) * v / 100);
 }
@@ -3902,7 +3903,7 @@ export function detectTilt(entries, settings) {
   const weekKey = day => { const d = new Date(day + "T12:00:00"); d.setDate(d.getDate() - d.getDay()); return d.toISOString().slice(0, 10); }; // calendar weeks run Sunday to Saturday
   let curWeek = "", wMoney = 0, wPts = 0, wCount = 0;
   const byDay = {};
-  entries.forEach(e => { const d = (e.dateTime || "").slice(0, 10); if (d) (byDay[d] = byDay[d] || []).push(e); });
+  entries.forEach(e => { const d = dayOf(e); if (d) (byDay[d] = byDay[d] || []).push(e); });
   const days = [];
   Object.keys(byDay).sort().forEach(day => {
     const list = byDay[day].slice().sort((a, b) => (a.dateTime || "").localeCompare(b.dateTime || ""));
@@ -3967,12 +3968,11 @@ function computeScores(entries, settings) {
 }
 // Inputs for the limit warnings: today's numbers for every open account.
 function computeLimitWarnings(entries, settings) {
-  const tk = new Date();
-  const key = `${tk.getFullYear()}-${String(tk.getMonth() + 1).padStart(2, "0")}-${String(tk.getDate()).padStart(2, "0")}`;
+  const key = tradeDayNow();
   const money = e => entryDollars(e, parseFloat(e.tradePipCount) || 0);
   const accts = (settings?.propAccounts || []).filter(a => !a.closed).map(a => {
     const ts = accountTrades(a, entries);
-    const perDay = {}; ts.forEach(e => { const d = (e.dateTime || "").slice(0, 10); perDay[d] = (perDay[d] || 0) + money(e); });
+    const perDay = {}; ts.forEach(e => { const d = dayOf(e); perDay[d] = (perDay[d] || 0) + money(e); });
     const today = perDay[key] || 0;
     const ddS = drawdownStatus(a, ts), size = parseFloat(a.maxDrawdown);
     const tgt = parseFloat(a.profitTarget), cp = parseFloat(a.consistencyPct);
@@ -4048,7 +4048,7 @@ function AccountsView({ entries, settings, nav }) {
   const accounts = (settings?.propAccounts || []).filter(a => only ? a.id === only : (showClosed || !a.closed));
   const pos = v => { const n = parseFloat(v); return isFinite(n) && n > 0 ? n : 0; };
   const money = n => `$${Number(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  const tk = new Date(); const todayKey = `${tk.getFullYear()}-${String(tk.getMonth() + 1).padStart(2, "0")}-${String(tk.getDate()).padStart(2, "0")}`;
+  const todayKey = tradeDayNow();
   const KIND = { eval: "Evaluation", funded: "Funded", live: "Live" };
   // Limit rows: green under 70% used, yellow from 70%, red at 100% (same as the warning bar on Calendar and Log).
   const lvColor = f => (f >= 1 ? C.loss : f >= 0.7 ? C.yellow : C.accent);
@@ -4084,7 +4084,7 @@ function AccountsView({ entries, settings, nav }) {
           const perDay = {}; let cum = 0, peak = 0, dd = 0, over = 0;
           ts.forEach(e => {
             const m = entryDollars(e, parseFloat(e.tradePipCount) || 0); cum += m; peak = Math.max(peak, cum); dd = Math.max(dd, peak - cum);
-            const d = (e.dateTime || "").slice(0, 10); perDay[d] = (perDay[d] || 0) + m;
+            const d = dayOf(e); perDay[d] = (perDay[d] || 0) + m;
             if (overAccountMax(e, a)) over++;
           });
           const days = Object.entries(perDay).map(([d, v]) => ({ d, v }));
@@ -4295,7 +4295,7 @@ function LinesEditor({ value, onChange, rows = 4 }) {
   );
 }
 
-function SessionsPanel() {
+function SessionsPanel({ local, set }) {
   return (
     <div>
       <div style={{ fontSize: 12, color: C.muted, marginBottom: 10, lineHeight: 1.6 }}>
@@ -4305,6 +4305,10 @@ function SessionsPanel() {
       <div style={{ fontSize: 12, color: C.muted, marginTop: 12, lineHeight: 1.6 }}>
         Change a trade's time and its session follows. Older trades were moved to these hours automatically when this version opened.
       </div>
+      <label style={{ display: "flex", alignItems: "flex-start", gap: 8, marginTop: 14, fontSize: 13, color: C.text, lineHeight: 1.5, cursor: "pointer" }}>
+        <input type="checkbox" checked={local.tradingDay !== false} onChange={e => set("tradingDay", e.target.checked)} style={{ marginTop: 3 }} />
+        <span><strong>Trading day starts at 6:00 PM Eastern.</strong> <span style={{ color: C.muted }}>A trade placed after 6 PM counts on the next day in the Calendar, Analytics, goals, limits and weekly review, the same as futures brokers count it. The trade keeps its real time. Turn this off to use the plain calendar date.</span></span>
+      </label>
     </div>
   );
 }
@@ -5540,7 +5544,7 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore, sync
       </CollapsibleSection>
 
       <CollapsibleSection title="🕒 Sessions" defaultOpen={false}>
-        <SessionsPanel />
+        <SessionsPanel local={local} set={set} />
       </CollapsibleSection>
 
       {/* Errors */}
@@ -5732,7 +5736,7 @@ function CalendarView({ entries: allEntries, settings, onSelectDay, onSelectWeek
   // Group entries by date string YYYY-MM-DD
   const byDay = {};
   entries.forEach(e => {
-    const day = (e.dateTime || "").slice(0, 10);
+    const day = dayOf(e);
     if (!day) return;
     if (!byDay[day]) byDay[day] = [];
     byDay[day].push(e);
@@ -5859,7 +5863,7 @@ function CalendarView({ entries: allEntries, settings, onSelectDay, onSelectWeek
         const find = id => allEntries.find(e => e.id === id);
         const be = mo.best && find(mo.best), we = mo.worst && find(mo.worst);
         const line = (e, tag) => e && (
-          <span onClick={() => onSelectDay((e.dateTime || "").slice(0, 10), allEntries.filter(x => (x.dateTime || "").slice(0, 10) === (e.dateTime || "").slice(0, 10)), "all")} style={{ cursor: "pointer", whiteSpace: "nowrap" }}>
+          <span onClick={() => onSelectDay(dayOf(e), allEntries.filter(x => dayOf(x) === dayOf(e)), "all")} style={{ cursor: "pointer", whiteSpace: "nowrap" }}>
             {tag} {(e.dateTime || "").slice(8, 10)}/{(e.dateTime || "").slice(5, 7)} {e.instrument} · score {scoreData.byId[e.id].score}
           </span>
         );
@@ -7244,7 +7248,7 @@ function WeekModal({ weekStart, weekEnd, weekEntries, settings, onClose, onDelet
   const [hideMoney, setHideMoney] = useState(false);
   function saveWeekReport() {
     const debriefs = {};
-    weekEntries.forEach(e => { const d = (e.dateTime || "").slice(0, 10); if (d && !debriefs[d]) { try { const v = localStorage.getItem("debrief_" + d); if (v) debriefs[d] = JSON.parse(v); } catch {} } });
+    weekEntries.forEach(e => { const d = dayOf(e); if (d && !debriefs[d]) { try { const v = localStorage.getItem("debrief_" + d); if (v) debriefs[d] = JSON.parse(v); } catch {} } });
     const html = buildWeekReportHtml({ weekStart, weekEnd, entries: weekEntries, facts: weekFacts, reviewText: reviewText || (cacheInfo && cacheInfo.text) || "", debriefs, money: e => entryDollars(e, parseFloat(e.tradePipCount) || 0), hideMoney });
     if (IS_ELECTRON && window.electronAPI?.printPDF) { window.electronAPI.printPDF(html); return; }
     const blob = new Blob([html], { type: "text/html" });
@@ -7986,7 +7990,7 @@ function buildWeekFacts(weekEntries, settings) {
   const dLoss = goalVal(settings, "dailyLossLimit");
   const dPts = goalVal(settings, "dailyPointTarget");
   if (dLoss || dPts) {
-    const days = {}; weekEntries.forEach(e => { const d = (e.dateTime || "").slice(0, 10); days[d] = days[d] || { pnl: 0, pts: 0 }; days[d].pnl += money(e); days[d].pts += parseFloat(e.tradePipCount) || 0; });
+    const days = {}; weekEntries.forEach(e => { const d = dayOf(e); days[d] = days[d] || { pnl: 0, pts: 0 }; days[d].pnl += money(e); days[d].pts += parseFloat(e.tradePipCount) || 0; });
     const hit = Object.values(days).filter(d => dPts && d.pts >= dPts).length, lim = Object.values(days).filter(d => dLoss && d.pnl <= -dLoss).length;
     out.push({ title: "Goals", lines: [`${Object.keys(days).length} trading days`, dPts ? `Reached the ${dPts} pt target: ${hit} day${hit === 1 ? "" : "s"}` : null, dLoss ? `Hit the $${dLoss} loss limit: ${lim} day${lim === 1 ? "" : "s"}` : null].filter(Boolean) });
   }
@@ -9554,6 +9558,7 @@ function App() {
   saveSettingsRef.current = saveSettings;
   setFuturesTable(settings.futuresContracts);
   setCustomPips(settings.customPipValues);
+  setTradingDay(settings.tradingDay);
   setAccountCfg(settings.propAccounts);
   const settingsLive = useRef(settings); settingsLive.current = settings;
   const entriesLive = useRef([]); entriesLive.current = entries;
