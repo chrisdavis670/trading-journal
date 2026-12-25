@@ -20,6 +20,7 @@ export const GLOSSARY = [
   { term: "Rule following / rule breaking", text: "A trade breaks the rules if you answered No to a discipline rule or the tilt detector flagged it. Otherwise, with at least one rule answered, it followed them." },
   { term: "Trade number (#)", text: "A trade's place in date order, oldest first. The Log cards and the P&L curve use the same numbers, and they renumber when you add or delete trades." },
   { term: "Trading day", text: "Futures brokers start a new trading day at 6:00 PM Eastern. A trade placed after 6 PM counts on the next day in the Calendar, Analytics, goals, limits and weekly review, so your numbers match your broker's calendar. The trade keeps its real time. You can switch this off in Settings, Sessions." },
+  { term: "Scaled trade", text: "A trade where you added to your position or took off part of it before closing. The journal counts every contract you bought for the dollar result and commission, and keeps the most you held at once for the contract-limit rule and the bigger-size check." },
   { term: "Tilt", text: "Trading emotionally: too many trades, jumping back in right after a loss, bigger size after a loss, trading after several losses in a row, or trading past a goal you set (daily loss limit, daily point target, weekly loss limit, weekly point target)." },
   { term: "Mistake tags", text: "Labels you put on a trade for what went wrong. The journal shows what each one cost you." },
   { term: "Debrief", text: "The short end-of-day review: grade, how it felt, and a few questions." },

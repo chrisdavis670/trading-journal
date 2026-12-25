@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.5.18
+- Import: a trade you scaled into or out of (several buys, several sells) now uses everything you bought for its dollar result and commission, not the biggest position held. Fixes results that were too low on scaled trades. The most held at once is kept separately (peak size) for the contract-limit rule and the tilt size check. The trade form and details show a note on scaled trades. Only affects trades imported from now on.
+
 ## 1.5.17
 - Trading day: a trade placed after 6:00 PM Eastern now counts on the next day everywhere days are grouped (Calendar, Analytics, daily and weekly goals, account limits, tilt, weekly review and report), matching futures brokers. The trade keeps its real time. Switch off in Settings, Sessions.
 - Import: the CSV's exact average price (avgPrice) is used when the file has one, instead of the price rounded to the tick. Fixes small dollar differences from the broker. Only affects trades imported from now on.

@@ -262,7 +262,7 @@ function summarize(t, pend = []) {
   return {
     importKey: `${t.account}|${t.contract}|${first.iso}|${last.iso}|${t.maxPos}`,
     orderIds, account: t.account, contract: t.contract,
-    direction: t.dir > 0 ? "BUY" : "SELL", contracts: t.maxPos,
+    direction: t.dir > 0 ? "BUY" : "SELL", contracts: t.entries.reduce((q, f) => q + f.qty, 0), peak: t.maxPos,   // contracts = everything bought in (what the P&L and commission are based on), peak = most held at once
     entryTime: first.iso, exitTime: last.iso, entryMs: first.ms,
     avgEntry: round2(avgEntry), avgExit: round2(avgExit), points,
     orderEntry: entryType, exitType: kinds.join(" + "),

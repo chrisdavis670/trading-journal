@@ -181,9 +181,10 @@ function accountLimits(a) {
   const micro = parseFloat(a?.maxMicro) > 0 ? parseFloat(a.maxMicro) : (mini ? mini * 10 : 0);
   return { mini, micro };
 }
+function sizeOf(e) { return parseFloat(e && e.peakSize) || parseFloat(e && e.lotSize) || 0; }   // most contracts held at once (a scaled trade trades more in total than it holds)
 function overAccountMax(e, a) {
   const { mini, micro } = accountLimits(a);
-  const lots = parseFloat(e.lotSize) || 0;
+  const lots = sizeOf(e);
   if (!mini || !futureInfo(e.instrument)) return false;
   return isMicroSym(e.instrument) ? lots > micro : lots > mini;
 }
@@ -659,7 +660,7 @@ function importedToEntry(t, idx, accountId, settings) {
     id: `imp_${Date.now()}_${idx}`,
     dateTime: t.entryTime, exitDateTime: t.exitTime,
     instrument: sym, contract: t.contract, direction: t.direction,
-    lotSize: String(t.contracts), entryPrice: String(t.avgEntry), exitPrice: String(t.avgExit),
+    lotSize: String(t.contracts), ...(t.peak && t.peak !== t.contracts ? { peakSize: String(t.peak) } : {}), entryPrice: String(t.avgEntry), exitPrice: String(t.avgExit),
     tpPrice: t.tpPrice, slPrice: t.slPrice,
     ...calcTradeNumbers(t.avgEntry, t.tpPrice, t.slPrice, t.avgExit, t.direction),
     session: sessionFromTime(t.entryTime),
@@ -884,7 +885,7 @@ function ImportModal({ settings, entries, onClose, onImport }) {
                       <tr key={i} style={{ borderTop: `1px solid ${C.border}`, opacity: dup ? 0.5 : 1 }}>
                         <td style={{ padding: "7px 8px" }}><input type="checkbox" checked={!!picked[i]} onChange={() => setPicked(p => ({ ...p, [i]: !p[i] }))} /></td>
                         <td style={{ padding: "7px 8px", whiteSpace: "nowrap", fontFamily: "'DM Mono', monospace" }}>{t.entryTime.replace("T", " ")}</td>
-                        <td style={{ padding: "7px 8px", whiteSpace: "nowrap" }}>{t.direction === "BUY" ? "▲" : "▼"} {t.contracts}× {t.contract}{dup && <span style={{ color: C.yellow }}> · already imported</span>}</td>
+                        <td style={{ padding: "7px 8px", whiteSpace: "nowrap" }}>{t.direction === "BUY" ? "▲" : "▼"} {t.contracts}× {t.contract}{t.peak && t.peak !== t.contracts && <span style={{ color: C.muted }}> (up to {t.peak} at once)</span>}{dup && <span style={{ color: C.yellow }}> · already imported</span>}</td>
                         <td style={{ padding: "7px 8px", fontFamily: "'DM Mono', monospace", whiteSpace: "nowrap" }}>{t.avgEntry} → {t.avgExit}</td>
                         <td style={{ padding: "7px 8px", fontFamily: "'DM Mono', monospace", color: t.points >= 0 ? C.accent : C.loss }}>{t.points >= 0 ? "+" : ""}{t.points}</td>
                         <td style={{ padding: "7px 8px", fontFamily: "'DM Mono', monospace", color: d >= 0 ? C.accent : C.loss }}>{fmtDollar(d)}</td>
@@ -1182,6 +1183,7 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
                     placeholder={entry.instrument === "XAUUSD" ? "e.g. 0.20" : "e.g. 10"}
                     style={inputStyle}
                   />
+                  {entry.peakSize && entry.peakSize !== entry.lotSize && <div style={{ marginTop: 6, fontSize: 11, color: C.yellow, lineHeight: 1.5 }}>Scaled trade: {entry.lotSize} contracts were bought in total, never more than {entry.peakSize} held at once. The dollar result and commission use the total.</div>}
                   {entry.lotSize && entry.instrument && (() => {
                     const lots = parseFloat(entry.lotSize);
                     const perPt = lots * pipValuePerLot(entry.instrument, settings);
@@ -3920,7 +3922,7 @@ export function detectTilt(entries, settings) {
       if (prev && prev.exitDateTime) { const px = new Date(prev.exitDateTime).getTime(); if (isFinite(px) && px >= pt && px <= t) pt = px; }
       const prevLoss = prev && money(prev) < 0;
       if (reMin && prevLoss && t - pt >= 0 && (t - pt) / 60000 <= reMin) flags.push({ code: "quick", text: `Re-entered within ${reMin} min of a losing trade (${(e.dateTime || "").slice(11, 16)})`, tradeId: e.id });
-      if (sizeUp && prevLoss && (parseFloat(e.lotSize) || 0) > (parseFloat(prev.lotSize) || 0) * (1 + sizeUp / 100)) flags.push({ code: "size", text: `Bigger size right after a loss (${prev.lotSize} to ${e.lotSize}) at ${(e.dateTime || "").slice(11, 16)}`, tradeId: e.id });
+      if (sizeUp && prevLoss && sizeOf(e) > sizeOf(prev) * (1 + sizeUp / 100)) flags.push({ code: "size", text: `Bigger size right after a loss (${prev.lotSize} to ${e.lotSize}) at ${(e.dateTime || "").slice(11, 16)}`, tradeId: e.id });
       if (lossN && streak >= lossN) flags.push({ code: "streak", text: `Traded again after ${streak} losses in a row (${(e.dateTime || "").slice(11, 16)})`, tradeId: e.id });
       const dl = settings?.dllForDay ? settings.dllForDay(day) : dLoss;
       if (dl && running <= -dl) flags.push({ code: "limit", text: `Traded after hitting the daily loss limit (${(e.dateTime || "").slice(11, 16)})`, tradeId: e.id });
@@ -7047,7 +7049,7 @@ function TradeDetailModal({ entry: e, settings, onClose, onSuggest, onViewPlan, 
           </div>
 
           {/* Stats */}
-          <Row label="Lot Size" val={e.lotSize ? `${e.lotSize} lots` : null} />
+          <Row label="Lot Size" val={e.lotSize ? `${e.lotSize} lots${e.peakSize ? ` traded in total, up to ${e.peakSize} at once` : ""}` : null} />
           <Row label="Risk Points (SL)" val={e.riskPips ? `${e.riskPips} pts` : null} />
           <Row label="HTF Trend" val={e.htfTrend} />
           <Row label="LTF Trend" val={e.ltfTrend} />
