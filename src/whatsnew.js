@@ -12,6 +12,7 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.5.21", title: "No calendar flash on opening", items: ["When you open the app, it now waits until your journal has loaded before showing anything, so the calendar no longer flashes before the start screen."] },
   { v: "1.5.20", title: "Select and delete several trades", items: ["On the Log, tap \"Select trades\", tick the trades you want gone (or \"Select all shown\"), then tap Delete. One confirmation, and they are removed from your other devices too. Handy for clearing a bad import before importing again."] },
   { v: "1.5.19", title: "Exact prices on re-import", items: ["If you imported a broker file before, the app remembered the old rounded price column and kept using it. It now switches to the exact average price column when the file has one, so imported dollars match your broker to the cent."] },
   { v: "1.5.18", title: "Scaled trades get the right dollars", items: ["If you add to or take off part of a position, the imported trade now counts everything you bought, so the dollars and commission match your broker. Applies to trades imported from now on."] },

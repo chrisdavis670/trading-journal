@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.5.21
+- Opening the app no longer flashes the calendar before the start screen (blank cover until the journal has loaded).
+
 ## 1.5.20
 - Log: Select trades mode with tick boxes, Select all shown, and one-step delete with confirmation (syncs the deletes).
 

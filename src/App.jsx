@@ -10214,6 +10214,7 @@ function App() {
         </div>
       )}
       {notice && !(showStart && settings.startScreen !== false) && <NoticeCard kind={notice.kind} seen={notice.seen} onClose={closeNotice} onGuide={() => goNav("instructions", "start")} onLink={!IS_ELECTRON && phone && !(settings.supabaseUrl && settings.supabaseKey) ? () => setLinkOpen(true) : null} />}
+      {!loaded && <div aria-hidden="true" style={{ position: "fixed", inset: 0, background: C.bg, zIndex: 9999 }} />}
       {showStart && loaded && settings.startScreen !== false && <StartScreen settings={settings} entries={entries} onOpen={() => setShowStart(false)} />}
       <style>{`
         *, *::before, *::after { box-sizing: border-box; }
