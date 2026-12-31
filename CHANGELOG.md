@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.5.23
+- Replaced window.prompt (not available in the desktop app) with an inline name box for + New tag and Start next stage.
+
 ## 1.5.22
 - Accounts: the one-day cap bar follows today, not the best day; best day shown in the note; warning text separates best day from today.
 

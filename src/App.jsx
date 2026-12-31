@@ -912,6 +912,23 @@ function ImportModal({ settings, entries, onClose, onImport }) {
 }
 
 // ── START SCREEN + PRE-TRADE REMINDER ────────────────────────────────────────
+// A button that opens a small inline name box (window.prompt does not exist in the desktop app).
+function AskName({ label, buttonStyle, placeholder, initial, okLabel, onSubmit }) {
+  const [open, setOpen] = useState(false);
+  const [val, setVal] = useState("");
+  const go = () => { const v = val.trim(); if (!v) return; onSubmit(v); setOpen(false); setVal(""); };
+  if (!open) return <button type="button" onClick={() => { setVal(initial || ""); setOpen(true); }} style={buttonStyle}>{label}</button>;
+  return (
+    <span style={{ display: "inline-flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+      <input autoFocus value={val} placeholder={placeholder} onChange={e => setVal(e.target.value)}
+        onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); go(); } if (e.key === "Escape") setOpen(false); }}
+        style={{ background: C.panel, color: C.text, border: `1px solid ${C.accent}`, borderRadius: 8, padding: "6px 10px", fontSize: 12, fontFamily: "inherit", minWidth: 180 }} />
+      <button type="button" onClick={go} style={{ background: C.accent, color: C.onAccent || C.bg, border: "none", borderRadius: 8, padding: "6px 12px", fontSize: 12, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" }}>{okLabel || "Add"}</button>
+      <button type="button" onClick={() => setOpen(false)} style={{ background: "transparent", color: C.muted, border: `1px solid ${C.border}`, borderRadius: 8, padding: "6px 10px", fontSize: 12, cursor: "pointer", fontFamily: "inherit" }}>Cancel</button>
+    </span>
+  );
+}
+
 function StartScreen({ settings, entries, onOpen }) {
   const [mode, setMode] = useState("choose"); // choose | reminder
   const accounts = settings.propAccounts || [];
@@ -1449,13 +1466,12 @@ function EntryForm({ onSave, onCancel, settings, initialEntry, entries = [] }) {
                             }}>{t}</button>
                           );
                         })}
-                        <button onClick={() => {
-                          const name = (window.prompt("New mistake tag (it is added to your list too):") || "").trim().replace(/,/g, "");
-                          if (!name) return;
+                        <AskName label="+ New tag" placeholder="New tag, for example Hesitated" okLabel="Add tag" onSubmit={v => {
+                          const name = v.replace(/,/g, "").trim(); if (!name) return;
                           window.dispatchEvent(new CustomEvent("tj-add-tag", { detail: name }));
                           if (!cur.includes(name)) set("whatWentWrong", [...cur, name].join(", "));
-                        }} style={{ padding: "6px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600, cursor: "pointer", fontFamily: "inherit",
-                          border: `1px dashed ${C.border}`, background: "transparent", color: C.muted }}>+ New tag</button>
+                        }} buttonStyle={{ padding: "6px 12px", borderRadius: 20, fontSize: 11, fontWeight: 600, cursor: "pointer", fontFamily: "inherit",
+                          border: `1px dashed ${C.border}`, background: "transparent", color: C.muted }} />
                       </div>
                     );
                   })()}
@@ -4979,14 +4995,14 @@ function SettingsView({ settings, onSave, onSaveSilent, entries, onRestore, sync
                 </label>
               </div>
               {!isLive && <div style={{ marginTop: 10 }}>
-                <button onClick={() => {
-                  const nextKind = a.kind === "eval" ? "funded" : a.kind === "funded" ? "live" : (a.kind || "");
-                  const label = { funded: "Funded", live: "Live", eval: "Eval", "": "Next stage" }[nextKind];
-                  const name = window.prompt("Name for the next stage of this account:", `${(a.nickname || "Account").replace(/\s*(Eval|Funded|Live)$/i, "")} ${label}`.trim());
-                  if (!name) return;
-                  const fresh = { ...a, id: "a" + Date.now(), nickname: name, kind: nextKind, startDate: new Date().toISOString().slice(0, 10), cashflows: [], closed: false, fees: (a.fees || []).map(x => ({ ...x })) };
-                  set("propAccounts", [...(local.propAccounts || []).map(r => r.id === a.id ? { ...r, closed: true } : r), fresh]);
-                }} style={{ background: "transparent", border: `1px solid ${C.accent}`, color: C.accent, borderRadius: 8, padding: "6px 12px", cursor: "pointer", fontFamily: "inherit", fontSize: 12 }}>Start next stage (eval → funded → live)</button>
+                <AskName label="Start next stage (eval → funded → live)" okLabel="Create" placeholder="Name for the next stage"
+                  initial={(() => { const k = a.kind === "eval" ? "funded" : a.kind === "funded" ? "live" : (a.kind || ""); const lb = { funded: "Funded", live: "Live", eval: "Eval", "": "Next stage" }[k]; return `${(a.nickname || "Account").replace(/\s*(Eval|Funded|Live)$/i, "")} ${lb}`.trim(); })()}
+                  onSubmit={name => {
+                    const nextKind = a.kind === "eval" ? "funded" : a.kind === "funded" ? "live" : (a.kind || "");
+                    const fresh = { ...a, id: "a" + Date.now(), nickname: name, kind: nextKind, startDate: new Date().toISOString().slice(0, 10), cashflows: [], closed: false, fees: (a.fees || []).map(x => ({ ...x })) };
+                    set("propAccounts", [...(local.propAccounts || []).map(r => r.id === a.id ? { ...r, closed: true } : r), fresh]);
+                  }}
+                  buttonStyle={{ background: "transparent", border: `1px solid ${C.accent}`, color: C.accent, borderRadius: 8, padding: "6px 12px", cursor: "pointer", fontFamily: "inherit", fontSize: 12 }} />
                 <div style={{ fontSize: 11, color: C.muted, marginTop: 4 }}>Copies the limits and fees into a new account starting today, and marks this one closed. Its trades and history stay here. Change the starting balance on the new one if it resets to a different number.</div>
               </div>}
               <div style={{ marginTop: 12, fontSize: 11, color: C.muted, textTransform: "uppercase", letterSpacing: 1 }}>{a.kind === "live" ? "Deposits and withdrawals (the first deposit is your starting balance)" : "Payouts (type the amount as a normal positive number; it comes off the balance)"}</div>
