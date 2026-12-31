@@ -23,6 +23,7 @@ export function buildWarnings(accts) {
       const day = Math.max(a.today, 0), frac = Math.max(day, a.bestDay || 0) / a.cap, lv = levelFor(frac);
       if (lv) out.push({ name: a.name, kind: "cons", level: lv, frac,
         text: lv === "red" ? `A day of ${$(Math.max(day, a.bestDay || 0))} is over the most you can make in one day (${$(a.cap)}).`
+                           : (a.bestDay || 0) > day ? `Your best day so far (+${$(a.bestDay)}) is ${Math.round(frac * 100)}% of the most you can make in one day (${$(a.cap)}). Today is +${$(day)}.`
                            : `Today is +${$(day)}, ${Math.round(frac * 100)}% of the most you can make in one day (${$(a.cap)}).` });
     }
   });

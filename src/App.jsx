@@ -4160,7 +4160,7 @@ function AccountsView({ entries, settings, nav }) {
                 <>
                   <Row label={`Consistency: best day vs total profit (limit ${cons}%)`} val={cum > 0 ? `${pct.toFixed(0)}%` : "—"} color={checked && pct > cons ? C.loss : C.text}
                     note={cum > 0 ? `Best day ${fmtDollar(best)} of ${fmtDollar(cum)} total.${checked ? "" : " The rule is checked when you reach the target, so this will change."}` : "No profit yet."} />
-                  {cap > 0 && <Row label={`Most in one day (${cons}% of $${target.toLocaleString("en-US")})`} val={`$${cap.toLocaleString("en-US")}`} color={best > cap ? C.loss : C.text} bar={best / cap} note={`Room left today: ${money(Math.max(0, cap - Math.max(0, today)))}${best > cap ? `. A day over the cap breaks the rule; you would need about $${Math.ceil(best / (cons / 100)).toLocaleString("en-US")} total profit to still pass.` : ""}`} />}
+                  {cap > 0 && <Row label={`Most in one day (${cons}% of $${target.toLocaleString("en-US")})`} val={`$${cap.toLocaleString("en-US")}`} color={best > cap ? C.loss : C.text} bar={Math.max(0, today) / cap} note={`Room left today: ${money(Math.max(0, cap - Math.max(0, today)))}. Best day so far ${fmtDollar(best)} (${Math.round(best / cap * 100)}% of this).${best > cap ? ` A day over the cap breaks the rule; you would need about $${Math.ceil(best / (cons / 100)).toLocaleString("en-US")} total profit to still pass.` : ""}`} />}
                 </>
               )}
               {wdN > 0 && (

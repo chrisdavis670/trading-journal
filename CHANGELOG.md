@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.5.22
+- Accounts: the one-day cap bar follows today, not the best day; best day shown in the note; warning text separates best day from today.
+
 ## 1.5.21
 - Opening the app no longer flashes the calendar before the start screen (blank cover until the journal has loaded).
 
