@@ -53,6 +53,10 @@ function supaCtx() {
   return ctx;
 }
 const supaReady = () => !!(_supaSettings.url && _supaSettings.key);
+// What this device last saw of the cloud's debrief rows (so an unchanged row is not downloaded again). Per device only.
+let _rowState = null;
+const rowStateGet = () => { if (!_rowState) { try { _rowState = JSON.parse(localStorage.getItem("tj_sync_rows") || "{}") || {}; } catch { _rowState = {}; } } return _rowState; };
+const rowStateSave = () => { try { localStorage.setItem("tj_sync_rows", JSON.stringify(_rowState || {})); } catch {} };
 
 async function sbUpsert(entry) {
   if (!_supaSettings.session) return;
@@ -4662,6 +4666,7 @@ function SupaLogin({ settings, sync, url, anon }) {
             <button onClick={() => sync.pushMySettings()} title="Makes this device's settings the master copy for every device" style={{ ...btn, color: C.muted, border: `1px solid ${C.border}` }}>Use this device's settings everywhere</button>
             <button onClick={() => sync.pullCloudSettings()} title="Takes the settings saved in the cloud and applies them here" style={{ ...btn, color: C.muted, border: `1px solid ${C.border}` }}>Use the cloud's settings on this device</button>
             <button onClick={() => sync.adoptCloudNow()} title="For a second PC: take everything from the cloud and only add this device's screenshots" style={{ ...btn, color: C.muted, border: `1px solid ${C.border}` }}>Match the cloud, keep my screenshots</button>
+            <button onClick={() => sync.fullCheckNow()} title="Syncing normally only downloads what changed. This downloads every trade once to double-check nothing was missed." style={{ ...btn, color: C.muted, border: `1px solid ${C.border}` }}>Full re-check</button>
             <button onClick={() => sync.signOut()} style={{ ...btn, color: C.muted, border: `1px solid ${C.border}` }}>Sign out</button>
           </div>
           <LinkMyPhone url={url} anon={anon} email={settings.supabaseSession.email} signInFn={Sync.signIn} />
@@ -9748,7 +9753,7 @@ function App() {
   }, [entries, loaded]);
 
   // ── Cloud sync (newest edit wins, deletes stay deleted; see sync.js) ──
-  const syncBusy = useRef(false), resyncSoon = useRef(false), lastSyncAt = useRef(0);
+  const syncBusy = useRef(false), resyncSoon = useRef(false), lastSyncAt = useRef(0), lightToast = useRef(false), lastActive = useRef(Date.now());
   const [lastSyncState, setLastSyncState] = useState(0);
   async function syncNow(manual) {
     if (!supaReady()) { if (manual) showToast("Add your Supabase address and key in Settings, Cloud Sync", true); return; }
@@ -9756,9 +9761,11 @@ function App() {
     if (syncBusy.current) { resyncSoon.current = true; return; }       // busy: run again right after
     syncBusy.current = true; setSyncStatus("syncing");
     let readIds = [];
+    const full = !!_supaSettings.full, pullState = full ? null : ((settingsLive.current.syncState || {}).pull || null);
+    const mkCtx = () => ({ ...supaCtx(), pull: pullState, full, rowState: rowStateGet() });      // light sync: only ask the cloud for what changed since last time
     try {
       let snap = null;
-      const r = await Sync.runSync(supaCtx(), { readLocal: () => {
+      const r = await Sync.runSync(mkCtx(), { readLocal: () => {
         snap = entriesLive.current; const st = settingsLive.current;
         readIds = ((st.syncState && st.syncState.deleted) || []).map(d => String(d.id));
         return { entries: snap, settings: st, deletedLog: (st.syncState && st.syncState.deleted) || [] };
@@ -9775,12 +9782,14 @@ function App() {
         const cur = settingsLive.current.syncState || {};
         const gone = new Set(readIds);
         patch.syncState = { ...cur, seen: cur.seen || (r.summary.settings !== "none" && r.summary.settings !== "conflict") || !!r.settingsStamp, deleted: (cur.deleted || []).filter(d => !gone.has(String(d.id))) };   // seen = this device has exchanged settings with the cloud once
+        if (r.summary.pull) patch.syncState.pull = r.summary.pull;          // where to continue from next time
+        else if (r.summary.lightSync === false) delete patch.syncState.pull;
       }
       if (Object.keys(patch).length) saveSettingsQuiet(patch);
       try {                                                    // daily debriefs: newest edit per day wins
         const local = {};
         for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith("debrief_")) { try { local[k.slice(8)] = JSON.parse(localStorage.getItem(k)); } catch {} } }
-        const dr = await Sync.syncDebriefs(supaCtx(), local);
+        const dr = await Sync.syncDebriefs(mkCtx(), local);
         if (dr && dr.changedLocal.length) {
           dr.changedLocal.forEach(d => { try { localStorage.setItem("debrief_" + d, JSON.stringify(dr.merged[d])); } catch {} });
           window.dispatchEvent(new Event("tj-debrief-synced"));
@@ -9794,7 +9803,7 @@ function App() {
           if (k.startsWith("wkreview_")) { const v = get(k); if (v) local["wk:" + k.slice(9)] = v; }
           else if (k.startsWith("sugg_")) { const v = get(k); if (v) local["sg:" + k.slice(5)] = v; }
         }
-        const ex = await Sync.syncDebriefs(supaCtx(), local, "extras", Sync.extrasAt);
+        const ex = await Sync.syncDebriefs(mkCtx(), local, "extras", Sync.extrasAt);
         if (ex && ex.changedLocal.length) {
           ex.changedLocal.forEach(k => {
             const key = k === "psych" ? "psychology_profile" : k.startsWith("wk:") ? "wkreview_" + k.slice(3) : k.startsWith("sg:") ? "sugg_" + k.slice(3) : null;
@@ -9804,8 +9813,10 @@ function App() {
         }
       } catch (e) { logError("Extras sync", e); }
       lastSyncAt.current = Date.now(); setLastSyncState(lastSyncAt.current); pausedToast.current = false;
+      rowStateSave();
       setSyncStatus("ok");
       const sm = r.summary;
+      if (sm.lightSync === false && !lightToast.current) { lightToast.current = true; showToast("Your Supabase project needs a one-time update so syncing uses far less data. Open the Guide, Cloud Sync, and run the setup SQL again.", true); }
       if (sm.warnings.length) showToast("Sync note: " + sm.warnings[0], true);
       else if (sm.adopted) showToast(`✓ This device now matches the cloud (${sm.pulled} trades${sm.dropped ? `, ${sm.dropped} local-only removed` : ""}, ${sm.shotsUp || 0} screenshots uploaded)`);
       else if (sm.settings === "conflict" && manual) showToast("Trades synced. Settings were NOT compared: this device and the cloud both have settings. In Settings, Cloud Sync, use \"Use this device's settings everywhere\" if this is the right device.", true);
@@ -9858,12 +9869,19 @@ function App() {
   useEffect(() => {
     if (!loaded) return;
     const first = setTimeout(() => syncNowRef.current(false), 600);
-    const iv = setInterval(() => syncNowRef.current(false), 2 * 60 * 1000);
-    const onFocus = () => { if (Date.now() - lastSyncAt.current > 20000) syncNowRef.current(false); };
+    const act = () => { lastActive.current = Date.now(); };
+    ["mousemove", "keydown", "touchstart", "click"].forEach(ev => window.addEventListener(ev, act, { passive: true }));
+    // Every 2 minutes while you are using the app; every 15 minutes when it is minimized or you have been away for 10 minutes. Coming back syncs at once.
+    const iv = setInterval(() => {
+      const quiet = document.hidden || Date.now() - lastActive.current > 10 * 60 * 1000;
+      if (quiet && Date.now() - lastSyncAt.current < 15 * 60 * 1000) return;
+      syncNowRef.current(false);
+    }, 2 * 60 * 1000);
+    const onFocus = () => { lastActive.current = Date.now(); if (Date.now() - lastSyncAt.current > 20000) syncNowRef.current(false); };
     const onVisible = () => { if (document.visibilityState === "visible") onFocus(); };      // phones do not fire "focus" when you switch back to the app
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onVisible);
-    return () => { clearTimeout(first); clearInterval(iv); window.removeEventListener("focus", onFocus); document.removeEventListener("visibilitychange", onVisible); };
+    return () => { clearTimeout(first); clearInterval(iv); ["mousemove", "keydown", "touchstart", "click"].forEach(ev => window.removeEventListener(ev, act)); window.removeEventListener("focus", onFocus); document.removeEventListener("visibilitychange", onVisible); };
   }, [loaded]);
   // Link this phone: the code holds the project address, the public key and a sign-in for this device only
   async function linkFromCode(text) {
@@ -9885,6 +9903,10 @@ function App() {
     if (!window.confirm("Use THIS device's settings (accounts, dollars per point, chart links, rules) for all your devices? Other devices will take these on their next sync. The cloud keeps one undo copy of what it replaces.")) return;
     _supaSettings.forceSettings = true;
     try { await syncNow(true); } finally { _supaSettings.forceSettings = false; }
+  }
+  async function fullCheckNow() {
+    _supaSettings.full = true;          // one sync that downloads everything, to double-check nothing was missed
+    try { await syncNow(true); } finally { _supaSettings.full = false; }
   }
   async function adoptCloudNow() {
     if (!window.confirm("Make THIS device match the cloud?\n\nTrades and settings are replaced by the cloud's. The only thing kept from this device is your screenshots on trades the cloud already has (they are uploaded). Trades that exist only on this device are removed from it.\n\nMake a Backup first if you have not.")) return;
@@ -10082,6 +10104,7 @@ function App() {
 
   function normaliseEntry(entry) {
     if (!entry.id) entry.id = Date.now().toString() + Math.random();
+    if (entry.data && typeof entry.data === "object" && !Array.isArray(entry.data)) delete entry.data;    // an old nested copy of the trade (with pictures inside) is never kept
     if (!entry.screenshots) entry.screenshots = TIMEFRAMES.map(label => ({ label, data: null }));
     entry.direction      = entry.direction      || "";
     entry.tpPrice        = entry.tpPrice        || "";
@@ -10397,7 +10420,7 @@ function App() {
         {view === "analytics" && <Analytics hideTabs={!phone} nav={navItem} entries={entries} settings={settings} onDrillDown={(filter) => { setAnalyticsFilter(filter); setFilterDay(null); setLogAcctKeep("all"); setView("log"); }} />}
         {view === "accounts"     && <AccountsView nav={navItem} entries={entries} settings={settings} />}
         {view === "psychology"   && <PsychologyView entries={entries} settings={settings} />}
-        {view === "settings"      && <SettingsView settings={settings} onSave={saveSettingsWithAlert} onSaveSilent={saveSettings} entries={entries} onRestore={restoreBackup} onRetag={retagAccount} sync={{ linkCode: linkFromCode, signIn: supaSignIn, signOut: supaSignOut, syncNow, pushMySettings, pullCloudSettings, adoptCloudNow, lastSync: lastSyncState }} />}
+        {view === "settings"      && <SettingsView settings={settings} onSave={saveSettingsWithAlert} onSaveSilent={saveSettings} entries={entries} onRestore={restoreBackup} onRetag={retagAccount} sync={{ linkCode: linkFromCode, signIn: supaSignIn, signOut: supaSignOut, syncNow, pushMySettings, pullCloudSettings, adoptCloudNow, fullCheckNow, lastSync: lastSyncState }} />}
         {view === "instructions"  && <InstructionsView hideTabs={!phone} nav={navItem} />}
       </div>
       </TipsCtx.Provider>

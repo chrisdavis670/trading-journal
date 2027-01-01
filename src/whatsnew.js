@@ -12,6 +12,7 @@ export const WELCOME = [
 ];
 
 export const RELEASES = [
+  { v: "1.5.24", title: "Cloud sync uses far less data", items: ["Syncing now downloads only what changed since the last sync, instead of every trade each time. An idle sync is a few KB.", "The app syncs less often when it is minimized or you have been away for a while, and catches up the moment you come back.", "Fixed a junk row that was re-sent to the cloud every 2 minutes, and stopped trades from carrying a hidden copy of themselves with pictures inside.", "New in Settings, Cloud Sync: Full re-check, which downloads everything once if you ever want to double-check."] },
   { v: "1.5.23", title: "+ New tag works on the PC", items: ["The \"+ New tag\" button in a trade (What Went Wrong) did nothing in the desktop app. It now opens a small box: type the tag and press Enter. \"Start next stage\" on an account had the same problem and is fixed too."] },
   { v: "1.5.22", title: "Clearer one-day limit bar", items: ["The \"Most in one day\" bar on an account now shows today only, so it is empty on a day you haven't traded. Your best day so far is written under it. The warning says which is which."] },
   { v: "1.5.21", title: "No calendar flash on opening", items: ["When you open the app, it now waits until your journal has loaded before showing anything, so the calendar no longer flashes before the start screen."] },

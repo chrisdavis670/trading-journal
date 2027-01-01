@@ -10,8 +10,11 @@ function sortKeys(v) {
   return v;
 }
 // What a trade "says", ignoring the picture data itself (only which pictures are uploaded counts) and the edit stamp.
+// A trade row must never carry a nested "data" copy of itself (old app versions wrote one, with base64 pictures inside).
+export const dropNested = e => { if (e && typeof e === "object" && !Array.isArray(e) && "data" in e) { const { data, ...rest } = e; return rest; } return e; };
+export const isTradeLike = e => !!(e && e.instrument && e.dateTime && !String(e.id).startsWith("__"));
 export function contentOf(e) {
-  const { screenshots, updatedAt, ...rest } = e || {};
+  const { screenshots, updatedAt, data: _nested, ...rest } = e || {};
   rest.__shots = (screenshots || []).map(x => (x && x.path) ? [x.label, x.path, x.ph || null] : null);
   return JSON.stringify(sortKeys(rest));
 }
@@ -127,12 +130,14 @@ export async function downloadScreens(ctx, entries, summary, cap = 30) {
 // ── Trades ───────────────────────────────────────────────────────────────────
 // local: array of entries. cloudRows: [{id, data, updated_at}]. cloudTombs: [{id, deleted_at}].
 // localDeleted: [{id, at}] (deleted here, not yet told to the cloud).
-export function planTrades(local, cloudRows, cloudTombs, localDeleted, nowIso) {
+export function planTrades(local, cloudRows, cloudTombs, localDeleted, nowIso, opts) {
+  const partial = !!(opts && opts.partial), localBase = (opts && opts.localBase) || 0, known = new Set(((opts && opts.known) || []).map(String));   // partial: cloudRows holds only what changed since the last sync
   const now = nowIso || new Date().toISOString();
   const L = new Map(local.map(e => [String(e.id), e]));
   const C = new Map();
   (cloudRows || []).forEach(r => {
-    const d = r.data && typeof r.data === "object" ? { ...r.data, id: r.id } : r;
+    const d0 = r.data && typeof r.data === "object" ? { ...r.data, id: r.id } : r;
+    const d = dropNested(d0);
     if (!d || !d.instrument || !d.dateTime) return;              // skip malformed rows
     C.set(String(r.id), { data: d, t: ms(d.updatedAt) || ms(r.updated_at) });
   });
@@ -168,6 +173,8 @@ export function planTrades(local, cloudRows, cloudTombs, localDeleted, nowIso) {
       }
     } else if (le) {                                             // only here
       if (tCloudTomb && tCloudTomb >= tl) { out.localRemoved.push(id); return; }         // deleted on another device after our last edit
+      if (!isTradeLike(le)) { out.next.push(le); return; }                                // not a real trade (old leftover): keep it here, never send it
+      if (partial && known.has(id) && le.updatedAt && tl <= localBase) { out.same++; out.next.push(le); return; }   // unchanged since the last sync and the cloud did not change it
       if (tCloudTomb) out.tombClear.push(id);
       const e = le.updatedAt ? le : { ...le, updatedAt: now };
       out.next.push(e); out.push.push(e); out.pushed++;
@@ -182,6 +189,9 @@ export function planTrades(local, cloudRows, cloudTombs, localDeleted, nowIso) {
       out.pulled++;
     }
   });
+  if (partial) {                                                 // trades deleted here whose cloud copy did not change: the loop above never saw them
+    ld.forEach((t, id) => { if (!L.has(id) && !C.has(id)) { out.cloudDelete.push(id); out.tombPush.push({ id, at: new Date(t || Date.now()).toISOString() }); } });
+  }
   return out;
 }
 
@@ -262,15 +272,22 @@ export async function rest(ctx, path, opts = {}) {
 }
 
 export function stripScreens(e) {
-  const { screenshots, ...rest } = e;
+  const { screenshots, data: _nested, ...rest } = e;
   return { ...rest, screenshots: (screenshots || []).map(s => ({ label: s.label, data: null, path: s.path || null, ph: s.ph || null })) };
 }
 const upsertHdr = { Prefer: "resolution=merge-duplicates,return=minimal" };
+export const MAX_ROW_CHARS = 150000;   // a trade row is a few KB; anything bigger has pictures or a copy of itself inside
 export async function pushTrades(ctx, entries) {
-  for (let i = 0; i < entries.length; i += 50) {
-    const body = entries.slice(i, i + 50).map(e => ({ id: e.id, data: stripScreens(e), updated_at: e.updatedAt || new Date().toISOString() }));
-    await rest(ctx, "trades", { method: "POST", headers: upsertHdr, body: JSON.stringify(body) });
-  }
+  const skipped = [];
+  const rows = [];
+  entries.forEach(e => {
+    if (!isTradeLike(e)) { skipped.push(String(e && e.id)); return; }
+    const row = { id: e.id, data: stripScreens(e), updated_at: e.updatedAt || new Date().toISOString() };
+    if (JSON.stringify(row).length > MAX_ROW_CHARS) { skipped.push(String(e.id)); return; }
+    rows.push(row);
+  });
+  for (let i = 0; i < rows.length; i += 50) await rest(ctx, "trades", { method: "POST", headers: upsertHdr, body: JSON.stringify(rows.slice(i, i + 50)) });
+  return skipped;
 }
 export async function deleteTrades(ctx, ids) {
   for (let i = 0; i < ids.length; i += 40) {
@@ -296,13 +313,15 @@ export async function clearTombs(ctx, ids) {
 export async function adoptCloud(ctx, { readLocal, nowIso }) {
   const summary = { pushed: 0, pulled: 0, deleted: 0, settings: "none", warnings: [], adopted: true, dropped: 0 };
   const now = nowIso || new Date().toISOString();
-  const cloudRows = await rest(ctx, "trades?select=id,data,updated_at&order=updated_at.asc");
+  let legacy = false, cloudRows;
+  try { cloudRows = await rest(ctx, "trades?select=id,data,updated_at,synced_at&order=synced_at.asc"); }
+  catch (e) { if (!isMissingColumn(e)) throw e; legacy = true; cloudRows = await rest(ctx, "trades?select=id,data,updated_at&order=updated_at.asc"); }
   let settingsRow = null;
   try { const r = await rest(ctx, "journal_settings?id=eq.main&select=data,updated_at"); settingsRow = r[0] || null; } catch (e) { summary.warnings.push("Settings could not be read from the cloud."); }
   const { entries: local } = readLocal();
   const L = new Map(local.map(e => [String(e.id), e]));
   const base = cloudRows.map(r => {
-    const c = Object.assign({}, r.data, { updatedAt: (r.data && r.data.updatedAt) || r.updated_at });
+    const c = dropNested(Object.assign({}, r.data, { updatedAt: (r.data && r.data.updatedAt) || r.updated_at }));
     const l = L.get(String(r.id));
     if (!l) return c;
     const cs = c.screenshots || [], ls = l.screenshots || [], n = Math.max(cs.length, ls.length), out = [];
@@ -326,24 +345,56 @@ export async function adoptCloud(ctx, { readLocal, nowIso }) {
   summary.pulled = next.length;
   let nextSettings = null;
   if (settingsRow && settingsRow.data) { nextSettings = applyCloudSettings({}, settingsRow.data); summary.settings = "pulled"; }
+  if (!legacy) { const at = newest("", cloudRows); if (at) summary.pull = { at, local: Date.now() - 5000, ids: next.filter(isTradeLike).map(e => String(e.id)), settingsCloud: (settingsRow && settingsRow.data && (settingsRow.data.settingsUpdatedAt || settingsRow.updated_at)) || "" }; }
   return { entries: next, settings: nextSettings, settingsStamp: null, deletedLog: [], summary };
 }
 
+
+// ── Reading the cloud: only what changed since the last good sync ───────────────
+// Every row carries a server-set `synced_at` (microsecond precision, set by the database, so device clocks never matter). A device remembers the newest one
+// it has seen (ctx.pull.at, kept as the exact text the server sent) and asks only for rows newer than that. A "Full re-check" in Settings downloads everything.
+const enc = encodeURIComponent;
+const stampOf = r => (r && r.synced_at) || "";
+const newest = (cur, rows) => { let m = cur || ""; (rows || []).forEach(r => { const v = stampOf(r); if (v && v > m) m = v; }); return m; };   // same UTC text format, so plain text order is time order
+const isMissingColumn = e => /synced_at|42703/.test(String((e && e.message) || ""));
+async function readCloud(ctx, summary) {
+  const pull = (!ctx.full && !ctx.forceSettings && ctx.pull && ctx.pull.at) ? ctx.pull : null;
+  const since = pull ? pull.at : null;
+  let legacy = false, rows, tombs = [], tombsOk = true;
+  const f = () => (legacy || !since) ? "" : `&synced_at=gt.${enc(since)}`;
+  const cols = c => legacy ? c : c + ",synced_at";
+  try { rows = await rest(ctx, `trades?select=${cols("id,data,updated_at")}${f()}&order=${legacy ? "updated_at" : "synced_at"}.asc`); }
+  catch (e) { if (!isMissingColumn(e)) throw e; legacy = true; rows = await rest(ctx, "trades?select=id,data,updated_at&order=updated_at.asc"); }
+  try { tombs = await rest(ctx, `deleted_items?select=${cols("id,deleted_at")}${f()}`); }
+  catch (e) { if (e.status === 404 || /PGRST205|does not exist/i.test(e.message)) tombsOk = false; else throw e; }
+  let settingsRow = null, settingsOk = true, stub = false;
+  const sc = (!legacy && pull && pull.settingsCloud && !ctx.adopt) ? pull.settingsCloud : null;
+  try {
+    const r = await rest(ctx, `journal_settings?id=eq.main&select=${cols("data,updated_at")}${sc ? f() : ""}`);
+    if (r[0]) settingsRow = r[0];
+    else if (sc) { settingsRow = { data: { settingsUpdatedAt: sc }, updated_at: sc }; stub = true; }   // unchanged in the cloud: no need to download it again
+  } catch (e) { if (e.status === 404 || /PGRST205|does not exist/i.test(e.message)) settingsOk = false; else throw e; }
+  if (legacy) summary.lightSync = false;
+  const at = legacy ? "" : newest(newest(newest(pull ? pull.at : "", rows), tombs), settingsRow && !stub ? [settingsRow] : []);
+  return { pull, legacy, rows, tombs, tombsOk, settingsRow, settingsOk, stub, at };
+}
+async function realSettingsRow(ctx) { const r = await rest(ctx, "journal_settings?id=eq.main&select=data,updated_at"); return r[0] || null; }
+
 export async function runSync(ctx, { readLocal, nowIso }) {
   if (ctx.adopt) return adoptCloud(ctx, { readLocal, nowIso });
-  const summary = { pushed: 0, pulled: 0, deleted: 0, settings: "none", warnings: [] };
-  const cloudRows = await rest(ctx, "trades?select=id,data,updated_at&order=updated_at.asc");
-  let cloudTombs = [], tombsOk = true;
-  try { cloudTombs = await rest(ctx, "deleted_items?select=id,deleted_at"); } catch (e) { if (e.status === 404 || /PGRST205|does not exist/i.test(e.message)) tombsOk = false; else throw e; }
-  let settingsRow = null, settingsOk = true;
-  try { const r = await rest(ctx, "journal_settings?id=eq.main&select=data,updated_at"); settingsRow = r[0] || null; } catch (e) { if (e.status === 404 || /PGRST205|does not exist/i.test(e.message)) settingsOk = false; else throw e; }
+  const summary = { pushed: 0, pulled: 0, deleted: 0, settings: "none", warnings: [], lightSync: true };
+  const cycleStart = nowIso ? ms(nowIso) : Date.now();
+  const cc = await readCloud(ctx, summary);
+  const cloudRows = cc.rows, cloudTombs = cc.tombs, tombsOk = cc.tombsOk, settingsOk = cc.settingsOk;
+  let settingsRow = cc.settingsRow;
+  summary.partial = !!cc.pull && !cc.legacy; summary.fetchedRows = cloudRows.length;
   if (!tombsOk) summary.warnings.push("The deleted_items table is missing in Supabase, so deletes are not tracked yet.");
 
   const local0 = readLocal();
   const { settings, deletedLog } = local0;
-  let entries = local0.entries;
+  let entries = local0.entries.map(dropNested);                  // old copies carried a nested "data" with pictures inside: drop it here too
   if (ctx.screenshots !== false) entries = await uploadScreens(ctx, entries, nowIso, summary);
-  const plan = planTrades(entries, cloudRows, cloudTombs, deletedLog, nowIso);
+  const plan = planTrades(entries, cloudRows, cloudTombs, deletedLog, nowIso, { partial: summary.partial, localBase: cc.pull ? (cc.pull.local || 0) : 0, known: cc.pull ? cc.pull.ids : [] });
 
   // Safety net: never let one sync delete a large share of the local journal.
   let removeLocal = plan.localRemoved;
@@ -360,7 +411,10 @@ export async function runSync(ctx, { readLocal, nowIso }) {
   }
 
   if (ctx.screenshots !== false) nextEntries = await downloadScreens(ctx, nextEntries, summary);
-  if (plan.push.length) await pushTrades(ctx, plan.push);
+  if (plan.push.length) {
+    const skipped = await pushTrades(ctx, plan.push);
+    if (skipped.length) summary.warnings.push(`${skipped.length} item${skipped.length === 1 ? " was" : "s were"} not sent to the cloud (not a real trade, or too large).`);
+  }
   if (plan.cloudDelete.length) {
     await deleteTrades(ctx, plan.cloudDelete);
     if (ctx.screenshots !== false) await removeFiles(ctx, plan.cloudDelete.flatMap(id => [0, 1, 2, 3, 4, 5].map(i => `${id}/${i}.jpg`)), summary);
@@ -368,16 +422,20 @@ export async function runSync(ctx, { readLocal, nowIso }) {
   if (tombsOk) { await pushTombs(ctx, plan.tombPush); await clearTombs(ctx, plan.tombClear); }
   summary.pushed = plan.push.length; summary.pulled = plan.pulled; summary.deleted = removeLocal.length;
 
-  let nextSettings = null, settingsStamp = null;
+  let nextSettings = null, settingsStamp = null, settingsCloud = (settingsRow && settingsRow.data && (settingsRow.data.settingsUpdatedAt || settingsRow.updated_at)) || (cc.pull && cc.pull.settingsCloud) || "";
   if (settingsOk) {
-    const sp = planSettings(settings, settingsRow, ctx.forceSettings);
+    let sp = planSettings(settings, settingsRow, ctx.forceSettings);
+    if (cc.stub && sp.action !== "none") {                        // the stand-in row is not enough to push over or pull from: read the real one once
+      settingsRow = await realSettingsRow(ctx);
+      sp = planSettings(settings, settingsRow, ctx.forceSettings);
+    }
     summary.settingsInfo = { local: (settings && settings.settingsUpdatedAt) || "", cloud: (settingsRow && settingsRow.data && (settingsRow.data.settingsUpdatedAt || settingsRow.updated_at)) || "", action: sp.action };
     if (sp.action === "push") {
       const stamp = ctx.forceSettings ? (nowIso || new Date().toISOString()) : ((settings && settings.settingsUpdatedAt) || (nowIso || new Date().toISOString()));
       if (settingsRow && settingsRow.data) await rest(ctx, "journal_settings", { method: "POST", headers: upsertHdr, body: JSON.stringify({ id: "prev", data: settingsRow.data, updated_at: nowIso || new Date().toISOString() }) });   // one-step undo copy of what is being replaced
       const data = { ...syncableSettings(settings), settingsUpdatedAt: stamp };
       await rest(ctx, "journal_settings", { method: "POST", headers: upsertHdr, body: JSON.stringify({ id: "main", data, updated_at: stamp }) });
-      settingsStamp = stamp; summary.settings = "pushed";
+      settingsStamp = stamp; summary.settings = "pushed"; settingsCloud = stamp;
     } else if (sp.conflict) {
       summary.settings = "conflict";
     } else if (sp.action === "pull") {
@@ -385,6 +443,7 @@ export async function runSync(ctx, { readLocal, nowIso }) {
     }
   }
   // Every local delete was handled above (cloud copy removed and tombstone sent), so the pending list can be cleared.
+  if (!cc.legacy && cc.at) summary.pull = { at: cc.at, local: cycleStart - 5000, settingsCloud, ids: nextEntries.filter(isTradeLike).map(e => String(e.id)) };     // next time: only ask for what changed after this
   return { entries: nextEntries, settings: nextSettings, settingsStamp, deletedLog: tombsOk ? [] : (deletedLog || []), summary };
 }
 
@@ -404,11 +463,34 @@ export function mergeDebriefs(local, cloud, at = v => (v && v._at) || "") {
   return { merged: out, changedLocal, push };
 }
 export const extrasAt = v => (v && (v._at || v.at || v.createdAt)) || "";
+// rowState (kept per device by the app) remembers, per cloud row, the newest server stamp seen and a fingerprint of what we held after the last sync.
+// If neither our copy nor the cloud row changed, nothing but a tiny "did it change?" question is sent.
+const fingerprint = v => { const t = JSON.stringify(sortKeys(v || {})); let h = 5381; for (let i = 0; i < t.length; i++) h = ((h * 33) ^ t.charCodeAt(i)) >>> 0; return t.length + ":" + h; };
 export async function syncDebriefs(ctx, local, rowId = "debriefs", at) {
+  const st = ctx.rowState && ctx.rowState[rowId];
+  const fp = fingerprint(local);
+  if (st && st.fp === fp && st.at && !ctx.full) {                // nothing changed here: did it change in the cloud?
+    try {
+      const r = await rest(ctx, `journal_settings?id=eq.${rowId}&select=synced_at&synced_at=gt.${enc(st.at)}`);
+      if (!r.length) return { merged: local, changedLocal: [], pushed: false, skipped: true };
+    } catch (e) { if (e.status === 404 || /PGRST205|does not exist/i.test(e.message)) return null; if (!isMissingColumn(e)) throw e; }
+  }
   let row = null;
-  try { const r = await rest(ctx, "journal_settings?id=eq." + rowId + "&select=data"); row = r[0] || null; }
-  catch (e) { if (e.status === 404 || /PGRST205|does not exist/i.test(e.message)) return null; throw e; }
+  try { const r = await rest(ctx, `journal_settings?id=eq.${rowId}&select=data,synced_at`); row = r[0] || null; }
+  catch (e) {
+    if (e.status === 404 || /PGRST205|does not exist/i.test(e.message)) return null;
+    if (!isMissingColumn(e)) throw e;
+    const r = await rest(ctx, `journal_settings?id=eq.${rowId}&select=data`); row = r[0] || null;
+  }
   const { merged, changedLocal, push } = mergeDebriefs(local, row && row.data, at);
-  if (push) await rest(ctx, "journal_settings", { method: "POST", headers: upsertHdr, body: JSON.stringify({ id: rowId, data: merged, updated_at: new Date().toISOString() }) });
+  let stamp = stampOf(row);
+  if (push) {
+    const r = await rest(ctx, "journal_settings?select=synced_at", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=representation" }, body: JSON.stringify({ id: rowId, data: merged, updated_at: new Date().toISOString() }) }).catch(async e => {
+      if (!isMissingColumn(e)) throw e;
+      await rest(ctx, "journal_settings", { method: "POST", headers: upsertHdr, body: JSON.stringify({ id: rowId, data: merged, updated_at: new Date().toISOString() }) }); return [];
+    });
+    stamp = stampOf(r && r[0]) || stamp;
+  }
+  if (ctx.rowState) ctx.rowState[rowId] = stamp ? { at: stamp, fp: fingerprint(merged) } : undefined;
   return { merged, changedLocal, pushed: push };
 }

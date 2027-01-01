@@ -4,13 +4,29 @@
 export const SETUP_SQL = `create table if not exists trades (id text primary key, data jsonb not null, updated_at timestamptz default now());
 create table if not exists deleted_items (id text primary key, deleted_at timestamptz default now());
 create table if not exists journal_settings (id text primary key, data jsonb not null, updated_at timestamptz default now());
+alter table trades add column if not exists synced_at timestamptz not null default now();
+alter table deleted_items add column if not exists synced_at timestamptz not null default now();
+alter table journal_settings add column if not exists synced_at timestamptz not null default now();
+create or replace function trades_guard() returns trigger language plpgsql as $$ begin if new.id = '__settings__' then return null; end if; if new.data ? 'data' then new.data := new.data - 'data'; end if; new.synced_at := clock_timestamp(); return new; end $$;
+create or replace function touch_synced_at() returns trigger language plpgsql as $$ begin new.synced_at := clock_timestamp(); return new; end $$;
+drop trigger if exists trades_guard_trg on trades;
+create trigger trades_guard_trg before insert or update on trades for each row execute function trades_guard();
+drop trigger if exists deleted_items_touch on deleted_items;
+create trigger deleted_items_touch before insert or update on deleted_items for each row execute function touch_synced_at();
+drop trigger if exists journal_settings_touch on journal_settings;
+create trigger journal_settings_touch before insert or update on journal_settings for each row execute function touch_synced_at();
+create index if not exists trades_synced_at_idx on trades (synced_at);
 alter table trades enable row level security;
 alter table deleted_items enable row level security;
 alter table journal_settings enable row level security;
+drop policy if exists "me trades" on trades;
 create policy "me trades" on trades for all to authenticated using (true) with check (true);
+drop policy if exists "me deleted" on deleted_items;
 create policy "me deleted" on deleted_items for all to authenticated using (true) with check (true);
+drop policy if exists "me settings" on journal_settings;
 create policy "me settings" on journal_settings for all to authenticated using (true) with check (true);
 insert into storage.buckets (id, name, public) values ('screenshots', 'screenshots', false) on conflict (id) do nothing;
+drop policy if exists "me screenshots" on storage.objects;
 create policy "me screenshots" on storage.objects for all to authenticated using (bucket_id = 'screenshots') with check (bucket_id = 'screenshots');`;
 
 const STEPS = [

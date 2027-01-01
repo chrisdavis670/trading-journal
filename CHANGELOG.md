@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.24
+- Cloud sync is incremental: rows carry a server-set synced_at; each device asks only for rows newer than its last sync (trades, deletions, settings, debriefs). First sync on a device and the new Full re-check button still download everything.
+- Idle and minimized devices sync every 15 minutes instead of 2.
+- Never sends junk local rows (ids starting with __), a nested data copy, or rows over 150 KB; database guard strips them for old app versions too.
+- Setup SQL adds synced_at, triggers and idempotent policies.
+
 ## 1.5.23
 - Replaced window.prompt (not available in the desktop app) with an inline name box for + New tag and Start next stage.
 
